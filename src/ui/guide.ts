@@ -1,0 +1,126 @@
+// Guías "Cómo se hace" de cada herramienta. Se pueden ocultar por herramienta ("Ya lo sé")
+// o todas juntas; la elección se recuerda. Con la guía visible, la barra de selección de puntos
+// también muestra una indicación más detallada de cada paso.
+
+import { loadPref, savePref } from "./prefs";
+import { toolLabel } from "./tools";
+import type { Tool } from "./tools";
+
+export interface GuideInfo {
+  steps: string[];
+  tip?: string;
+}
+
+export const GUIDES: Record<Tool, GuideInfo> = {
+  modelos: {
+    steps: [
+      "Tocá <b>Abrir</b> en la arcada superior y elegí el archivo .STL o .PLY del escaneo. También podés arrastrar el archivo y soltarlo sobre el visor.",
+      "Repetí con la arcada inferior. Si el nombre del archivo dice «sup» o «inf», se asigna sola.",
+      "Mirá la vista <b>Frontal</b>: la arcada superior tiene que quedar arriba. Si está dada vuelta, cambiá el eje vertical (Z/Y) o tildá «Invertir arriba/abajo».",
+      "Con el selector <b>Arcadas</b> del visor podés ver las dos, solo la superior o solo la inferior, en cualquier herramienta.",
+    ],
+    tip: "Botón izquierdo del mouse: rotar · rueda: acercar · botón derecho: mover la vista.",
+  },
+  segmentar: {
+    steps: [
+      "Elegí la arcada y destildá los dientes que el paciente no tiene.",
+      "Tocá <b>Marcar y segmentar</b>. La otra arcada se oculta y la cámara pasa a vista oclusal (desde arriba o desde abajo).",
+      "Hacé un clic en el centro de cada diente, en el orden que indica la barra de arriba (de derecha a izquierda del paciente).",
+      "Después hacé 4 clics sobre la encía, bien lejos de los dientes: adelante, atrás y a cada lado.",
+      "Esperá unos segundos: cada diente se pinta de un color con su número y los anchos pasan solos a Bolton.",
+      "Si algún diente quedó mal, corregilo en <b>Retocar a mano</b>: elegí el diente y pintá encima de la zona que le corresponde.",
+    ],
+    tip: "La arcada tiene que estar bien orientada (la superior arriba en la vista frontal), si no la segmentación falla.",
+  },
+  medir: {
+    steps: [
+      "Tocá <b>Nueva medida</b>.",
+      "Hacé clic en el primer punto sobre el modelo: aparece una esfera amarilla.",
+      "Hacé clic en el segundo punto: la distancia queda guardada en la lista.",
+    ],
+    tip: "Antes de hacer clic, rotá y acercá el modelo para ver bien el punto. Si te equivocás, Esc cancela y empezás de nuevo.",
+  },
+  bolton: {
+    steps: [
+      "Si ya segmentaste, los anchos de los 12 dientes aparecen cargados (podés corregirlos a mano).",
+      "Para cargarlos vos, escribí el ancho en mm de cada diente, o tocá <b>⌖</b> y marcá en el modelo el punto más mesial y el más distal del diente.",
+      "Con los 6 anteriores (3-3) completos aparece el Bolton anterior; con los 12, el total.",
+      "El resultado dice si está dentro de la norma o cuántos mm sobran y en qué arcada.",
+    ],
+  },
+  espacio: {
+    steps: [
+      "Cargá los anchos en <b>Bolton</b> (a mano o segmentando los dientes).",
+      "En la arcada que quieras analizar tocá <b>Medir largo del arco</b>.",
+      "Hacé clic a lo largo del arco: desde mesial del primer molar de un lado, pasando por los puntos de contacto y bordes incisales, hasta mesial del primer molar del otro lado (mínimo 3 puntos).",
+      "Pulsá Enter o <b>Terminar</b>: se calcula la discrepancia (negativo = falta lugar).",
+    ],
+    tip: "Si la arcada está segmentada, «Calcular desde la segmentación» lo hace con un solo clic.",
+  },
+  oclusion: {
+    steps: [
+      "Cargá las dos arcadas, encajadas en oclusión, y dejá el selector <b>Arcadas</b> en «Ambas».",
+      "Tocá <b>Medir</b>.",
+      "Seguí la barra de arriba: borde incisal del central superior, borde incisal del central inferior, punto medio entre los centrales y una cúspide de cada primer molar.",
+      "Se calculan el resalte (overjet) y la sobremordida (overbite) en mm.",
+    ],
+    tip: "Si una arcada está oculta no se puede hacer clic sobre ella.",
+  },
+  arcada: {
+    steps: [
+      "<b>Forma:</b> tocá «Medir forma» y marcá las 5 referencias que pide la barra de arriba (caninos, primeros molares y borde incisal medio).",
+      "<b>Spee:</b> tocá «Medir Spee» y marcá, de adelante hacia atrás, el borde incisal y las cúspides vestibulares hasta el último molar (mínimo 3 puntos).",
+      "En la curva de Spee, pulsá Enter o <b>Terminar</b> al llegar al último punto.",
+    ],
+  },
+};
+
+/** Herramientas cuya guía el usuario ocultó. */
+let hidden = new Set<Tool>(loadPref<Tool[]>("guiasOcultas", []));
+
+const persist = (): void => savePref("guiasOcultas", [...hidden]);
+
+export const guideVisible = (tool: Tool): boolean => !hidden.has(tool);
+
+export function setGuideHidden(tool: Tool, isHidden: boolean): void {
+  if (isHidden) hidden.add(tool);
+  else hidden.delete(tool);
+  persist();
+}
+
+/** Muestra u oculta las guías de todas las herramientas a la vez. */
+export function setAllGuides(visible: boolean): void {
+  hidden = visible ? new Set() : new Set(Object.keys(GUIDES) as Tool[]);
+  persist();
+}
+
+export const allGuidesHidden = (): boolean => Object.keys(GUIDES).every((t) => hidden.has(t as Tool));
+
+/** Bloque HTML de la guía (o el enlace «Ver guía» si está oculta). */
+export function guideHtml(tool: Tool): string {
+  const g = GUIDES[tool];
+  if (!guideVisible(tool)) {
+    return `<button class="guide-show" data-guide-show="${tool}" title="Mostrar la guía de ${toolLabel(tool)}">? Ver guía</button>`;
+  }
+  return `<section class="guide">
+    <div class="guide-head"><b>Cómo se hace</b>
+      <button class="guide-hide" data-guide-hide="${tool}" title="Ocultar esta guía (se puede volver a mostrar)">Ya lo sé · ocultar</button></div>
+    <ol>${g.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
+    ${g.tip ? `<p class="guide-tip">${g.tip}</p>` : ""}
+  </section>`;
+}
+
+/** Texto extra que solo aparece mientras la guía de la herramienta está visible. */
+export const guideOnly = (tool: Tool, html: string): string => (guideVisible(tool) ? html : "");
+
+/** Conecta los botones de ocultar/mostrar de un panel ya dibujado. */
+export function bindGuide(root: ParentNode, tool: Tool, rerender: () => void): void {
+  root.querySelector(`[data-guide-hide="${tool}"]`)?.addEventListener("click", () => {
+    setGuideHidden(tool, true);
+    rerender();
+  });
+  root.querySelector(`[data-guide-show="${tool}"]`)?.addEventListener("click", () => {
+    setGuideHidden(tool, false);
+    rerender();
+  });
+}

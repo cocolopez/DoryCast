@@ -28,6 +28,7 @@ import {
   Vector3,
   WebGLRenderer,
   Euler,
+  MOUSE,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
@@ -38,6 +39,14 @@ import type { Vec3 } from "./analysis/vec";
 (BufferGeometry.prototype as any).computeBoundsTree = computeBoundsTree;
 (BufferGeometry.prototype as any).disposeBoundsTree = disposeBoundsTree;
 (Mesh.prototype as any).raycast = acceleratedRaycast;
+
+/** Manejadores del pincel de segmentación manual. */
+export interface BrushHandlers {
+  /** Un toque del pincel: punto en coordenadas del modelo y normal de la superficie tocada. */
+  onStroke(point: Vec3, normal: Vec3): void;
+  /** Se soltó el botón: terminó la pincelada. */
+  onEnd(): void;
+}
 
 export type ViewName = "frontal" | "posterior" | "derecha" | "izquierda" | "oclusalSup" | "oclusalInf";
 
@@ -66,6 +75,10 @@ export class Viewer {
   private orientation: Orientation = { upAxis: "Z", flip: false };
   private resizeObserver: ResizeObserver;
   private frame = 0;
+  private brushArch: Arch | null = null;
+  private brushHandlers: BrushHandlers | null = null;
+  private brushing = false;
+  private readonly brushCursor: Mesh;
 
   constructor(private container: HTMLElement) {
     this.scene.background = new Color("#EDF3FF");
@@ -93,11 +106,25 @@ export class Viewer {
 
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
     this.renderer.domElement.addEventListener("pointerup", this.onPointerUp);
+    this.renderer.domElement.addEventListener("pointermove", this.onPointerMove);
+    this.renderer.domElement.addEventListener("pointerleave", () => (this.brushCursor.visible = false));
+
+    this.brushCursor = new Mesh(
+      new SphereGeometry(1, 20, 14),
+      new MeshBasicMaterial({ color: "#FEC605", transparent: true, opacity: 0.32, depthTest: false }),
+    );
+    this.brushCursor.renderOrder = 12;
+    this.brushCursor.visible = false;
+    this.overlay.add(this.brushCursor);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
     this.resize();
     this.loop();
+  }
+
+  setBackground(hex: string): void {
+    this.scene.background = new Color(hex);
   }
 
   // ---------- modelos ----------
@@ -171,6 +198,12 @@ export class Viewer {
       mat.color.setHex(mesh.userData.baseHex as number);
     }
     mat.needsUpdate = true;
+  }
+
+  /** Avisa a la GPU que cambiaron colores por vértice ya cargados (pincel de segmentación). */
+  refreshColors(arch: Arch): void {
+    const attr = this.meshes[arch]?.geometry.getAttribute("color");
+    if (attr) attr.needsUpdate = true;
   }
 
   // ---------- números de diente ----------
@@ -276,8 +309,21 @@ export class Viewer {
   private downPos = new Vector2();
   private onPointerDown = (e: PointerEvent): void => {
     this.downPos.set(e.clientX, e.clientY);
+    if (this.brushArch && e.button === 0) {
+      const hit = this.brushHit(e);
+      if (hit) {
+        this.brushing = true;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+        this.brushHandlers?.onStroke(hit.point, hit.normal);
+      }
+    }
   };
   private onPointerUp = (e: PointerEvent): void => {
+    if (this.brushing) {
+      this.brushing = false;
+      this.brushHandlers?.onEnd();
+      return;
+    }
     if (!this.pickEnabled || !this.pickCallback || e.button !== 0) return;
     // Si el puntero se movió, fue una rotación de cámara y no un clic.
     if (this.downPos.distanceTo(new Vector2(e.clientX, e.clientY)) > 4) return;
@@ -296,6 +342,52 @@ export class Viewer {
     const mesh = hit.object as Mesh;
     const modelPoint = local.sub(mesh.position); // coordenadas originales del archivo
     this.pickCallback([modelPoint.x, modelPoint.y, modelPoint.z]);
+  };
+
+  // ---------- pincel (segmentación manual) ----------
+
+  /**
+   * Activa el pincel sobre una arcada: el botón izquierdo pinta, el derecho rota la vista y el
+   * central la mueve (la rueda sigue acercando). Con arch = null se vuelve al control normal.
+   */
+  setBrush(arch: Arch | null, handlers: BrushHandlers | null = null): void {
+    this.brushArch = arch;
+    this.brushHandlers = arch ? handlers : null;
+    this.brushing = false;
+    this.brushCursor.visible = false;
+    this.controls.mouseButtons = arch
+      ? { LEFT: -1 as unknown as MOUSE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
+      : { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+    this.renderer.domElement.style.cursor = arch ? "none" : "grab";
+  }
+
+  setBrushRadius(mm: number): void {
+    this.brushCursor.scale.setScalar(mm);
+  }
+
+  /** Primer impacto del rayo del puntero sobre la arcada del pincel, en coordenadas del modelo. */
+  private brushHit(e: PointerEvent): { point: Vec3; normal: Vec3 } | null {
+    const mesh = this.brushArch ? this.meshes[this.brushArch] : undefined;
+    if (!mesh || !mesh.visible) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    (this.raycaster as any).firstHitOnly = true;
+    const hit = this.raycaster.intersectObject(mesh, false)[0];
+    if (!hit) return null;
+    const local = this.group.worldToLocal(hit.point.clone()).sub(mesh.position);
+    const n = hit.face?.normal ?? new Vector3(0, 0, 1);
+    return { point: [local.x, local.y, local.z], normal: [n.x, n.y, n.z] };
+  }
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.brushArch) return;
+    const hit = this.brushHit(e);
+    this.brushCursor.visible = !!hit;
+    if (hit) {
+      this.brushCursor.position.set(hit.point[0], hit.point[1], hit.point[2]);
+      if (this.brushing) this.brushHandlers?.onStroke(hit.point, hit.normal);
+    }
   };
 
   // ---------- marcadores ----------

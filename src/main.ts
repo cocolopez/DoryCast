@@ -1,8 +1,9 @@
-// DoryCast - interfaz principal (Etapa 1).
+// DoryCast - interfaz principal.
 //
-// Estructura: barra superior · riel de herramientas · panel contextual · visor 3D.
-// Todo el estado vive en el objeto `state`; los paneles se redibujan al cambiar
-// de herramienta y los resultados se actualizan en el lugar al editar valores.
+// Estructura: barra de título (unida a la ventana) · herramientas (riel + panel, cajón o burbuja) ·
+// visor 3D. Todo el estado vive en el objeto `state`; el contenido de cada herramienta se dibuja en
+// su propio bloque (`hosts`), que no se destruye al cambiar de herramienta: así, en la burbuja
+// flotante, la ventana de cada herramienta vuelve con todo cargado.
 
 import "./style.css";
 import { Color } from "three";
@@ -27,6 +28,7 @@ import { runSegmentation } from "./analysis/segService";
 import { archLength, measureTeeth } from "./analysis/toothMetrics";
 import type { ToothMetric } from "./analysis/toothMetrics";
 import { polylineLength } from "./analysis/vec";
+import { LabelHistory, paintSphere } from "./analysis/brush";
 import {
   APP_NAME,
   APP_VERSION,
@@ -36,10 +38,18 @@ import {
   DISCLAIMER_TEXT,
   DISCLAIMER_TITLE,
 } from "./about";
+import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from "./ui/theme";
+import type { Theme } from "./ui/theme";
+import * as chrome from "./ui/chrome";
+import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
+import type { LayoutMode } from "./ui/layout";
+import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
+import { SOON, TOOLS, svg, toothName } from "./ui/tools";
+import type { Tool } from "./ui/tools";
 
 // ---------- estado ----------
 
-type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada";
+type ShowMode = "both" | Arch;
 
 interface ModelInfo {
   name: string;
@@ -50,14 +60,28 @@ interface SegState {
   metrics: ToothMetric[];
   /** Dirección perpendicular al plano oclusal usada al medir. */
   up: Vec3;
+  /** Etiqueta por vértice (FDI o 0 = encía); se modifica con el pincel. */
+  labels: Int16Array;
+  /** Copia de las posiciones originales de los vértices. */
+  positions: Float32Array;
+  /** Normales por vértice (para que el pincel no pinte la cara de enfrente), si el modelo las tiene. */
+  normals: Float32Array | null;
+  /** Colores por vértice que se ven en pantalla. */
+  colors: Float32Array;
+  spacing: number;
+  history: LabelHistory;
 }
 
 const state = {
   tool: "modelos" as Tool,
+  /** Qué arcadas se ven (vale para todas las herramientas). */
+  show: "both" as ShowMode,
   seg: {} as Partial<Record<Arch, SegState>>,
   segArch: "upper" as Arch,
   // Por defecto, de primer molar a primer molar (los 12 dientes del análisis de Bolton).
   segTeeth: { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] } as Record<Arch, number[]>,
+  /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -79,62 +103,50 @@ const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const mm = (v: number, d = 2): string => `${v.toFixed(d)} mm`;
-
-// ---------- íconos (trazo simple, minimalista) ----------
-
-const ICONS: Record<string, string> = {
-  modelos: "M12 3 3 8v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8",
-  medir: "M3 17 17 3l4 4L7 21z M8 12l2 2 M11 9l2 2 M14 6l2 2",
-  bolton: "M5 20V10 M12 20V4 M19 20v-7",
-  espacio: "M4 20C4 7 20 7 20 20 M8 20v-3 M12 20v-4 M16 20v-3",
-  oclusion: "M5 4h14v6H5z M5 14h14v6H5z M12 10v4",
-  arcada: "M3 19C3 5 21 5 21 19",
-  segmentar: "M7 4c-2 0-3 2-3 4 0 3 2 4 2 8 0 2 1 4 2 4s1-3 2-3 2 3 3 3 2-2 2-4c0-4 3-5 3-8 0-2-1-4-3-4-2 0-3 1-5 1S9 4 7 4z",
-  setup: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3",
-  cementado: "M4 8h16v8H4z M9 8v8 M15 8v8",
-  tornillo: "M12 3v14 M9 6h6 M9 9h6 M9 12h6 M12 17l-2 4h4z",
-  articulador: "M4 9c4-4 12-4 16 0 M4 15c4 4 12 4 16 0",
-};
-const icon = (name: string): string => `<svg viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
+const icon = (name: string): string => svg(name);
 
 // ---------- estructura base ----------
 
-const TOOLS: { id: Tool; label: string; icon: string }[] = [
-  { id: "modelos", label: "Modelos", icon: "modelos" },
-  { id: "segmentar", label: "Segmentar", icon: "segmentar" },
-  { id: "medir", label: "Medir", icon: "medir" },
-  { id: "bolton", label: "Bolton", icon: "bolton" },
-  { id: "espacio", label: "Espacio", icon: "espacio" },
-  { id: "oclusion", label: "Oclusión", icon: "oclusion" },
-  { id: "arcada", label: "Arcada", icon: "arcada" },
-];
-const SOON = [
-  { label: "Setup", icon: "setup" },
-  { label: "Cementado", icon: "cementado" },
-  { label: "Micro-tornillos", icon: "tornillo" },
-  { label: "Articulador", icon: "articulador" },
-];
+if (chrome.isTauri()) document.body.classList.add("tauri");
 
 $("#app").innerHTML = `
-  <header class="topbar">
-    <div class="brand"><img src="./icono.png" alt=""/><span><span class="dory">Dory</span><span class="cast">Cast</span></span></div>
-    <div class="spacer"></div>
+  <div id="fs-zone"></div>
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region><img src="./icono.png" alt=""/><span><span class="dory">Dory</span><span class="cast">Cast</span></span></div>
     <button class="btn" id="open-upper">Abrir superior</button>
     <button class="btn" id="open-lower">Abrir inferior</button>
+    <div class="spacer" data-tauri-drag-region></div>
+    <div class="menu-wrap">
+      <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
+      <div class="menu" id="layout-menu">${(Object.keys(LAYOUT_LABELS) as LayoutMode[])
+        .map((m) => `<button data-layout="${m}"><b>${LAYOUT_LABELS[m].title}</b><span>${LAYOUT_LABELS[m].desc}</span></button>`)
+        .join("")}</div>
+    </div>
+    <button class="tbtn" id="btn-guide" title="Mostrar u ocultar las guías">${icon("ayuda")}</button>
+    <button class="tbtn" id="btn-theme" title="Modo oscuro / claro"></button>
+    <button class="tbtn" id="btn-fs" title="Pantalla completa (F11)">${icon("pantalla")}</button>
     <button class="btn" id="about">Acerca de</button>
+    <div class="winctl">
+      <button id="win-min" title="Minimizar">${icon("minimizar")}</button>
+      <button id="win-max" title="Maximizar"></button>
+      <button id="win-close" class="close" title="Cerrar">${icon("cerrar")}</button>
+    </div>
     <input type="file" id="file" accept=".stl,.ply" hidden />
   </header>
-  <div class="body">
-    <nav class="rail">
+  <div class="body" id="body">
+    <nav class="rail" id="rail">
       ${TOOLS.map((t) => `<button data-tool="${t.id}" title="${t.label}">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
       <div class="sep">Pronto</div>
       ${SOON.map((t) => `<button disabled title="${t.label} (próxima etapa)">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
     </nav>
-    <aside class="panel" id="panel"></aside>
+    <aside class="panel" id="panel"><div id="panel-body"></div></aside>
+    <button class="drawer-handle" id="drawer-handle">›</button>
     <main class="stage" id="stage">
       <div id="viewport"></div>
       <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>Arrastrá un archivo .STL o .PLY, o usá los botones de arriba</span></div>
-      <div class="pickbar" id="pickbar"><span class="dot"></span><span id="pick-text"></span><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
+      <div class="archswitch" id="archswitch"><span>Arcadas</span>
+        <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button></div>
+      <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
       <div class="views">${(
         [
           ["frontal", "Frontal"],
@@ -149,20 +161,173 @@ $("#app").innerHTML = `
     </main>
   </div>
   <footer class="statusbar"><span id="status">Listo</span></footer>
+  <div id="toast"></div>
 `;
 
 const viewer = new Viewer($("#viewport"));
+let toastTimer = 0;
 const status = (msg: string): void => {
   $("#status").textContent = msg;
+  // En pantalla completa no hay barra de estado: el aviso sale como cartel pasajero.
+  if (document.body.classList.contains("fs")) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => t.classList.remove("show"), 3500);
+  }
 };
+
+// ---------- contenido de cada herramienta ----------
+
+const panelBody = $("#panel-body");
+const hosts = {} as Record<Tool, HTMLElement>;
+for (const t of TOOLS) {
+  const h = document.createElement("div");
+  h.className = "tool-host";
+  h.dataset.host = t.id;
+  panelBody.appendChild(h);
+  hosts[t.id] = h;
+}
+
+// ---------- disposición (barra fija, cajón o burbuja) ----------
+
+const layout = new LayoutManager(
+  {
+    body: $("#body"),
+    stage: $("#stage"),
+    panelAside: $("#panel"),
+    panelBody,
+    drawerHandle: $("#drawer-handle"),
+  },
+  { currentTool: () => state.tool, selectTool },
+);
+
+function selectTool(tool: Tool): void {
+  cancelPick();
+  stopBrush();
+  state.tool = tool;
+  renderPanel();
+  layout.toolChanged(tool);
+}
+
+function syncLayoutMenu(): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-layout]").forEach((b) => b.classList.toggle("sel", b.dataset.layout === layout.mode));
+}
+syncLayoutMenu();
+const layoutMenu = $("#layout-menu");
+$("#btn-layout").addEventListener("click", (e) => {
+  e.stopPropagation();
+  layoutMenu.classList.toggle("open");
+});
+layoutMenu.querySelectorAll<HTMLButtonElement>("[data-layout]").forEach((b) =>
+  b.addEventListener("click", () => {
+    layout.setMode(b.dataset.layout as LayoutMode);
+    syncLayoutMenu();
+    layoutMenu.classList.remove("open");
+  }),
+);
+document.addEventListener("pointerdown", (e) => {
+  if (!(e.target as HTMLElement).closest(".menu-wrap")) layoutMenu.classList.remove("open");
+});
+
+document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
+  b.addEventListener("click", () => layout.toolClicked(b.dataset.tool as Tool)),
+);
+
+// ---------- tema ----------
+
+const themeBtn = $("#btn-theme");
+function paintThemeButton(t: Theme): void {
+  themeBtn.innerHTML = icon(t === "dark" ? "sol" : "luna");
+  themeBtn.title = t === "dark" ? "Pasar a modo claro" : "Pasar a modo oscuro";
+}
+onThemeChange((t) => {
+  viewer.setBackground(VIEWER_BG[t]);
+  paintThemeButton(t);
+  void chrome.setNativeTheme(t);
+});
+themeBtn.addEventListener("click", toggleTheme);
+setTheme(initialTheme(), false);
+
+// ---------- ventana: barra de título y pantalla completa ----------
+
+const maxBtn = $("#win-max");
+async function paintMaxButton(): Promise<void> {
+  const m = await chrome.isMaximized();
+  maxBtn.innerHTML = m
+    ? '<svg viewBox="0 0 24 24"><path d="M8 8h11v11H8z M5 16V5h11"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></svg>';
+  maxBtn.title = m ? "Restaurar" : "Maximizar";
+}
+void paintMaxButton();
+void chrome.onWindowResized(() => void paintMaxButton());
+$("#win-min").addEventListener("click", () => void chrome.minimizeWindow());
+maxBtn.addEventListener("click", () => void chrome.toggleMaximizeWindow());
+$("#win-close").addEventListener("click", () => void chrome.closeWindow());
+
+let fullscreen = false;
+function paintFullscreen(on: boolean): void {
+  fullscreen = on;
+  document.body.classList.toggle("fs", on);
+  $("#btn-fs").innerHTML = icon(on ? "pantallaSalir" : "pantalla");
+  $("#btn-fs").title = on ? "Salir de pantalla completa (F11)" : "Pantalla completa (F11)";
+  if (on) status("Pantalla completa: acercá el mouse al borde de arriba para ver la barra.");
+}
+async function toggleFullscreen(): Promise<void> {
+  paintFullscreen(await chrome.setFullscreen(!fullscreen));
+}
+$("#btn-fs").addEventListener("click", () => void toggleFullscreen());
+document.addEventListener("fullscreenchange", () => paintFullscreen(!!document.fullscreenElement));
+
+// ---------- guías ----------
+
+const guideBtn = $("#btn-guide");
+function paintGuideButton(): void {
+  const hidden = allGuidesHidden();
+  guideBtn.classList.toggle("on", !hidden);
+  guideBtn.title = hidden ? "Mostrar las guías" : "Ocultar todas las guías (ya sé usar el programa)";
+}
+paintGuideButton();
+guideBtn.addEventListener("click", () => {
+  setAllGuides(allGuidesHidden());
+  paintGuideButton();
+  renderPanel();
+});
+
+// ---------- qué arcadas se ven ----------
+
+/** Arcadas ocultadas un momento (mientras se hacen clics o se retoca la otra). */
+const pickHidden = new Set<Arch>();
+
+function applyVisibility(): void {
+  for (const a of ["upper", "lower"] as Arch[]) {
+    viewer.setVisible(a, viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a));
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => {
+    const v = b.dataset.show as ShowMode;
+    b.classList.toggle("sel", v === state.show);
+    b.disabled = v !== "both" && !viewer.has(v);
+  });
+}
+
+function setShow(m: ShowMode): void {
+  state.show = m;
+  applyVisibility();
+}
+document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => b.addEventListener("click", () => setShow(b.dataset.show as ShowMode)));
+applyVisibility();
 
 // ---------- selección de puntos ----------
 
 interface PickOptions {
   /** Etiquetas de cada punto (modo fijo). */
   labels?: string[];
+  /** Indicación detallada de cada punto (solo se muestra con la guía visible). */
+  hints?: string[];
   /** Modo abierto: se marcan puntos hasta pulsar Terminar/Enter. */
   openLabel?: string;
+  hint?: string;
   minPoints?: number;
   onDone: (points: Vec3[]) => void;
   /** Se llama si la selección se cancela (Esc, otra herramienta...). */
@@ -173,6 +338,7 @@ let pick: (PickOptions & { points: Vec3[] }) | null = null;
 
 function updatePickBar(): void {
   const bar = $("#pickbar");
+  document.body.classList.toggle("picking", !!pick);
   if (!pick) {
     bar.classList.remove("on");
     return;
@@ -181,6 +347,8 @@ function updatePickBar(): void {
   const n = pick.points.length;
   if (pick.labels) $("#pick-text").textContent = `Marque: ${pick.labels[n]} (${n + 1}/${pick.labels.length})`;
   else $("#pick-text").textContent = `${pick.openLabel} · ${n} punto${n === 1 ? "" : "s"}`;
+  const hint = pick.labels ? pick.hints?.[n] : pick.hint;
+  $("#pick-hint").textContent = hint && guideVisible(state.tool) ? hint : "";
   const done = $<HTMLButtonElement>("#pick-done");
   done.hidden = !!pick.labels;
   done.disabled = n < (pick.minPoints ?? 2);
@@ -192,6 +360,7 @@ function startPick(opts: PickOptions): void {
     return;
   }
   cancelPick();
+  stopBrush();
   viewer.clearMarkers();
   pick = { ...opts, points: [] };
   viewer.setPicking(true, onPoint);
@@ -230,8 +399,20 @@ $("#pick-done").addEventListener("click", () => {
   if (pick && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") cancelPick();
+  if (e.key === "Escape") {
+    cancelPick();
+    layout.closeRadial();
+    layoutMenu.classList.remove("open");
+  }
   if (e.key === "Enter" && pick && !pick.labels && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
+  if (e.key === "F11") {
+    e.preventDefault();
+    void toggleFullscreen();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && state.brush.arch) {
+    e.preventDefault();
+    undoBrush();
+  }
 });
 
 // ---------- carga de modelos ----------
@@ -241,11 +422,15 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
     status(`Abriendo ${file.name}…`);
     const model = parseModel(await file.arrayBuffer(), file.name);
     const arch = forced ?? guessArch(file.name, viewer.has("upper"), viewer.has("lower"));
+    if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     delete state.seg[arch];
     viewer.clearToothLabels(arch);
     state.models[arch] = { name: file.name, triangles: Math.round(model.triangles) };
     $("#empty").style.display = "none";
+    // Si la arcada recién cargada estaba oculta por el selector, se muestran las dos.
+    if (state.show !== "both" && state.show !== arch) state.show = "both";
+    applyVisibility();
     status(`${arch === "upper" ? "Superior" : "Inferior"}: ${file.name} · ${Math.round(model.triangles).toLocaleString("es-AR")} triángulos`);
     if (state.tool === "modelos") renderPanel();
   } catch (err) {
@@ -279,51 +464,57 @@ stage.addEventListener("drop", (e) => {
   for (const f of Array.from(e.dataTransfer?.files ?? [])) void openFile(f);
 });
 
-// ---------- vistas y navegación ----------
+// ---------- vistas ----------
 
 document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
   b.addEventListener("click", () => viewer.setView(b.dataset.view as ViewName)),
 );
-document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
-  b.addEventListener("click", () => {
-    cancelPick();
-    state.tool = b.dataset.tool as Tool;
-    renderPanel();
-  }),
-);
 
 // ---------- paneles ----------
 
-const panel = $("#panel");
+let shownTool: Tool | null = null;
+const scrollTops: Partial<Record<Tool, number>> = {};
 
 function renderPanel(): void {
+  const scroller = panelBody.parentElement;
+  if (shownTool && scroller) scrollTops[shownTool] = scroller.scrollTop;
   document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.tool));
+  for (const t of TOOLS) hosts[t.id].classList.toggle("active", t.id === state.tool);
   switch (state.tool) {
     case "modelos":
-      return panelModelos();
+      panelModelos();
+      break;
     case "segmentar":
-      return panelSegmentar();
+      panelSegmentar();
+      break;
     case "medir":
-      return panelMedir();
+      panelMedir();
+      break;
     case "bolton":
-      return panelBolton();
+      panelBolton();
+      break;
     case "espacio":
-      return panelEspacio();
+      panelEspacio();
+      break;
     case "oclusion":
-      return panelOclusion();
+      panelOclusion();
+      break;
     case "arcada":
-      return panelArcada();
+      panelArcada();
+      break;
   }
+  if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
+  shownTool = state.tool;
 }
 
 function panelModelos(): void {
+  const panel = hosts.modelos;
   const archRow = (arch: Arch, label: string): string => {
     const m = state.models[arch];
     return `
       <div class="row">
         <div class="grow"><div class="name"><b>${label}</b></div>
           <div class="sub">${m ? `${esc(m.name)} · ${m.triangles.toLocaleString("es-AR")} tri.` : "Sin cargar"}</div></div>
-        ${m ? `<input type="checkbox" data-vis="${arch}" checked title="Mostrar/ocultar"/>` : ""}
         <button class="btn small" data-open="${arch}">${m ? "Cambiar" : "Abrir"}</button>
         ${m ? `<button class="btn small danger" data-remove="${arch}">Quitar</button>` : ""}
       </div>`;
@@ -332,35 +523,38 @@ function panelModelos(): void {
   panel.innerHTML = `
     <h2>Modelos</h2>
     <p class="lead">Cargá los escaneos de ambas arcadas (.STL o .PLY). Se procesan solo en esta computadora.</p>
+    ${guideHtml("modelos")}
     ${archRow("upper", "Arcada superior")}
     ${archRow("lower", "Arcada inferior")}
+    <p class="sub">Para ver una sola arcada usá el selector «Arcadas» arriba a la derecha del visor.</p>
     <h3>Orientación del caso</h3>
     <div class="row"><span class="grow sub">Eje vertical del archivo</span>
       <select id="up-axis"><option value="Z" ${o.upAxis === "Z" ? "selected" : ""}>Z</option><option value="Y" ${o.upAxis === "Y" ? "selected" : ""}>Y</option></select></div>
     <div class="row"><label class="grow sub" for="flip">Invertir arriba/abajo</label><input type="checkbox" id="flip" ${o.flip ? "checked" : ""}/></div>
     <p class="note">La superior debe verse arriba en la vista frontal. Las medidas se asumen en milímetros (los archivos STL/PLY no guardan unidades).</p>`;
+  bindGuide(panel, "modelos", renderPanel);
   panel.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => b.addEventListener("click", () => askFile(b.dataset.open as Arch)));
-  panel.querySelectorAll<HTMLInputElement>("[data-vis]").forEach((c) =>
-    c.addEventListener("change", () => viewer.setVisible(c.dataset.vis as Arch, c.checked)),
-  );
   panel.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => {
       const arch = b.dataset.remove as Arch;
+      if (state.brush.arch === arch) stopBrush();
       viewer.removeModel(arch);
       viewer.clearToothLabels(arch);
       delete state.seg[arch];
       delete state.models[arch];
+      if (state.show === arch) state.show = "both";
+      applyVisibility();
       if (!viewer.has("upper") && !viewer.has("lower")) $("#empty").style.display = "flex";
       renderPanel();
     }),
   );
   const applyOrientation = (): void =>
-    viewer.setOrientation({ upAxis: $<HTMLSelectElement>("#up-axis").value as "Z" | "Y", flip: $<HTMLInputElement>("#flip").checked });
-  $("#up-axis").addEventListener("change", () => {
+    viewer.setOrientation({ upAxis: $<HTMLSelectElement>("#up-axis", panel).value as "Z" | "Y", flip: $<HTMLInputElement>("#flip", panel).checked });
+  $("#up-axis", panel).addEventListener("change", () => {
     applyOrientation();
     viewer.setView("frontal");
   });
-  $("#flip").addEventListener("change", () => {
+  $("#flip", panel).addEventListener("change", () => {
     applyOrientation();
     viewer.setView("frontal");
   });
@@ -372,6 +566,18 @@ function panelModelos(): void {
 const SEG_TOOTH_COLORS = ["#6CA6FF", "#FEC605", "#7ED6A8", "#FF9F7A", "#B79CFF", "#5CD0E0"];
 const SEG_GUM_COLOR = "#C9D3E6";
 const GUM_POINTS = 4;
+const segPalette = SEG_TOOTH_COLORS.map((h) => new Color(h));
+const segGum = new Color(SEG_GUM_COLOR);
+
+const orderOf = (arch: Arch): readonly number[] => (arch === "upper" ? UPPER_ORDER : LOWER_ORDER);
+
+/** Color de una etiqueta (0 = encía); depende del lugar del diente en la arcada, así que no cambia al retocar. */
+function labelColor(arch: Arch, label: number): Color {
+  if (label <= 0) return segGum;
+  const i = orderOf(arch).indexOf(label);
+  return i < 0 ? segGum : segPalette[i % segPalette.length];
+}
+const labelHex = (arch: Arch, label: number): string => `#${labelColor(arch, label).getHexString()}`;
 
 const negate = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
 /** Dirección oclusal de la arcada: la superior "mira" hacia abajo, la inferior hacia arriba. */
@@ -389,14 +595,20 @@ function startSegmentation(arch: Arch): void {
   }
   // Se oculta la otra arcada para que los clics caigan sobre la que se segmenta.
   const other: Arch = arch === "upper" ? "lower" : "upper";
-  const otherWasVisible = viewer.isVisible(other);
-  viewer.setVisible(other, false);
+  if (state.show !== "both" && state.show !== arch) state.show = arch;
+  pickHidden.add(other);
+  applyVisibility();
   viewer.setView(arch === "upper" ? "oclusalInf" : "oclusalSup");
   const restore = (): void => {
-    if (otherWasVisible) viewer.setVisible(other, true);
+    pickHidden.delete(other);
+    applyVisibility();
   };
   startPick({
     labels: [...teeth.map((t) => `Diente ${t}`), ...Array.from({ length: GUM_POINTS }, (_, i) => `Encía (${i + 1} de ${GUM_POINTS})`)],
+    hints: [
+      ...teeth.map((t) => `Hacé clic en el centro de la corona del ${toothName(t)}.`),
+      ...Array.from({ length: GUM_POINTS }, () => "Hacé clic sobre la encía, bien lejos de los dientes (adelante, atrás y a cada lado)."),
+    ],
     onCancel: restore,
     onDone: (pts) => {
       restore();
@@ -415,6 +627,16 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Prom
     positions[3 * i + 1] = posAttr.getY(i);
     positions[3 * i + 2] = posAttr.getZ(i);
   }
+  const nAttr = geo.getAttribute("normal");
+  let normals: Float32Array | null = null;
+  if (nAttr && nAttr.count === posAttr.count) {
+    normals = new Float32Array(nAttr.count * 3);
+    for (let i = 0; i < nAttr.count; i++) {
+      normals[3 * i] = nAttr.getX(i);
+      normals[3 * i + 1] = nAttr.getY(i);
+      normals[3 * i + 2] = nAttr.getZ(i);
+    }
+  }
   const index = geo.index ? Uint32Array.from(geo.index.array as ArrayLike<number>) : null;
   const seeds = [
     ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
@@ -423,39 +645,29 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Prom
   const occlusal = occlusalDir(arch);
   try {
     status("Segmentando…");
+    if (state.brush.arch === arch) stopBrush();
     const res = await runSegmentation({ positions, index, seeds, occlusal });
-
-    // Colores por vértice
-    const palette = SEG_TOOTH_COLORS.map((h) => new Color(h));
-    const gum = new Color(SEG_GUM_COLOR);
     const colors = new Float32Array(res.labels.length * 3);
-    const colorOf = new Map<number, Color>();
-    teeth.forEach((t, i) => colorOf.set(t, palette[i % palette.length]));
-    for (let v = 0; v < res.labels.length; v++) {
-      const c = colorOf.get(res.labels[v]) ?? gum;
-      colors[3 * v] = c.r;
-      colors[3 * v + 1] = c.g;
-      colors[3 * v + 2] = c.b;
-    }
+    const seg: SegState = {
+      metrics: [],
+      up: occlusal,
+      labels: res.labels,
+      positions,
+      normals,
+      colors,
+      spacing: res.spacing,
+      history: new LabelHistory(),
+    };
+    state.seg[arch] = seg;
+    recolorAll(arch);
     viewer.setVertexColors(arch, colors);
-
-    // Medidas, anchos para Bolton y números sobre cada diente
-    const metrics = measureTeeth(positions, res.labels, teeth, occlusal, res.spacing);
-    state.seg[arch] = { metrics, up: occlusal };
-    for (const m of metrics) state.widths[m.fdi] = Math.round(m.width * 100) / 100;
-    viewer.setToothLabels(
-      arch,
-      metrics.map((m) => ({
-        text: String(m.fdi),
-        pos: [m.centroid[0] + occlusal[0] * 3.5, m.centroid[1] + occlusal[1] * 3.5, m.centroid[2] + occlusal[2] * 3.5] as Vec3,
-      })),
-    );
-    const found = new Set(metrics.map((m) => m.fdi));
+    refreshMetrics(arch);
+    const found = new Set(seg.metrics.map((m) => m.fdi));
     const missing = teeth.filter((t) => !found.has(t));
     status(
       missing.length
-        ? `Segmentados ${metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
-        : `Segmentados ${metrics.length} dientes. Anchos cargados en Bolton.`,
+        ? `Segmentados ${seg.metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
+        : `Segmentados ${seg.metrics.length} dientes. Anchos cargados en Bolton.`,
     );
   } catch (err) {
     status(`No se pudo segmentar: ${(err as Error).message}`);
@@ -463,20 +675,176 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Prom
   if (state.tool === "segmentar") renderPanel();
 }
 
+/** Pinta todos los vértices según sus etiquetas. */
+function recolorAll(arch: Arch): void {
+  const seg = state.seg[arch];
+  if (!seg) return;
+  const cache = new Map<number, Color>();
+  for (let v = 0; v < seg.labels.length; v++) {
+    const l = seg.labels[v];
+    let c = cache.get(l);
+    if (!c) cache.set(l, (c = labelColor(arch, l)));
+    seg.colors[3 * v] = c.r;
+    seg.colors[3 * v + 1] = c.g;
+    seg.colors[3 * v + 2] = c.b;
+  }
+}
+
+/** Recalcula medidas, anchos de Bolton y números sobre cada diente a partir de las etiquetas actuales. */
+function refreshMetrics(arch: Arch): void {
+  const seg = state.seg[arch];
+  if (!seg) return;
+  const before = new Set(seg.metrics.map((m) => m.fdi));
+  seg.metrics = measureTeeth(seg.positions, seg.labels, orderOf(arch), seg.up, seg.spacing);
+  const now = new Set(seg.metrics.map((m) => m.fdi));
+  for (const t of before) if (!now.has(t)) delete state.widths[t];
+  for (const m of seg.metrics) state.widths[m.fdi] = Math.round(m.width * 100) / 100;
+  const up = seg.up;
+  viewer.setToothLabels(
+    arch,
+    seg.metrics.map((m) => ({
+      text: String(m.fdi),
+      pos: [m.centroid[0] + up[0] * 3.5, m.centroid[1] + up[1] * 3.5, m.centroid[2] + up[2] * 3.5] as Vec3,
+    })),
+  );
+}
+
 function clearSegmentation(arch: Arch): void {
+  if (state.brush.arch === arch) stopBrush();
   viewer.setVertexColors(arch, null);
   viewer.clearToothLabels(arch);
   delete state.seg[arch];
 }
 
+// ---------- retoque manual con pincel ----------
+
+let strokeBackup: Int16Array | null = null;
+let strokeChanged = false;
+
+function startBrush(arch: Arch): void {
+  const seg = state.seg[arch];
+  if (!seg) return;
+  cancelPick();
+  stopBrush();
+  state.brush.arch = arch;
+  // La otra arcada se oculta mientras se retoca, para que no tape el modelo.
+  const other: Arch = arch === "upper" ? "lower" : "upper";
+  if (state.show !== "both" && state.show !== arch) state.show = arch;
+  pickHidden.add(other);
+  applyVisibility();
+  document.body.classList.add("brushing");
+  viewer.setBrushRadius(state.brush.radius);
+  viewer.setBrush(arch, {
+    onStroke: (point, normal) => {
+      const s = state.seg[arch];
+      if (!s) return;
+      if (!strokeBackup) {
+        strokeBackup = s.labels.slice();
+        strokeChanged = false;
+      }
+      const changed = paintSphere(s.positions, s.labels, point, state.brush.radius, state.brush.tooth, { normals: s.normals ?? undefined, normal });
+      if (changed.length === 0) return;
+      strokeChanged = true;
+      const c = labelColor(arch, state.brush.tooth);
+      for (const v of changed) {
+        s.colors[3 * v] = c.r;
+        s.colors[3 * v + 1] = c.g;
+        s.colors[3 * v + 2] = c.b;
+      }
+      viewer.refreshColors(arch);
+    },
+    onEnd: () => {
+      const s = state.seg[arch];
+      if (s && strokeBackup && strokeChanged) {
+        s.history.push(strokeBackup);
+        refreshMetrics(arch);
+        if (state.tool === "segmentar") renderPanel();
+      }
+      strokeBackup = null;
+      strokeChanged = false;
+    },
+  });
+  status("Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.");
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function stopBrush(): void {
+  if (!state.brush.arch) return;
+  state.brush.arch = null;
+  viewer.setBrush(null);
+  document.body.classList.remove("brushing");
+  pickHidden.clear();
+  applyVisibility();
+  strokeBackup = null;
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function undoBrush(): void {
+  const arch = state.brush.arch;
+  const s = arch ? state.seg[arch] : undefined;
+  if (!arch || !s) return;
+  const prev = s.history.pop();
+  if (!prev) {
+    status("No hay nada para deshacer.");
+    return;
+  }
+  s.labels.set(prev);
+  recolorAll(arch);
+  viewer.refreshColors(arch);
+  refreshMetrics(arch);
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function brushHtml(arch: Arch): string {
+  const order = orderOf(arch);
+  const b = state.brush;
+  const active = b.arch === arch;
+  const seg = state.seg[arch]!;
+  return `
+    <h3>Retocar a mano</h3>
+    ${guideOnly(
+      "segmentar",
+      `<p class="guide-inline">Elegí un diente y tocá <b>Activar pincel</b>: pintá sobre el modelo la zona que le corresponde (si un diente quedó mezclado con otro o con la encía). Con <b>Encía</b> borrás lo que no es diente. Las medidas y los anchos de Bolton se actualizan solos.</p>`,
+    )}
+    <div class="chips" style="margin-top:8px">
+      ${order.map((t) => `<button class="chip ${b.tooth === t ? "sel" : ""}" data-brush-tooth="${t}" title="${toothName(t)}">${t}<i style="background:${labelHex(arch, t)}"></i></button>`).join("")}
+      <button class="chip wide ${b.tooth === 0 ? "sel" : ""}" data-brush-tooth="0" title="Devolver a la encía (borrar)">Encía (borrar)<i style="background:${labelHex(arch, 0)}"></i></button>
+    </div>
+    <div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>
+    <div class="row">
+      <button class="btn ${active ? "on" : "primary"}" id="brush-toggle">${active ? "Terminar retoque" : "Activar pincel"}</button>
+      <button class="btn" id="brush-undo" ${active && seg.history.size > 0 ? "" : "disabled"}>Deshacer</button>
+    </div>
+    ${active ? '<p class="sub">Pincel activo · Ctrl+Z deshace la última pincelada.</p>' : ""}`;
+}
+
+function bindBrush(panel: HTMLElement, arch: Arch): void {
+  panel.querySelectorAll<HTMLButtonElement>("[data-brush-tooth]").forEach((c) =>
+    c.addEventListener("click", () => {
+      state.brush.tooth = Number(c.dataset.brushTooth);
+      panel.querySelectorAll<HTMLButtonElement>("[data-brush-tooth]").forEach((x) => x.classList.toggle("sel", x === c));
+    }),
+  );
+  const r = $<HTMLInputElement>("#brush-r", panel);
+  r.addEventListener("input", () => {
+    state.brush.radius = Number(r.value);
+    $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
+    viewer.setBrushRadius(state.brush.radius);
+  });
+  $("#brush-toggle", panel).addEventListener("click", () => (state.brush.arch === arch ? stopBrush() : startBrush(arch)));
+  $("#brush-undo", panel).addEventListener("click", undoBrush);
+}
+
 function panelSegmentar(): void {
+  const panel = hosts.segmentar;
   const arch = state.segArch;
-  const order = arch === "upper" ? UPPER_ORDER : LOWER_ORDER;
+  const order = orderOf(arch);
   const sel = new Set(state.segTeeth[arch]);
   const seg = state.seg[arch];
   panel.innerHTML = `
     <h2>Segmentar</h2>
-    <p class="lead">Marcá un punto sobre cada diente, en orden, y después ${GUM_POINTS} puntos en la encía, lejos de los dientes. DoryCast separa los dientes y mide el ancho de cada uno.</p>
+    <p class="lead">DoryCast separa los dientes de la encía a partir de los puntos que marques y mide el ancho de cada uno.</p>
+    ${guideHtml("segmentar")}
     <div class="row"><span class="grow sub">Arcada</span>
       <select id="seg-arch"><option value="upper" ${arch === "upper" ? "selected" : ""}>Superior</option><option value="lower" ${arch === "lower" ? "selected" : ""}>Inferior</option></select></div>
     <h3>Dientes presentes</h3>
@@ -487,12 +855,14 @@ function panelSegmentar(): void {
         ? `<h3>Resultado</h3>
            <div class="widths">${seg.metrics.map((m) => `<div class="row"><span class="grow">${m.fdi}</span><b>${mm(m.width, 1)}</b></div>`).join("")}</div>
            <p class="sub">Los anchos ya están cargados en Bolton.</p>
-           <div class="row"><button class="btn small danger" id="seg-clear">Quitar segmentación</button></div>`
+           <div class="row"><button class="btn small danger" id="seg-clear">Quitar segmentación</button></div>
+           ${brushHtml(arch)}`
         : ""
     }
     <p class="note">Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. El ancho es una estimación: podés corregirlo a mano en Bolton. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
-  $("#seg-arch").addEventListener("change", () => {
-    state.segArch = $<HTMLSelectElement>("#seg-arch").value as Arch;
+  bindGuide(panel, "segmentar", renderPanel);
+  $("#seg-arch", panel).addEventListener("change", () => {
+    state.segArch = $<HTMLSelectElement>("#seg-arch", panel).value as Arch;
     renderPanel();
   });
   panel.querySelectorAll<HTMLInputElement>("[data-seg-tooth]").forEach((c) =>
@@ -501,24 +871,29 @@ function panelSegmentar(): void {
       state.segTeeth[arch] = order.filter((t) => on.has(t));
     }),
   );
-  $("#seg-go").addEventListener("click", () => startSegmentation(arch));
+  $("#seg-go", panel).addEventListener("click", () => startSegmentation(arch));
   panel.querySelector("#seg-clear")?.addEventListener("click", () => {
     clearSegmentation(arch);
     renderPanel();
   });
+  if (seg) bindBrush(panel, arch);
 }
 
 function panelMedir(): void {
+  const panel = hosts.medir;
   panel.innerHTML = `
     <h2>Medir</h2>
     <p class="lead">Distancia entre dos puntos sobre el modelo.</p>
+    ${guideHtml("medir")}
     <button class="btn primary" id="measure">Nueva medida</button>
     <h3>Medidas</h3>
     <div id="dist-list">${state.distances.map((d, i) => `<div class="row"><span class="grow">#${i + 1}</span><b>${mm(d)}</b></div>`).join("") || '<p class="sub">Todavía no hay medidas.</p>'}</div>
     ${state.distances.length ? '<button class="btn small" id="clear-d">Borrar medidas</button>' : ""}`;
-  $("#measure").addEventListener("click", () =>
+  bindGuide(panel, "medir", renderPanel);
+  $("#measure", panel).addEventListener("click", () =>
     startPick({
       labels: ["Primer punto", "Segundo punto"],
+      hints: ["Hacé clic en un extremo de lo que querés medir.", "Ahora hacé clic en el otro extremo."],
       onDone: ([a, b]) => {
         state.distances.push(dist(a, b));
         status(`Distancia: ${mm(dist(a, b))}`);
@@ -560,18 +935,21 @@ function toothInputs(teeth: readonly number[]): string {
 }
 
 function panelBolton(): void {
+  const panel = hosts.bolton;
   panel.innerHTML = `
     <h2>Bolton</h2>
     <p class="lead">Ancho mesiodistal de cada diente (mm). Escribilo, o usá ⌖ y marcá mesial y distal sobre el modelo.</p>
+    ${guideHtml("bolton")}
     <h3>Superior</h3>${toothInputs(UPPER_TEETH)}
     <h3>Inferior</h3>${toothInputs(LOWER_TEETH)}
     <h3>Resultado</h3><div id="bolton-res">${boltonResultsHtml()}</div>
     <p class="note">Referencias: anterior 77,2 ± 1,65 % · total 91,3 ± 1,91 %. El exceso en mm se calcula respecto de la media.</p>`;
+  bindGuide(panel, "bolton", renderPanel);
   panel.querySelectorAll<HTMLInputElement>("[data-tooth]").forEach((inp) =>
     inp.addEventListener("input", () => {
       const v = parseFloat(inp.value.replace(",", "."));
       state.widths[Number(inp.dataset.tooth)] = Number.isFinite(v) && v > 0 ? v : undefined;
-      $("#bolton-res").innerHTML = boltonResultsHtml();
+      $("#bolton-res", panel).innerHTML = boltonResultsHtml();
     }),
   );
   panel.querySelectorAll<HTMLButtonElement>("[data-measure]").forEach((b) =>
@@ -579,6 +957,10 @@ function panelBolton(): void {
       const tooth = Number(b.dataset.measure);
       startPick({
         labels: [`Mesial del ${tooth}`, `Distal del ${tooth}`],
+        hints: [
+          `Hacé clic en el punto más mesial del ${tooth} (el más cercano a la línea media).`,
+          `Ahora el punto más distal del ${tooth} (el más alejado de la línea media).`,
+        ],
         onDone: ([a, c]) => {
           state.widths[tooth] = Math.round(dist(a, c) * 100) / 100;
           panelBolton();
@@ -589,6 +971,7 @@ function panelBolton(): void {
 }
 
 function panelEspacio(): void {
+  const panel = hosts.espacio;
   const row = (arch: Arch, label: string, teeth: readonly number[]): string => {
     const len = state.arcLength[arch];
     const res = len !== undefined ? spaceAnalysis(len, state.widths, teeth) : null;
@@ -605,8 +988,10 @@ function panelEspacio(): void {
   panel.innerHTML = `
     <h2>Espacio</h2>
     <p class="lead">Espacio disponible frente al necesario. Marcá puntos a lo largo del arco, de mesial del 6 a mesial del 6, pasando por los puntos de contacto.</p>
+    ${guideHtml("espacio")}
     ${row("upper", "Superior", UPPER_TEETH)}${row("lower", "Inferior", LOWER_TEETH)}
     <p class="note">El espacio necesario usa los 12 anchos cargados en Bolton. Negativo = falta lugar.</p>`;
+  bindGuide(panel, "espacio", renderPanel);
   panel.querySelectorAll<HTMLButtonElement>("[data-arc-auto]").forEach((b) =>
     b.addEventListener("click", () => {
       const arch = b.dataset.arcAuto as Arch;
@@ -622,6 +1007,7 @@ function panelEspacio(): void {
     b.addEventListener("click", () =>
       startPick({
         openLabel: "Clic a lo largo del arco · Enter para terminar",
+        hint: "Empezá en mesial del primer molar de un lado y seguí por los puntos de contacto hasta el otro primer molar.",
         minPoints: 3,
         onDone: (pts) => {
           state.arcLength[b.dataset.arc as Arch] = polylineLength(pts);
@@ -633,10 +1019,12 @@ function panelEspacio(): void {
 }
 
 function panelOclusion(): void {
+  const panel = hosts.oclusion;
   const r = state.occlusion;
   panel.innerHTML = `
     <h2>Oclusión</h2>
     <p class="lead">Resalte (overjet) y sobremordida (overbite). Se necesitan ambas arcadas cargadas y en oclusión.</p>
+    ${guideHtml("oclusion")}
     <button class="btn primary" id="occ">Medir</button>
     ${
       r
@@ -646,11 +1034,13 @@ function panelOclusion(): void {
         : ""
     }
     <p class="note">Valores habituales: 1–3 mm. El plano oclusal se define con el punto incisal medio y una cúspide de cada primer molar.</p>`;
-  $("#occ").addEventListener("click", () => {
+  bindGuide(panel, "oclusion", renderPanel);
+  $("#occ", panel).addEventListener("click", () => {
     if (!viewer.has("upper") || !viewer.has("lower")) {
       status("Para medir oclusión cargue las dos arcadas.");
       return;
     }
+    if (state.show !== "both") setShow("both");
     startPick({
       labels: [
         "Borde incisal del incisivo central superior",
@@ -658,6 +1048,13 @@ function panelOclusion(): void {
         "Punto incisal medio (entre los centrales)",
         "Cúspide del primer molar derecho",
         "Cúspide del primer molar izquierdo",
+      ],
+      hints: [
+        "Vista frontal o lateral: clic en el borde más bajo del central superior.",
+        "Clic en el borde más alto del central inferior (el que toca o queda cerca del superior).",
+        "Clic en el punto medio del borde incisal, justo entre los dos centrales.",
+        "Clic en la punta de una cúspide del primer molar del lado derecho del paciente.",
+        "Clic en la punta de una cúspide del primer molar del lado izquierdo.",
       ],
       onDone: ([upperEdge, lowerEdge, incisalMid, molarR, molarL]) => {
         try {
@@ -674,10 +1071,12 @@ function panelOclusion(): void {
 const FORM_LABEL = { triangular: "Triangular", ovoide: "Ovoide", cuadrada: "Cuadrada" } as const;
 
 function panelArcada(): void {
+  const panel = hosts.arcada;
   const a = state.arch;
   panel.innerHTML = `
     <h2>Arcada</h2>
     <p class="lead">Forma de arcada y curva de Spee.</p>
+    ${guideHtml("arcada")}
     <h3>Forma de arcada</h3>
     <button class="btn primary" id="arch">Medir forma</button>
     ${
@@ -690,9 +1089,17 @@ function panelArcada(): void {
     <button class="btn primary" id="spee">Medir Spee</button>
     ${state.spee !== null ? `<div class="card"><div class="label">Profundidad</div><div class="big">${state.spee.toFixed(1)} mm</div></div>` : ""}
     <p class="note">Spee: marcá el borde incisal y las cúspides vestibulares hasta la cúspide distal del último molar (mínimo 3 puntos). La clasificación de forma usa umbrales orientativos configurables.</p>`;
-  $("#arch").addEventListener("click", () =>
+  bindGuide(panel, "arcada", renderPanel);
+  $("#arch", panel).addEventListener("click", () =>
     startPick({
       labels: ["Cúspide del canino derecho", "Cúspide del canino izquierdo", "Cúspide del primer molar derecho", "Cúspide del primer molar izquierdo", "Borde incisal medio"],
+      hints: [
+        "Clic en la punta de la cúspide del canino del lado derecho del paciente.",
+        "Clic en la punta de la cúspide del canino del lado izquierdo.",
+        "Clic en la cúspide mesiovestibular del primer molar derecho.",
+        "Clic en la cúspide mesiovestibular del primer molar izquierdo.",
+        "Clic en el punto medio del borde incisal, entre los dos centrales.",
+      ],
       onDone: ([canineR, canineL, molarR, molarL, incisalMid]) => {
         try {
           state.arch = archForm({ canineR, canineL, molarR, molarL, incisalMid });
@@ -703,9 +1110,10 @@ function panelArcada(): void {
       },
     }),
   );
-  $("#spee").addEventListener("click", () =>
+  $("#spee", panel).addEventListener("click", () =>
     startPick({
       openLabel: "Borde incisal → cúspides → molar distal · Enter para terminar",
+      hint: "Marcá de adelante hacia atrás: borde incisal, cúspide del canino, premolares y molares, hasta la cúspide distal del último molar.",
       minPoints: 3,
       onDone: (pts) => {
         state.spee = speeDepth(pts);
@@ -736,6 +1144,7 @@ void midpoint;
 void APP_NAME;
 
 renderPanel();
+layout.toolChanged(state.tool);
 
 // ---------- Aviso inicial (una sola vez por computadora) ----------
 

@@ -1,0 +1,329 @@
+// Disposición de las herramientas: barra fija, cajón colapsable o burbuja flotante.
+//
+//  - fijo:     riel + panel siempre visibles a la izquierda (como antes).
+//  - cajon:    riel angosto de íconos; el panel es un cajón que se abre y se cierra.
+//  - burbuja:  se oculta toda la barra; una burbuja movible despliega las herramientas en círculo
+//              y cada herramienta abre una ventana flotante. Al cambiar de herramienta la ventana
+//              anterior desaparece y, al volver, reaparece con todo lo cargado (el contenido de cada
+//              herramienta vive en su propio bloque que nunca se destruye).
+
+import { loadPref, savePref } from "./prefs";
+import { radialLayout } from "./radial";
+import { TOOLS, svg, toolLabel } from "./tools";
+import type { Tool } from "./tools";
+
+export type LayoutMode = "fijo" | "cajon" | "burbuja";
+
+export const LAYOUT_LABELS: Record<LayoutMode, { title: string; desc: string }> = {
+  fijo: { title: "Barra fija", desc: "Riel y panel siempre visibles" },
+  cajon: { title: "Cajón colapsable", desc: "El panel se abre y se cierra" },
+  burbuja: { title: "Burbuja flotante", desc: "Pantalla limpia, herramientas en círculo" },
+};
+
+interface Pos {
+  x: number;
+  y: number;
+}
+
+export interface LayoutRefs {
+  body: HTMLElement;
+  stage: HTMLElement;
+  /** Contenedor con scroll del panel fijo/cajón. */
+  panelAside: HTMLElement;
+  /** Contenedor de los bloques de cada herramienta; se muda entre el panel y la ventana flotante. */
+  panelBody: HTMLElement;
+  drawerHandle: HTMLElement;
+}
+
+export interface LayoutHooks {
+  currentTool(): Tool;
+  /** Selecciona la herramienta (cancela selección de puntos, redibuja el panel). */
+  selectTool(tool: Tool): void;
+}
+
+export class LayoutManager {
+  mode: LayoutMode;
+  private drawerOpen = false;
+  private winOpen = false;
+  private radialOpen = false;
+  /** Centro de la burbuja como fracción del visor (0..1), para que sobreviva a cambios de tamaño. */
+  private bubbleFrac: Pos = loadPref<Pos>("burbuja", { x: 0.05, y: 0.45 });
+  private winPos: Record<string, Pos> = loadPref<Record<string, Pos>>("ventanasPos", {});
+  private readonly bubble: HTMLButtonElement;
+  private readonly radial: HTMLElement;
+  private readonly win: HTMLElement;
+  private readonly winTitle: HTMLElement;
+  private readonly winBody: HTMLElement;
+  private listeners: ((m: LayoutMode) => void)[] = [];
+
+  constructor(private refs: LayoutRefs, private hooks: LayoutHooks) {
+    const saved = loadPref<LayoutMode>("disposicion", "fijo");
+    this.mode = saved in LAYOUT_LABELS ? saved : "fijo";
+
+    const { stage } = refs;
+    this.radial = document.createElement("div");
+    this.radial.className = "radial";
+    this.radial.innerHTML = `<div class="radial-backdrop"></div><div class="radial-items"></div>`;
+    this.bubble = document.createElement("button");
+    this.bubble.className = "bubble";
+    this.bubble.title = "Herramientas (arrastrá para mover)";
+    this.bubble.innerHTML = `<img src="./icono.png" alt="" draggable="false"/>`;
+    this.win = document.createElement("div");
+    this.win.className = "fwin hidden";
+    this.win.innerHTML = `<div class="fwin-head"><span class="fwin-title"></span>
+      <button class="fwin-close" title="Ocultar ventana">${svg("minimizar")}</button></div><div class="fwin-body"></div>`;
+    this.winTitle = this.win.querySelector(".fwin-title")!;
+    this.winBody = this.win.querySelector(".fwin-body")!;
+    stage.append(this.win, this.radial, this.bubble);
+
+    this.radial.querySelector(".radial-backdrop")!.addEventListener("pointerdown", () => this.closeRadial());
+    this.win.querySelector(".fwin-close")!.addEventListener("click", () => this.closeWindow());
+    this.setupBubbleDrag();
+    this.setupWindowDrag();
+    refs.drawerHandle.addEventListener("click", () => this.toggleDrawer());
+    new ResizeObserver(() => {
+      this.placeBubble();
+      this.clampWindow();
+    }).observe(stage);
+    this.apply();
+  }
+
+  onModeChange(fn: (m: LayoutMode) => void): void {
+    this.listeners.push(fn);
+  }
+
+  setMode(m: LayoutMode): void {
+    if (m === this.mode) return;
+    this.mode = m;
+    savePref("disposicion", m);
+    this.closeRadial();
+    // Al pasar a cajón se muestra abierto; a burbuja, limpio (sin ventana) para ver el modelo.
+    this.drawerOpen = m === "cajon";
+    this.winOpen = false;
+    this.apply();
+    this.listeners.forEach((fn) => fn(m));
+  }
+
+  /** Clic sobre una herramienta (riel o menú circular). */
+  toolClicked(tool: Tool): void {
+    const same = tool === this.hooks.currentTool();
+    if (this.mode === "fijo") {
+      this.hooks.selectTool(tool);
+    } else if (this.mode === "cajon") {
+      if (same && this.drawerOpen) this.drawerOpen = false;
+      else {
+        this.hooks.selectTool(tool);
+        this.drawerOpen = true;
+      }
+      this.apply();
+    } else {
+      this.closeRadial();
+      if (same && this.winOpen) this.winOpen = false;
+      else {
+        this.hooks.selectTool(tool);
+        this.winOpen = true;
+        this.placeWindow(tool);
+      }
+      this.apply();
+    }
+  }
+
+  /** La herramienta cambió por otro camino (por ejemplo el programa pasó a "Segmentar"). */
+  toolChanged(tool: Tool): void {
+    this.winTitle.textContent = toolLabel(tool);
+    if (this.mode === "burbuja" && this.winOpen) this.placeWindow(tool);
+  }
+
+  /** Abre el panel/ventana de la herramienta actual si estaba cerrado. */
+  reveal(): void {
+    if (this.mode === "cajon") this.drawerOpen = true;
+    if (this.mode === "burbuja" && !this.winOpen) {
+      this.winOpen = true;
+      this.placeWindow(this.hooks.currentTool());
+    }
+    this.apply();
+  }
+
+  toggleDrawer(): void {
+    this.drawerOpen = !this.drawerOpen;
+    this.apply();
+  }
+
+  closeWindow(): void {
+    this.winOpen = false;
+    this.apply();
+  }
+
+  // ---------- aplicar el estado al DOM ----------
+
+  private apply(): void {
+    const { body, panelAside, panelBody, drawerHandle } = this.refs;
+    document.body.dataset.layout = this.mode;
+    body.classList.toggle("drawer-open", this.mode === "cajon" && this.drawerOpen);
+    drawerHandle.textContent = this.drawerOpen ? "‹" : "›";
+    drawerHandle.title = this.drawerOpen ? "Cerrar el cajón" : "Abrir el cajón";
+    const host = this.mode === "burbuja" ? this.winBody : panelAside;
+    if (panelBody.parentElement !== host) host.appendChild(panelBody);
+    this.win.classList.toggle("hidden", !(this.mode === "burbuja" && this.winOpen));
+    this.winTitle.textContent = toolLabel(this.hooks.currentTool());
+    this.bubble.classList.toggle("on", this.radialOpen);
+    this.placeBubble();
+  }
+
+  // ---------- burbuja ----------
+
+  private stageSize(): { w: number; h: number } {
+    const r = this.refs.stage.getBoundingClientRect();
+    return { w: r.width, h: r.height };
+  }
+
+  private bubbleCenter(): Pos {
+    const { w, h } = this.stageSize();
+    const r = 28;
+    return {
+      x: Math.min(Math.max(this.bubbleFrac.x * w, r + 4), Math.max(r + 4, w - r - 4)),
+      y: Math.min(Math.max(this.bubbleFrac.y * h, r + 4), Math.max(r + 4, h - r - 4)),
+    };
+  }
+
+  private placeBubble(): void {
+    const c = this.bubbleCenter();
+    this.bubble.style.left = `${c.x}px`;
+    this.bubble.style.top = `${c.y}px`;
+    if (this.radialOpen) this.openRadial();
+  }
+
+  private setupBubbleDrag(): void {
+    let start: { px: number; py: number; moved: boolean } | null = null;
+    this.bubble.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      start = { px: e.clientX, py: e.clientY, moved: false };
+      this.bubble.setPointerCapture(e.pointerId);
+    });
+    this.bubble.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      if (!start.moved && Math.hypot(e.clientX - start.px, e.clientY - start.py) < 5) return;
+      if (!start.moved) {
+        start.moved = true;
+        this.closeRadial();
+        this.bubble.classList.add("dragging");
+      }
+      const r = this.refs.stage.getBoundingClientRect();
+      const { w, h } = this.stageSize();
+      this.bubbleFrac = { x: (e.clientX - r.left) / w, y: (e.clientY - r.top) / h };
+      this.placeBubble();
+    });
+    const end = (): void => {
+      if (!start) return;
+      const moved = start.moved;
+      start = null;
+      this.bubble.classList.remove("dragging");
+      if (moved) {
+        // Se guarda la posición ya limitada al visor.
+        const c = this.bubbleCenter();
+        const { w, h } = this.stageSize();
+        this.bubbleFrac = { x: c.x / w, y: c.y / h };
+        savePref("burbuja", this.bubbleFrac);
+      } else if (this.radialOpen) this.closeRadial();
+      else this.openRadial();
+    };
+    this.bubble.addEventListener("pointerup", end);
+    this.bubble.addEventListener("pointercancel", () => {
+      start = null;
+      this.bubble.classList.remove("dragging");
+    });
+  }
+
+  openRadial(): void {
+    if (this.mode !== "burbuja") return;
+    this.radialOpen = true;
+    const { w, h } = this.stageSize();
+    const c = this.bubbleCenter();
+    const items = radialLayout(TOOLS.length, c.x, c.y, w, h);
+    const cur = this.hooks.currentTool();
+    const holder = this.radial.querySelector<HTMLElement>(".radial-items")!;
+    holder.style.left = `${c.x}px`;
+    holder.style.top = `${c.y}px`;
+    holder.innerHTML = TOOLS.map((t, i) => {
+      const it = items[i];
+      const ux = Math.cos(it.angle).toFixed(3);
+      const uy = Math.sin(it.angle).toFixed(3);
+      return `<button class="ritem ${t.id === cur && this.winOpen ? "active" : ""}" data-rtool="${t.id}" title="${t.label}"
+        style="--tx:${it.x.toFixed(1)}px;--ty:${it.y.toFixed(1)}px;--ux:${ux};--uy:${uy};--i:${i}">
+        ${svg(t.icon)}<span class="rlabel">${t.label}</span></button>`;
+    }).join("");
+    holder.querySelectorAll<HTMLButtonElement>("[data-rtool]").forEach((b) =>
+      b.addEventListener("click", () => this.toolClicked(b.dataset.rtool as Tool)),
+    );
+    this.radial.classList.add("open");
+    this.bubble.classList.add("on");
+    // Un cuadro después, para que la animación de salida desde el centro se vea.
+    requestAnimationFrame(() => holder.classList.add("spread"));
+  }
+
+  closeRadial(): void {
+    if (!this.radialOpen && !this.radial.classList.contains("open")) return;
+    this.radialOpen = false;
+    this.radial.classList.remove("open");
+    this.radial.querySelector(".radial-items")?.classList.remove("spread");
+    this.bubble.classList.remove("on");
+  }
+
+  isRadialOpen(): boolean {
+    return this.radialOpen;
+  }
+
+  // ---------- ventana flotante ----------
+
+  private defaultWindowPos(): Pos {
+    const { w } = this.stageSize();
+    const c = this.bubbleCenter();
+    const winW = this.win.offsetWidth || 340;
+    // A la derecha de la burbuja si entra; si no, a la izquierda.
+    const x = c.x + 44 + winW + 12 <= w ? c.x + 44 : Math.max(8, c.x - 44 - winW);
+    return { x, y: 12 };
+  }
+
+  private placeWindow(tool: Tool): void {
+    const p = this.winPos[tool] ?? this.defaultWindowPos();
+    this.win.style.left = `${p.x}px`;
+    this.win.style.top = `${p.y}px`;
+    this.winTitle.textContent = toolLabel(tool);
+    requestAnimationFrame(() => this.clampWindow());
+  }
+
+  private clampWindow(): void {
+    if (this.mode !== "burbuja") return;
+    const { w, h } = this.stageSize();
+    const ww = this.win.offsetWidth;
+    const wh = this.win.offsetHeight;
+    const x = Math.min(Math.max(parseFloat(this.win.style.left) || 0, 4), Math.max(4, w - ww - 4));
+    const y = Math.min(Math.max(parseFloat(this.win.style.top) || 0, 4), Math.max(4, h - Math.min(wh, 60) - 4));
+    this.win.style.left = `${x}px`;
+    this.win.style.top = `${y}px`;
+  }
+
+  private setupWindowDrag(): void {
+    const head = this.win.querySelector<HTMLElement>(".fwin-head")!;
+    let drag: { dx: number; dy: number } | null = null;
+    head.addEventListener("pointerdown", (e) => {
+      if ((e.target as HTMLElement).closest("button") || e.button !== 0) return;
+      const r = this.win.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      head.setPointerCapture(e.pointerId);
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const s = this.refs.stage.getBoundingClientRect();
+      this.win.style.left = `${e.clientX - s.left - drag.dx}px`;
+      this.win.style.top = `${e.clientY - s.top - drag.dy}px`;
+      this.clampWindow();
+    });
+    head.addEventListener("pointerup", () => {
+      if (!drag) return;
+      drag = null;
+      this.winPos[this.hooks.currentTool()] = { x: parseFloat(this.win.style.left), y: parseFloat(this.win.style.top) };
+      savePref("ventanasPos", this.winPos);
+    });
+  }
+}

@@ -83,3 +83,17 @@ arco. En total, 34 pruebas con las de la Etapa 1.
 - Sin retoque manual del resultado todavía.
 - El ancho mesiodistal no distingue puntos de contacto reales en dientes rotados o muy apiñados.
 - Cada vez que se segmenta una arcada se recalcula desde cero.
+
+
+## Retoque manual (Etapa 2b)
+
+Después de segmentar, el panel **Segmentar** muestra «Retocar a mano»:
+
+1. Elegir el diente a pintar (o **Encía** para borrar) y el tamaño del pincel (0,4–4 mm).
+2. **Activar pincel** y pintar sobre el modelo: botón izquierdo pinta, derecho rota, central mueve, rueda acerca.
+3. Al soltar, se recalculan los anchos mesiodistales (y Bolton) y los números sobre cada diente.
+4. **Deshacer** o Ctrl+Z revierte pinceladas (hasta 25).
+
+Detalles: el pincel es una esfera (`src/analysis/brush.ts`); solo toca vértices cuya normal mira hacia el mismo lado
+que la superficie tocada, para no pintar la cara de enfrente. También sirve para «crear» un diente que no se encontró.
+Pruebas en `tests/brush.test.ts`.

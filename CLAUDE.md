@@ -40,8 +40,12 @@ npm run tauri build  # instalador en src-tauri/target/release/bundle/nsis/
 ## Estructura
 
 ```
-src/main.ts            UI: barra superior, riel de herramientas, paneles, selección de puntos
-src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking con BVH, marcadores
+src/main.ts            UI: barra de título, paneles de cada herramienta, selección de puntos, retoque manual
+src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking con BVH, marcadores, pincel
+src/ui/                Interfaz: theme (claro/oscuro), chrome (ventana Tauri, pantalla completa), layout
+                       (barra fija / cajón / burbuja flotante), radial (geometría del menú circular, pura),
+                       guide (guías "Cómo se hace"), tools (íconos, herramientas, nombres FDI), prefs
+src/analysis/brush.ts  Pincel esférico sobre etiquetas por vértice + historial para deshacer (puro)
 src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de archivo
 src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
                        (+ worker y servicio), toothMetrics
@@ -54,6 +58,22 @@ samples/               Arcada sintética de muestra (no es un escaneo real)
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
 docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2
 ```
+
+## Interfaz (cambios pedidos por el autor, diciembre 2026)
+
+- **Modo oscuro** (variables CSS en `style.css`, `<html data-theme>`), se recuerda y al inicio sigue al sistema.
+- **Barra de título propia**: `decorations: false` en `tauri.conf.json`; botones minimizar/maximizar/cerrar en
+  `main.ts` y permisos en `src-tauri/capabilities/default.json`. En el navegador (`npm run dev`) esos botones no aparecen.
+- **Pantalla completa** (F11 o botón): se oculta la barra de título y la de estado; la de título reaparece al
+  acercar el mouse al borde de arriba.
+- **Disposición de herramientas** (menú de la barra de título): barra fija · cajón colapsable · burbuja flotante.
+  En la burbuja, el contenido de cada herramienta vive en su propio bloque (`hosts` en `main.ts`) que no se
+  destruye, así la ventana flotante vuelve con todo cargado. Durante una selección de puntos las ventanas se esconden.
+- **Selector «Arcadas»** (Ambas / Superior / Inferior) en el visor: vale para todas las herramientas (`state.show`).
+- **Guías «Cómo se hacen las cosas»**: por herramienta (`src/ui/guide.ts`), se ocultan con «Ya lo sé» o todas juntas
+  con el botón `?`. Con la guía visible, la barra de selección de puntos muestra una indicación por paso.
+- **Retoque manual de la segmentación**: pincel (botón izquierdo pinta, derecho rota, rueda acerca, Ctrl+Z deshace).
+  Reasigna etiquetas por vértice, recalcula anchos/Bolton y números FDI al soltar. Ver `docs/ETAPA2.md`.
 
 ## Convenciones
 
@@ -73,6 +93,10 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2
 - **Etapa 2 (hecha, semiautomática):** segmentación de dientes con semillas (un clic por diente + 4 de
   encía), colores y números FDI en el visor, anchos mesiodistales → Bolton y largo de arco → Espacio.
   Ver `docs/ETAPA2.md`. **Validada solo con arcadas sintéticas; falta probarla con escaneos reales.**
+- **Etapa 2b (hecha):** retoque manual de la segmentación con pincel, y mejoras de interfaz (ver arriba).
+  **No se pudo probar en Windows/Tauri**: barra de título propia, pantalla completa nativa y redimensionado de la ventana
+  sin bordes quedan por verificar en la primera compilación. Sí se probó el frontend en Chrome headless (claro/oscuro,
+  cajón, burbuja, menú circular, guías, segmentación + pincel).
 - **Pendiente:** etapas 3 a 9 en `docs/ROADMAP.md`. Lo próximo recomendado: afinar la segmentación con un
   escaneo real y luego la **Etapa 3 (setup: mover dientes)**, que parte de los dientes ya segmentados.
 

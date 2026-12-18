@@ -17,6 +17,7 @@ _Creado por Andrés Londero._
 | Resalte (overjet) y sobremordida (overbite) | ✅ |
 | Forma de arcada (orientativa) y curva de Spee | ✅ |
 | Segmentación de dientes (semiautomática, con colores y números FDI) y anchos mesiodistales automáticos → Bolton y Espacio | ✅ Etapa 2 (validada con arcadas sintéticas; falta probar con escaneos reales) |
+| Retoque manual de la segmentación (pincel), modo oscuro, pantalla completa, cajón y burbuja flotante de herramientas, guías ocultables | ✅ Etapa 2b |
 | Setup de alineadores, secuenciación, IPR, ataches, bite ramps | ⏳ Etapas 3–5 |
 | Articulador virtual y mapa de contactos | ⏳ Etapa 6 |
 | Cementado indirecto (brackets, guías) | ⏳ Etapa 7 |
