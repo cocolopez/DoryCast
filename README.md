@@ -6,7 +6,7 @@ computadora; los modelos del paciente no se envían a ningún lado.
 
 _Creado por Andrés Londero._
 
-## Estado (Etapa 1)
+## Estado (Etapas 1 y 2)
 
 | Función | Estado |
 |---|---|
@@ -16,7 +16,8 @@ _Creado por Andrés Londero._
 | Espacio disponible / necesario por arcada | ✅ |
 | Resalte (overjet) y sobremordida (overbite) | ✅ |
 | Forma de arcada (orientativa) y curva de Spee | ✅ |
-| Segmentación de dientes, setup de alineadores, IPR, ataches | ⏳ Etapas 2–5 |
+| Segmentación de dientes (semiautomática, con colores y números FDI) y anchos mesiodistales automáticos → Bolton y Espacio | ✅ Etapa 2 (validada con arcadas sintéticas; falta probar con escaneos reales) |
+| Setup de alineadores, secuenciación, IPR, ataches, bite ramps | ⏳ Etapas 3–5 |
 | Articulador virtual y mapa de contactos | ⏳ Etapa 6 |
 | Cementado indirecto (brackets, guías) | ⏳ Etapa 7 |
 | CBCT y microtornillos | ⏳ Etapa 8 |

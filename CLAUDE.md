@@ -43,14 +43,16 @@ npm run tauri build  # instalador en src-tauri/target/release/bundle/nsis/
 src/main.ts            UI: barra superior, riel de herramientas, paneles, selección de puntos
 src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking con BVH, marcadores
 src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de archivo
-src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion
+src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
+                       (+ worker y servicio), toothMetrics
 src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
 src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
 src-tauri/             Capa nativa Rust, tauri.conf.json, íconos e imágenes del instalador
-tests/                 Pruebas de análisis y de carga de modelos
+tests/                 Pruebas de análisis, carga de modelos y segmentación (helpers/syntheticArch.ts)
+samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2
 ```
 
 ## Convenciones
@@ -68,8 +70,18 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1
 - **Etapa 1 (hecha):** base, visor, medición manual, Bolton, espacio, resalte/sobremordida, forma de
   arcada, Spee, instalador con logo y colores Dory, CI en GitHub. Ver `docs/ETAPA1.md`.
 - **Aviso legal:** agregado (primer inicio + Acerca de + README).
-- **Pendiente:** etapas 2 a 9 en `docs/ROADMAP.md`. La próxima es la **segmentación de dientes**,
-  que habilita automatizar Bolton/espacio y es la base de todo el setup de alineadores.
+- **Etapa 2 (hecha, semiautomática):** segmentación de dientes con semillas (un clic por diente + 4 de
+  encía), colores y números FDI en el visor, anchos mesiodistales → Bolton y largo de arco → Espacio.
+  Ver `docs/ETAPA2.md`. **Validada solo con arcadas sintéticas; falta probarla con escaneos reales.**
+- **Pendiente:** etapas 3 a 9 en `docs/ROADMAP.md`. Lo próximo recomendado: afinar la segmentación con un
+  escaneo real y luego la **Etapa 3 (setup: mover dientes)**, que parte de los dientes ya segmentados.
+
+## Notas de la Etapa 2
+
+- La segmentación asume la arcada bien orientada: la dirección oclusal sale de `upInModelSpace()` (la
+  superior mira hacia abajo, la inferior hacia arriba). Si el usuario invierte mal la orientación, falla.
+- Parámetros ajustables en `DEFAULT_SEG_OPTIONS` (`src/analysis/segmentation.ts`).
+- Los clics se hacen con la otra arcada oculta; `PickOptions.onCancel` la vuelve a mostrar.
 
 ## Pendientes conocidos de la Etapa 1
 

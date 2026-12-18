@@ -34,9 +34,14 @@ headless (carga de dos STL, medición por clic = 27,14 mm sobre un modelo de pru
 
 Se agregó un aviso (software gratuito, sin respaldo médico): modal al primer inicio (se recuerda en localStorage con la clave `DISCLAIMER_KEY`) y texto en "Acerca de". Texto en `src/about.ts`.
 
+## Nota
+
+La Etapa 1 se completó con la Etapa 2 (segmentación): ver `ETAPA2.md`. Las medidas de Bolton y Espacio pueden
+ahora cargarse desde la segmentación.
+
 ## Limitaciones conocidas
 
-- Las medidas son **manuales**; se automatizan en la Etapa 2 con la segmentación.
+- Las medidas de esta etapa son **manuales**; la Etapa 2 las automatiza con la segmentación.
 - Sin unidades en STL/PLY: se asume mm.
 - `tauri build` no se pudo ejecutar en el entorno de desarrollo (no es Windows). Si la primera
   compilación en GitHub falla, revisar el log de la acción y ajustar `src-tauri/`.

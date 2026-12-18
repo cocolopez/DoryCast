@@ -37,6 +37,12 @@ Funciones puras con tuplas `[x,y,z]`; no dependen del DOM ni de three.js, por es
 - `arch.ts`: ancho intercanino/intermolar, profundidad, clasificación orientativa, profundidad de Spee
   (máxima distancia de las cúspides a la recta incisal–molar distal).
 
+## Segmentación (`src/analysis/segmentation.ts`, `toothMetrics.ts`)
+
+Watershed geodésico con semillas sobre la malla soldada, con costo por concavidad; corre en un Web Worker.
+Detalle del método, parámetros y precisión en [`ETAPA2.md`](ETAPA2.md). El visor pinta los dientes con color por
+vértice (`Viewer.setVertexColors`) y muestra el número FDI con sprites (`setToothLabels`).
+
 ## Carga de modelos (`loaders.ts`)
 
 STL: se sueldan vértices y se recalculan normales (muchos STL traen normales nulas). PLY: se respetan

@@ -6,7 +6,12 @@
 
 import {
   AmbientLight,
+  BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace,
   Box3,
   Color,
   DirectionalLight,
@@ -51,7 +56,10 @@ export class Viewer {
   /** Grupo con los modelos; su rotación es la "orientación del caso". */
   readonly group = new Group();
   private readonly meshes: Partial<Record<Arch, Mesh>> = {};
+  /** Capa de superposición (marcadores y números de diente), alineada con los modelos. */
+  private readonly overlay = new Group();
   private readonly markers = new Group();
+  private readonly labels = new Group();
   private readonly raycaster = new Raycaster();
   private pickEnabled = false;
   private pickCallback: ((p: Vec3) => void) | null = null;
@@ -79,7 +87,9 @@ export class Viewer {
     key.position.set(0.5, 1, 1);
     this.scene.add(this.camera);
     this.scene.add(this.group);
-    this.group.add(this.markers);
+    this.group.add(this.overlay);
+    this.overlay.add(this.markers);
+    this.overlay.add(this.labels);
 
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
     this.renderer.domElement.addEventListener("pointerup", this.onPointerUp);
@@ -129,6 +139,79 @@ export class Viewer {
     if (m) m.visible = visible;
   }
 
+  isVisible(arch: Arch): boolean {
+    return this.meshes[arch]?.visible ?? false;
+  }
+
+  getGeometry(arch: Arch): BufferGeometry | null {
+    return this.meshes[arch]?.geometry ?? null;
+  }
+
+  /** Pinta la arcada con un color por vértice (RGB lineal); null restaura el aspecto original. */
+  setVertexColors(arch: Arch, colors: Float32Array | null): void {
+    const mesh = this.meshes[arch];
+    if (!mesh) return;
+    const geo = mesh.geometry;
+    const mat = mesh.material as MeshPhongMaterial;
+    if (!mesh.userData.baseSaved) {
+      mesh.userData.baseSaved = true;
+      mesh.userData.baseColor = geo.getAttribute("color") ?? null;
+      mesh.userData.baseVertexColors = mat.vertexColors;
+      mesh.userData.baseHex = mat.color.getHex();
+    }
+    if (colors) {
+      geo.setAttribute("color", new BufferAttribute(colors, 3));
+      mat.vertexColors = true;
+      mat.color.setHex(0xffffff);
+    } else {
+      const base = mesh.userData.baseColor as BufferAttribute | null;
+      if (base) geo.setAttribute("color", base);
+      else geo.deleteAttribute("color");
+      mat.vertexColors = mesh.userData.baseVertexColors as boolean;
+      mat.color.setHex(mesh.userData.baseHex as number);
+    }
+    mat.needsUpdate = true;
+  }
+
+  // ---------- números de diente ----------
+
+  setToothLabels(arch: Arch, items: { text: string; pos: Vec3 }[]): void {
+    this.clearToothLabels(arch);
+    for (const it of items) {
+      const cv = document.createElement("canvas");
+      cv.width = 128;
+      cv.height = 64;
+      const ctx = cv.getContext("2d")!;
+      ctx.fillStyle = "#03205E";
+      ctx.beginPath();
+      ctx.roundRect(4, 6, 120, 52, 16);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 34px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(it.text, 64, 33);
+      const tex = new CanvasTexture(cv);
+      tex.colorSpace = SRGBColorSpace;
+      const sp = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+      sp.scale.set(5, 2.5, 1);
+      sp.position.set(it.pos[0], it.pos[1], it.pos[2]);
+      sp.renderOrder = 20;
+      sp.userData.arch = arch;
+      this.labels.add(sp);
+    }
+  }
+
+  clearToothLabels(arch: Arch): void {
+    for (const c of [...this.labels.children]) {
+      if (c.userData.arch !== arch) continue;
+      this.labels.remove(c);
+      const sp = c as Sprite;
+      sp.material.map?.dispose();
+      sp.material.dispose();
+    }
+  }
+
   /** Centra el conjunto de modelos en el origen (ambos comparten espacio). */
   private centerCase(): void {
     const box = new Box3();
@@ -139,7 +222,7 @@ export class Viewer {
     if (box.isEmpty()) return;
     const c = box.getCenter(new Vector3());
     for (const m of Object.values(this.meshes)) m!.position.copy(c).multiplyScalar(-1);
-    this.markers.position.copy(c).multiplyScalar(-1);
+    this.overlay.position.copy(c).multiplyScalar(-1);
   }
 
   // ---------- orientación y vistas ----------

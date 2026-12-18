@@ -5,6 +5,9 @@
 
 export const UPPER_TEETH = [16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26] as const;
 export const LOWER_TEETH = [46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36] as const;
+/** Todos los dientes (7 a 7) en el orden en que recorren cada arcada, de derecha a izquierda del paciente. */
+export const UPPER_ORDER = [17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27] as const;
+export const LOWER_ORDER = [47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37] as const;
 export const UPPER_ANTERIOR = [13, 12, 11, 21, 22, 23] as const;
 export const LOWER_ANTERIOR = [43, 42, 41, 31, 32, 33] as const;
 

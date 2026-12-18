@@ -5,13 +5,16 @@
 // de herramienta y los resultados se actualizan en el lugar al editar valores.
 
 import "./style.css";
+import { Color } from "three";
 import { Viewer } from "./viewer";
 import type { ViewName } from "./viewer";
 import { guessArch, parseModel } from "./loaders";
 import type { Arch } from "./loaders";
 import { Vec3, dist } from "./analysis/vec";
 import {
+  LOWER_ORDER,
   LOWER_TEETH,
+  UPPER_ORDER,
   UPPER_TEETH,
   Widths,
   computeBolton,
@@ -20,6 +23,9 @@ import {
 } from "./analysis/bolton";
 import { archForm, midpoint, speeDepth } from "./analysis/arch";
 import { overjetOverbite } from "./analysis/occlusion";
+import { runSegmentation } from "./analysis/segService";
+import { archLength, measureTeeth } from "./analysis/toothMetrics";
+import type { ToothMetric } from "./analysis/toothMetrics";
 import { polylineLength } from "./analysis/vec";
 import {
   APP_NAME,
@@ -33,15 +39,25 @@ import {
 
 // ---------- estado ----------
 
-type Tool = "modelos" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada";
+type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada";
 
 interface ModelInfo {
   name: string;
   triangles: number;
 }
 
+interface SegState {
+  metrics: ToothMetric[];
+  /** Dirección perpendicular al plano oclusal usada al medir. */
+  up: Vec3;
+}
+
 const state = {
   tool: "modelos" as Tool,
+  seg: {} as Partial<Record<Arch, SegState>>,
+  segArch: "upper" as Arch,
+  // Por defecto, de primer molar a primer molar (los 12 dientes del análisis de Bolton).
+  segTeeth: { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] } as Record<Arch, number[]>,
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -73,6 +89,7 @@ const ICONS: Record<string, string> = {
   espacio: "M4 20C4 7 20 7 20 20 M8 20v-3 M12 20v-4 M16 20v-3",
   oclusion: "M5 4h14v6H5z M5 14h14v6H5z M12 10v4",
   arcada: "M3 19C3 5 21 5 21 19",
+  segmentar: "M7 4c-2 0-3 2-3 4 0 3 2 4 2 8 0 2 1 4 2 4s1-3 2-3 2 3 3 3 2-2 2-4c0-4 3-5 3-8 0-2-1-4-3-4-2 0-3 1-5 1S9 4 7 4z",
   setup: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3",
   cementado: "M4 8h16v8H4z M9 8v8 M15 8v8",
   tornillo: "M12 3v14 M9 6h6 M9 9h6 M9 12h6 M12 17l-2 4h4z",
@@ -84,6 +101,7 @@ const icon = (name: string): string => `<svg viewBox="0 0 24 24"><path d="${ICON
 
 const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "modelos", label: "Modelos", icon: "modelos" },
+  { id: "segmentar", label: "Segmentar", icon: "segmentar" },
   { id: "medir", label: "Medir", icon: "medir" },
   { id: "bolton", label: "Bolton", icon: "bolton" },
   { id: "espacio", label: "Espacio", icon: "espacio" },
@@ -147,6 +165,8 @@ interface PickOptions {
   openLabel?: string;
   minPoints?: number;
   onDone: (points: Vec3[]) => void;
+  /** Se llama si la selección se cancela (Esc, otra herramienta...). */
+  onCancel?: () => void;
 }
 
 let pick: (PickOptions & { points: Vec3[] }) | null = null;
@@ -197,10 +217,12 @@ function finishPick(): void {
 
 function cancelPick(): void {
   if (!pick) return;
+  const onCancel = pick.onCancel;
   pick = null;
   viewer.setPicking(false);
   viewer.clearMarkers();
   updatePickBar();
+  onCancel?.();
 }
 
 $("#pick-cancel").addEventListener("click", cancelPick);
@@ -220,6 +242,8 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
     const model = parseModel(await file.arrayBuffer(), file.name);
     const arch = forced ?? guessArch(file.name, viewer.has("upper"), viewer.has("lower"));
     viewer.setModel(arch, model.geometry, model.hasColors);
+    delete state.seg[arch];
+    viewer.clearToothLabels(arch);
     state.models[arch] = { name: file.name, triangles: Math.round(model.triangles) };
     $("#empty").style.display = "none";
     status(`${arch === "upper" ? "Superior" : "Inferior"}: ${file.name} · ${Math.round(model.triangles).toLocaleString("es-AR")} triángulos`);
@@ -277,6 +301,8 @@ function renderPanel(): void {
   switch (state.tool) {
     case "modelos":
       return panelModelos();
+    case "segmentar":
+      return panelSegmentar();
     case "medir":
       return panelMedir();
     case "bolton":
@@ -321,6 +347,8 @@ function panelModelos(): void {
     b.addEventListener("click", () => {
       const arch = b.dataset.remove as Arch;
       viewer.removeModel(arch);
+      viewer.clearToothLabels(arch);
+      delete state.seg[arch];
       delete state.models[arch];
       if (!viewer.has("upper") && !viewer.has("lower")) $("#empty").style.display = "flex";
       renderPanel();
@@ -335,6 +363,148 @@ function panelModelos(): void {
   $("#flip").addEventListener("change", () => {
     applyOrientation();
     viewer.setView("frontal");
+  });
+}
+
+// ---------- segmentación de dientes ----------
+
+/** Colores de los dientes segmentados (se alternan para distinguir vecinos) y de la encía. */
+const SEG_TOOTH_COLORS = ["#6CA6FF", "#FEC605", "#7ED6A8", "#FF9F7A", "#B79CFF", "#5CD0E0"];
+const SEG_GUM_COLOR = "#C9D3E6";
+const GUM_POINTS = 4;
+
+const negate = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
+/** Dirección oclusal de la arcada: la superior "mira" hacia abajo, la inferior hacia arriba. */
+const occlusalDir = (arch: Arch): Vec3 => (arch === "upper" ? negate(viewer.upInModelSpace()) : viewer.upInModelSpace());
+
+function startSegmentation(arch: Arch): void {
+  const teeth = state.segTeeth[arch];
+  if (!viewer.has(arch)) {
+    status(`Primero abra la arcada ${arch === "upper" ? "superior" : "inferior"}.`);
+    return;
+  }
+  if (teeth.length === 0) {
+    status("Marque al menos un diente presente.");
+    return;
+  }
+  // Se oculta la otra arcada para que los clics caigan sobre la que se segmenta.
+  const other: Arch = arch === "upper" ? "lower" : "upper";
+  const otherWasVisible = viewer.isVisible(other);
+  viewer.setVisible(other, false);
+  viewer.setView(arch === "upper" ? "oclusalInf" : "oclusalSup");
+  const restore = (): void => {
+    if (otherWasVisible) viewer.setVisible(other, true);
+  };
+  startPick({
+    labels: [...teeth.map((t) => `Diente ${t}`), ...Array.from({ length: GUM_POINTS }, (_, i) => `Encía (${i + 1} de ${GUM_POINTS})`)],
+    onCancel: restore,
+    onDone: (pts) => {
+      restore();
+      void applySegmentation(arch, teeth, pts);
+    },
+  });
+}
+
+async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Promise<void> {
+  const geo = viewer.getGeometry(arch);
+  if (!geo) return;
+  const posAttr = geo.getAttribute("position");
+  const positions = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i++) {
+    positions[3 * i] = posAttr.getX(i);
+    positions[3 * i + 1] = posAttr.getY(i);
+    positions[3 * i + 2] = posAttr.getZ(i);
+  }
+  const index = geo.index ? Uint32Array.from(geo.index.array as ArrayLike<number>) : null;
+  const seeds = [
+    ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
+    ...pts.slice(teeth.length).map((p) => ({ label: 0, point: p })),
+  ];
+  const occlusal = occlusalDir(arch);
+  try {
+    status("Segmentando…");
+    const res = await runSegmentation({ positions, index, seeds, occlusal });
+
+    // Colores por vértice
+    const palette = SEG_TOOTH_COLORS.map((h) => new Color(h));
+    const gum = new Color(SEG_GUM_COLOR);
+    const colors = new Float32Array(res.labels.length * 3);
+    const colorOf = new Map<number, Color>();
+    teeth.forEach((t, i) => colorOf.set(t, palette[i % palette.length]));
+    for (let v = 0; v < res.labels.length; v++) {
+      const c = colorOf.get(res.labels[v]) ?? gum;
+      colors[3 * v] = c.r;
+      colors[3 * v + 1] = c.g;
+      colors[3 * v + 2] = c.b;
+    }
+    viewer.setVertexColors(arch, colors);
+
+    // Medidas, anchos para Bolton y números sobre cada diente
+    const metrics = measureTeeth(positions, res.labels, teeth, occlusal, res.spacing);
+    state.seg[arch] = { metrics, up: occlusal };
+    for (const m of metrics) state.widths[m.fdi] = Math.round(m.width * 100) / 100;
+    viewer.setToothLabels(
+      arch,
+      metrics.map((m) => ({
+        text: String(m.fdi),
+        pos: [m.centroid[0] + occlusal[0] * 3.5, m.centroid[1] + occlusal[1] * 3.5, m.centroid[2] + occlusal[2] * 3.5] as Vec3,
+      })),
+    );
+    const found = new Set(metrics.map((m) => m.fdi));
+    const missing = teeth.filter((t) => !found.has(t));
+    status(
+      missing.length
+        ? `Segmentados ${metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
+        : `Segmentados ${metrics.length} dientes. Anchos cargados en Bolton.`,
+    );
+  } catch (err) {
+    status(`No se pudo segmentar: ${(err as Error).message}`);
+  }
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function clearSegmentation(arch: Arch): void {
+  viewer.setVertexColors(arch, null);
+  viewer.clearToothLabels(arch);
+  delete state.seg[arch];
+}
+
+function panelSegmentar(): void {
+  const arch = state.segArch;
+  const order = arch === "upper" ? UPPER_ORDER : LOWER_ORDER;
+  const sel = new Set(state.segTeeth[arch]);
+  const seg = state.seg[arch];
+  panel.innerHTML = `
+    <h2>Segmentar</h2>
+    <p class="lead">Marcá un punto sobre cada diente, en orden, y después ${GUM_POINTS} puntos en la encía, lejos de los dientes. DoryCast separa los dientes y mide el ancho de cada uno.</p>
+    <div class="row"><span class="grow sub">Arcada</span>
+      <select id="seg-arch"><option value="upper" ${arch === "upper" ? "selected" : ""}>Superior</option><option value="lower" ${arch === "lower" ? "selected" : ""}>Inferior</option></select></div>
+    <h3>Dientes presentes</h3>
+    <div class="teeth7">${order.map((t) => `<label class="chk"><input type="checkbox" data-seg-tooth="${t}" ${sel.has(t) ? "checked" : ""}/>${t}</label>`).join("")}</div>
+    <div class="row" style="margin-top:14px"><button class="btn primary" id="seg-go">Marcar y segmentar</button></div>
+    ${
+      seg
+        ? `<h3>Resultado</h3>
+           <div class="widths">${seg.metrics.map((m) => `<div class="row"><span class="grow">${m.fdi}</span><b>${mm(m.width, 1)}</b></div>`).join("")}</div>
+           <p class="sub">Los anchos ya están cargados en Bolton.</p>
+           <div class="row"><button class="btn small danger" id="seg-clear">Quitar segmentación</button></div>`
+        : ""
+    }
+    <p class="note">Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. El ancho es una estimación: podés corregirlo a mano en Bolton. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
+  $("#seg-arch").addEventListener("change", () => {
+    state.segArch = $<HTMLSelectElement>("#seg-arch").value as Arch;
+    renderPanel();
+  });
+  panel.querySelectorAll<HTMLInputElement>("[data-seg-tooth]").forEach((c) =>
+    c.addEventListener("change", () => {
+      const on = new Set(Array.from(panel.querySelectorAll<HTMLInputElement>("[data-seg-tooth]:checked")).map((x) => Number(x.dataset.segTooth)));
+      state.segTeeth[arch] = order.filter((t) => on.has(t));
+    }),
+  );
+  $("#seg-go").addEventListener("click", () => startSegmentation(arch));
+  panel.querySelector("#seg-clear")?.addEventListener("click", () => {
+    clearSegmentation(arch);
+    renderPanel();
   });
 }
 
@@ -429,13 +599,25 @@ function panelEspacio(): void {
       result = `<div class="card"><div class="label">Discrepancia</div><div class="big">${res.discrepancy.toFixed(1)} mm</div>
         <div class="sub">Disponible ${mm(res.available, 1)} · necesario ${mm(res.needed, 1)}</div><div style="margin-top:6px">${tag}</div></div>`;
     }
-    return `<h3>${label}</h3><button class="btn" data-arc="${arch}">Medir largo del arco</button>${result}`;
+    const auto = state.seg[arch] ? ` <button class="btn" data-arc-auto="${arch}">Calcular desde la segmentación</button>` : "";
+    return `<h3>${label}</h3><button class="btn" data-arc="${arch}">Medir largo del arco</button>${auto}${result}`;
   };
   panel.innerHTML = `
     <h2>Espacio</h2>
     <p class="lead">Espacio disponible frente al necesario. Marcá puntos a lo largo del arco, de mesial del 6 a mesial del 6, pasando por los puntos de contacto.</p>
     ${row("upper", "Superior", UPPER_TEETH)}${row("lower", "Inferior", LOWER_TEETH)}
     <p class="note">El espacio necesario usa los 12 anchos cargados en Bolton. Negativo = falta lugar.</p>`;
+  panel.querySelectorAll<HTMLButtonElement>("[data-arc-auto]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const arch = b.dataset.arcAuto as Arch;
+      const seg = state.seg[arch];
+      if (!seg) return;
+      // Solo cuentan los dientes de 6 a 6, que son los que suma el espacio necesario.
+      const base: readonly number[] = arch === "upper" ? UPPER_TEETH : LOWER_TEETH;
+      state.arcLength[arch] = archLength(seg.metrics.filter((m) => base.includes(m.fdi)), seg.up);
+      renderPanel();
+    }),
+  );
   panel.querySelectorAll<HTMLButtonElement>("[data-arc]").forEach((b) =>
     b.addEventListener("click", () =>
       startPick({
