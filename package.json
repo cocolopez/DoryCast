@@ -1,0 +1,26 @@
+{
+  "name": "dorycast",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DoryCast - planificación de ortodoncia 3D (alineadores, cementado indirecto, microtornillos)",
+  "author": "Andrés Londero",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "three": "^0.170.0",
+    "three-mesh-bvh": "^0.8.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0"
+  }
+}

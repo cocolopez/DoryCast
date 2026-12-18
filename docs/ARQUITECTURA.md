@@ -1,0 +1,49 @@
+# Arquitectura
+
+```
+┌─────────────── Ventana Tauri (WebView2) ───────────────┐
+│  main.ts (UI)  ──►  viewer.ts (three.js + BVH)          │
+│       │                  ▲                              │
+│       ▼                  │ geometrías                   │
+│  analysis/*  (funciones puras)      loaders.ts (STL/PLY)│
+└──────────────────────────┬──────────────────────────────┘
+                           │ (etapas futuras: comandos)
+                     src-tauri (Rust)
+```
+
+## Por qué Tauri
+
+WebView2 ya viene en Windows 10/11, así que el ejecutable es chico (unos pocos MB, contra los
+100+ MB de Electron). El instalador es NSIS con idioma español, ícono, imagen lateral y cabecera con
+el logo de Dory. Se instala por usuario (sin pedir permisos de administrador).
+
+## Visor (`viewer.ts`)
+
+- Escena con **Z arriba**. Ambas arcadas comparten el espacio del escáner y se centran juntas.
+- **Picking con three-mesh-bvh**: el clic es inmediato aunque el modelo tenga cientos de miles de
+  triángulos. Se distingue clic de arrastre (rotación) por un umbral de 4 px.
+- Los puntos medidos se convierten a **coordenadas del modelo** (las originales del archivo), de modo
+  que cambiar la orientación no los invalida.
+- `upInModelSpace()` devuelve el "arriba" real del caso para orientar la normal oclusal.
+
+## Análisis (`src/analysis/`)
+
+Funciones puras con tuplas `[x,y,z]`; no dependen del DOM ni de three.js, por eso se prueban en Node.
+
+- `bolton.ts`: relaciones 77,2 ± 1,65 % (anterior) y 91,3 ± 1,91 % (total); exceso en mm respecto de la
+  media; espacio disponible − necesario.
+- `occlusion.ts`: marco de referencia desde el plano oclusal (punto incisal medio + dos molares);
+  resalte = diferencia sagital, sobremordida = solapamiento vertical.
+- `arch.ts`: ancho intercanino/intermolar, profundidad, clasificación orientativa, profundidad de Spee
+  (máxima distancia de las cúspides a la recta incisal–molar distal).
+
+## Carga de modelos (`loaders.ts`)
+
+STL: se sueldan vértices y se recalculan normales (muchos STL traen normales nulas). PLY: se respetan
+colores por vértice si existen. La arcada se asigna por nombre de archivo (sup/inf, upper/lower…) o por
+orden de apertura.
+
+## Compilación
+
+`.github/workflows/build.yml` corre en `windows-latest`: descomprime `dc.zip` si existe, instala
+dependencias, corre las pruebas, compila con `npm run tauri build` y publica el `.exe` como artefacto.

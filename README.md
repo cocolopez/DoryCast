@@ -1,0 +1,57 @@
+# DoryCast
+
+Planificación de ortodoncia 3D para Windows, liviana y con una interfaz minimalista.
+Trabaja con modelos **.STL / .PLY** (escáner intraoral o escaneo de yesos). Todo se procesa en la
+computadora; los modelos del paciente no se envían a ningún lado.
+
+_Creado por Andrés Londero._
+
+## Estado (Etapa 1)
+
+| Función | Estado |
+|---|---|
+| Carga de modelos STL/PLY (arrastrar y soltar), vistas, orientación del caso | ✅ |
+| Medición de distancias sobre el modelo | ✅ |
+| Análisis de Bolton (anterior y total) con anchos escritos o medidos | ✅ |
+| Espacio disponible / necesario por arcada | ✅ |
+| Resalte (overjet) y sobremordida (overbite) | ✅ |
+| Forma de arcada (orientativa) y curva de Spee | ✅ |
+| Segmentación de dientes, setup de alineadores, IPR, ataches | ⏳ Etapas 2–5 |
+| Articulador virtual y mapa de contactos | ⏳ Etapa 6 |
+| Cementado indirecto (brackets, guías) | ⏳ Etapa 7 |
+| CBCT y microtornillos | ⏳ Etapa 8 |
+
+Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Compilar en GitHub (instalador para Windows)
+
+1. Crear un repositorio y subir **`dc.zip`** a la raíz (rama `main`).
+2. El workflow **Compilar DoryCast** descomprime el zip, sube los archivos al repo, borra `dc.zip`,
+   corre las pruebas y compila.
+3. Descargar el instalador `DoryCast_0.1.0_x64-setup.exe` desde **Actions → la ejecución → Artifacts →
+   DoryCast-instalador**.
+
+También se puede lanzar a mano desde Actions → *Compilar DoryCast* → *Run workflow*.
+
+## Desarrollo local
+
+Requisitos: Node 20+, Rust estable y WebView2 (ya viene en Windows 10/11).
+
+```
+npm install
+npm test
+npm run tauri dev      # app de escritorio
+npm run tauri build    # instalador
+```
+
+Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`docs/`](docs/).
+
+## Aviso
+
+**DoryCast es software gratuito y de uso libre, sin respaldo médico.** No es un producto médico ni
+tiene aprobación o certificación de ninguna autoridad sanitaria. Los resultados pueden contener
+errores y deben ser verificados siempre por un profesional. El uso es bajo responsabilidad de quien
+lo utiliza; el autor no se responsabiliza por decisiones clínicas ni por daños derivados de su uso.
+No se vende: el autor lo comparte para que lo use quien quiera.
+
+El texto se muestra en el programa (aviso al primer inicio y en "Acerca de") y vive en `src/about.ts`.

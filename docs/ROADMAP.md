@@ -1,0 +1,36 @@
+# Hoja de ruta de DoryCast
+
+El pedido original abarca un programa muy grande. Se construye por etapas, cada una usable por sí
+sola y documentada en el zip. Cada función del pedido está asignada a una etapa.
+
+| Etapa | Contenido | Estado |
+|---|---|---|
+| 1 | Base: Tauri + visor 3D, STL/PLY, medición manual, Bolton, espacio, resalte, sobremordida, forma de arcada, Spee, instalador y CI | ✅ Hecha |
+| 2 | **Segmentación de dientes**: semiautomática (semillas + curvatura/watershed), numeración FDI, ejes y anchos mesiodistales automáticos → Bolton y espacio **automáticos**. Opción de IA (modelo ONNX descargable aparte para no engordar el instalador) | ⏳ |
+| 3 | **Setup**: mover dientes individualmente (torque, angulación, extrusión/intrusión, rotación) con gizmo, detección de colisiones, deshacer/rehacer, comparación antes/después | ⏳ |
+| 4 | **Secuenciación por etapas**, **IPR automático**, **ataches** (biblioteca personalizable) y **bite ramps** | ⏳ |
+| 5 | **Exportación para impresión 3D**: modelos con base/zocalado, ahuecado, etiquetado, STL por etapa | ⏳ |
+| 6 | **Articulador virtual**: movimientos mandibulares y mapa de contactos oclusales | ⏳ |
+| 7 | **Cementado indirecto**: posicionamiento virtual de brackets (librería de marcas) y guías de transferencia imprimibles | ⏳ |
+| 8 | **CBCT** (DICOM): superposición con los modelos, raíces, planificación de microtornillos/TADs y guías quirúrgicas | ⏳ |
+| 9 | Pulido: guardar/abrir caso (`.dory`), informe en PDF, atajos, rendimiento con modelos pesados | ⏳ |
+
+## Mapa del pedido original
+
+- *Análisis de modelos 3D* (Bolton, espacio, Spee, resalte, sobremordida, forma de arcada):
+  Etapa 1 manual → Etapa 2 automático.
+- *Articulador virtual y mapa de contactos*: Etapa 6.
+- *Setup para alineadores* (segmentación, movimiento, secuenciación, IPR, ataches, bite ramps,
+  exportación con base/ahuecado/etiquetado): Etapas 2 a 5.
+- *Cementado indirecto (IDB)*: Etapa 7.
+- *Microtornillos / CBCT*: Etapa 8.
+- *Diseño de aparatología* (bases, férulas, retenedores): Etapas 5 y 7 (se reutiliza la exportación y
+  el diseño de guías).
+
+## Decisiones de diseño para las próximas etapas
+
+- Lo pesado (segmentación, colisiones, mallas booleanas, exportación) irá en **Rust** como comandos de
+  Tauri, para mantener el programa liviano y rápido.
+- La IA de segmentación, si se incluye, se descarga aparte (no va en el instalador).
+- La interfaz sigue siendo minimalista: cada etapa suma un ícono en el riel izquierdo (los futuros ya
+  aparecen deshabilitados bajo "Pronto"). Cualquier cambio de aspecto se consulta antes.

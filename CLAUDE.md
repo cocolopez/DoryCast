@@ -1,0 +1,80 @@
+# DoryCast — guía para continuar el desarrollo
+
+Programa de **planificación de ortodoncia 3D** para Windows (alineadores, cementado indirecto,
+microtornillos). Autor: **Andrés Londero** (el "Acerca de" dice "Creado por Andrés Londero").
+Logo e ícono: el diseño que entregó el autor, versión sobre fondo blanco (D con diente y bracket,
+flecha amarilla). La estética de la app sale de ese logo: azul vivo `#0561FD`, azul marino `#03205E`,
+amarillo `#FEC605` y gris `#B0B0B0`.
+
+## Reglas del proyecto (pedidas por el autor)
+
+1. **Al terminar cada etapa**, dejar todo documentado dentro del zip: este archivo, `docs/`,
+   `README.md`, pruebas (`tests/`) y comentarios en el código.
+2. **No cambiar la interfaz** (aspecto, colores, textos de pantalla) sin avisar y consultarlo antes.
+3. Entrega como **`dc.zip`** (archivos en la raíz, sin carpeta envolvente). El workflow de GitHub lo
+   descomprime, sube los archivos al repo y borra el zip.
+4. Trabajar **por etapas** (ver `docs/ROADMAP.md`). Programa **liviano**, UI **minimalista**.
+
+5. **Aviso legal:** DoryCast no se vende, es de uso libre y **no tiene respaldo médico**. El texto
+   (`DISCLAIMER_TEXT` en `src/about.ts`) se muestra al primer inicio y en "Acerca de". Mantenerlo en
+   cualquier cambio futuro.
+
+## Stack
+
+- **Tauri 2** (Rust + WebView2) → ejecutable chico, instalador NSIS en español.
+- **TypeScript + Vite** en el frontend; **three.js** + **three-mesh-bvh** para el visor 3D.
+- **Vitest** para las pruebas (`npm test`).
+- Sin dependencias de red en ejecución: todo se procesa localmente (datos de pacientes).
+
+## Comandos
+
+```
+npm install        # dependencias
+npm run dev        # solo frontend en el navegador (puerto 1420)
+npm test           # pruebas unitarias
+npm run build      # tsc + vite build (genera dist/)
+npm run tauri dev  # app de escritorio en desarrollo (requiere Rust y WebView2)
+npm run tauri build  # instalador en src-tauri/target/release/bundle/nsis/
+```
+
+## Estructura
+
+```
+src/main.ts            UI: barra superior, riel de herramientas, paneles, selección de puntos
+src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking con BVH, marcadores
+src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de archivo
+src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion
+src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
+src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
+src-tauri/             Capa nativa Rust, tauri.conf.json, íconos e imágenes del instalador
+tests/                 Pruebas de análisis y de carga de modelos
+.github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
+assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1
+```
+
+## Convenciones
+
+- La lógica de análisis va en `src/analysis/` como **funciones puras con pruebas**; la UI solo las llama.
+- Los puntos medidos se guardan en **coordenadas del modelo** (no del mundo): rotar la orientación del
+  caso no invalida las mediciones.
+- Unidades: se asumen **mm** (STL/PLY no guardan unidades).
+- Numeración dental **FDI**.
+- Escena con **Z hacia arriba**; "Orientación del caso" permite corregir archivos con Y arriba o invertidos.
+- Comentarios y textos de UI en **español (Argentina)**.
+
+## Estado
+
+- **Etapa 1 (hecha):** base, visor, medición manual, Bolton, espacio, resalte/sobremordida, forma de
+  arcada, Spee, instalador con logo y colores Dory, CI en GitHub. Ver `docs/ETAPA1.md`.
+- **Aviso legal:** agregado (primer inicio + Acerca de + README).
+- **Pendiente:** etapas 2 a 9 en `docs/ROADMAP.md`. La próxima es la **segmentación de dientes**,
+  que habilita automatizar Bolton/espacio y es la base de todo el setup de alineadores.
+
+## Pendientes conocidos de la Etapa 1
+
+- No se pudo probar `tauri build` en el entorno de desarrollo (sin Windows); la primera compilación en
+  GitHub puede pedir ajustes menores. Se probó el frontend (build, pruebas y navegador headless).
+- No hay `Cargo.lock` (se genera en la primera compilación; conviene subirlo al repo después).
+- Los umbrales de forma de arcada (`ARCH_FORM_THRESHOLDS`) son orientativos.
+- Mail de contacto pendiente en `src/about.ts`.
