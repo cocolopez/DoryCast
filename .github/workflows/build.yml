@@ -1,0 +1,65 @@
+# DoryCast - compilación en GitHub (Windows).
+#
+# Flujo de trabajo habitual:
+#   1. Subir dc.zip a la raíz del repositorio.
+#   2. Este workflow lo descomprime, sube los archivos al repo y borra dc.zip.
+#   3. Compila la app y deja el instalador (.exe) como artefacto descargable.
+#
+# También se puede ejecutar a mano desde la pestaña Actions (workflow_dispatch).
+name: Compilar DoryCast
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir dc.zip si existe
+        shell: pwsh
+        run: |
+          if (Test-Path dc.zip) {
+            Expand-Archive -Path dc.zip -DestinationPath . -Force
+            Remove-Item dc.zip
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -A
+            git commit -m "DoryCast: archivos desde dc.zip"
+            git push
+          } else {
+            Write-Host "No hay dc.zip, se compila lo que ya está en el repo."
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Pruebas
+        run: npm test
+
+      - name: Compilar instalador
+        run: npm run tauri build
+
+      - name: Guardar instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: DoryCast-instalador
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
