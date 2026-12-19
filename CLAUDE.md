@@ -45,6 +45,8 @@ src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking co
 src/ui/                Interfaz: theme (claro/oscuro), chrome (ventana Tauri, pantalla completa), layout
                        (barra fija / cajón / burbuja flotante), radial (geometría del menú circular, pura),
                        guide (guías "Cómo se hace"), tools (íconos, herramientas, nombres FDI), prefs
+src/caseFile.ts        Formato del archivo de caso .dory (guardar/abrir)
+src/setup/gizmo.ts     Gizmo 3D (flechas y aros) del diente elegido
 src/setup/session.ts   SetupSession: dientes separados, movimientos, etapas, IPR y ataches de una arcada (sin DOM)
 src/ui/setupPanel.ts   Panel y controlador de la herramienta Setup (pestañas Mover · Etapas · IPR · Ataches)
 src/analysis/brush.ts  Pincel esférico sobre etiquetas por vértice + historial para deshacer (puro)
@@ -106,7 +108,8 @@ de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar e
   cajón, burbuja, menú circular, guías, segmentación + pincel).
 - **Etapas 3–4 (hechas, primera versión):** herramienta **Setup** (mover dientes con 6 movimientos, etapas, IPR,
   ataches y bite ramps). Ver `docs/ETAPA3.md`. **Probada solo con arcadas sintéticas**, sin escaneo real ni Windows.
-  Al agregarla se sumó el ícono «Setup» al riel (último de la lista) y su guía; el resto de la interfaz no se tocó.
+  Al agregarla se sumó el ícono «Setup» al riel (último de la lista) y su guía. Después se sumaron (a pedido del autor)
+  **Guardar caso / Abrir caso** en la barra de arriba, gizmo 3D, límites y reglas editables y choques con la arcada contraria.
 - **Pendiente:** etapas 5 a 9 en `docs/ROADMAP.md` (lo próximo: exportación para impresión). Siguen pendientes
   afinar la segmentación con un escaneo real y el gizmo 3D del setup.
 
@@ -117,6 +120,9 @@ de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar e
 - Mientras Setup está activo, `applyVisibility` oculta la malla original (`setup.covers`) y muestra el grupo del setup.
 - Los movimientos viven en coordenadas originales del archivo; el grupo del setup sigue el centrado del caso
   con `Viewer.beforeRender`.
+- Guardar/abrir caso: `saveCase`/`openCase` en `main.ts` + `src/caseFile.ts`. Si se agrega estado nuevo que deba
+  persistir, sumarlo a `CaseData` (y subir `CASE_VERSION` si cambia el significado de algo ya guardado).
+- El gizmo captura el `pointerdown` en la fase de captura del contenedor del visor para que no llegue a OrbitControls.
 - Si se agrega una herramienta nueva: sumar su id a `Tool`, `TOOLS`, `GUIDES` y un `case` en `renderPanel`.
 
 ## Notas de la Etapa 2

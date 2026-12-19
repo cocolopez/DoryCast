@@ -155,19 +155,33 @@ export interface Suggestion {
   reason: string;
 }
 
+/** Umbrales de las sugerencias (editables en la pantalla). */
+export interface SuggestionRules {
+  /** Rotación (°) desde la que se sugiere atache. */
+  rotation: number;
+  /** Extrusión o intrusión (mm). */
+  extrusion: number;
+  /** Torque (°). */
+  torque: number;
+  /** Angulación (°). */
+  angulation: number;
+}
+
+export const DEFAULT_RULES: Readonly<SuggestionRules> = Object.freeze({ rotation: 10, extrusion: 0.5, torque: 8, angulation: 8 });
+
 /**
  * Sugiere ataches según el movimiento final de cada diente. Son reglas generales y ORIENTATIVAS
  * (la práctica varía mucho entre profesionales y casos): el usuario decide siempre.
  */
-export function suggestAttachments(moves: Record<number, ToothMove>): Suggestion[] {
+export function suggestAttachments(moves: Record<number, ToothMove>, rules: SuggestionRules = DEFAULT_RULES): Suggestion[] {
   const out: Suggestion[] = [];
   for (const k of Object.keys(moves)) {
     const fdi = Number(k);
     const m = moves[fdi];
-    if (Math.abs(m.rotation) >= 10) out.push({ fdi, type: "rectangular", angle: 0, reason: `rotación de ${Math.abs(m.rotation).toFixed(0)}°` });
-    else if (Math.abs(m.extrusion) >= 0.5) out.push({ fdi, type: "rectangular", angle: 90, reason: m.extrusion > 0 ? "extrusión" : "intrusión" });
-    else if (Math.abs(m.torque) >= 8) out.push({ fdi, type: "biselado", angle: 90, reason: `torque de ${Math.abs(m.torque).toFixed(0)}°` });
-    else if (Math.abs(m.angulation) >= 8) out.push({ fdi, type: "rectangular", angle: 45, reason: `angulación de ${Math.abs(m.angulation).toFixed(0)}°` });
+    if (Math.abs(m.rotation) >= rules.rotation) out.push({ fdi, type: "rectangular", angle: 0, reason: `rotación de ${Math.abs(m.rotation).toFixed(0)}°` });
+    else if (Math.abs(m.extrusion) >= rules.extrusion) out.push({ fdi, type: "rectangular", angle: 90, reason: m.extrusion > 0 ? "extrusión" : "intrusión" });
+    else if (Math.abs(m.torque) >= rules.torque) out.push({ fdi, type: "biselado", angle: 90, reason: `torque de ${Math.abs(m.torque).toFixed(0)}°` });
+    else if (Math.abs(m.angulation) >= rules.angulation) out.push({ fdi, type: "rectangular", angle: 45, reason: `angulación de ${Math.abs(m.angulation).toFixed(0)}°` });
   }
   return out.sort((a, b) => a.fdi - b.fdi);
 }

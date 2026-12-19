@@ -5,11 +5,12 @@ import { Raycaster, Vector2 } from "three";
 import type { Viewer } from "../viewer";
 import type { Arch } from "../loaders";
 import { SetupSession } from "../setup/session";
-import type { SessionInput } from "../setup/session";
-import { MOVE_INFO, MOVE_KEYS, isZeroMove, stagesFor } from "../analysis/setup";
-import type { MoveKey } from "../analysis/setup";
-import { DEFAULT_SIZE, FEATURE_LABEL, suggestAttachments } from "../analysis/features";
-import type { FeatureType } from "../analysis/features";
+import type { SessionInput, SessionState } from "../setup/session";
+import { loadPref, savePref } from "./prefs";
+import { DEFAULT_STAGE_LIMITS, MOVE_INFO, MOVE_KEYS, isZeroMove, stagesFor } from "../analysis/setup";
+import type { MoveKey, StageLimits } from "../analysis/setup";
+import { DEFAULT_RULES, DEFAULT_SIZE, FEATURE_LABEL, suggestAttachments } from "../analysis/features";
+import type { FeatureType, SuggestionRules } from "../analysis/features";
 import { bindGuide, guideHtml } from "./guide";
 import { toothName } from "./tools";
 
@@ -39,8 +40,20 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;",
 const fmt = (v: number, d = 2): string => v.toFixed(d).replace(".", ",");
 const ARCH_NAME: Record<Arch, string> = { upper: "Superior", lower: "Inferior" };
 
+/** Lo que el archivo de caso guarda del Setup. */
+export interface SetupSave {
+  arches: Partial<Record<Arch, SessionState>>;
+  limits: StageLimits;
+  rules: SuggestionRules;
+}
+
 export class SetupController {
   readonly sessions: Partial<Record<Arch, SetupSession>> = {};
+  /** Límites por alineador y reglas de ataches: se comparten entre arcadas y se recuerdan entre sesiones. */
+  readonly limits: StageLimits = { ...DEFAULT_STAGE_LIMITS, ...loadPref<Partial<StageLimits>>("limitesAlineador", {}) };
+  readonly rules: SuggestionRules = { ...DEFAULT_RULES, ...loadPref<Partial<SuggestionRules>>("reglasAtaches", {}) };
+  /** Setups leídos de un caso, a la espera de que se cree la sesión de su arcada. */
+  private pending: Partial<Record<Arch, SessionState>> = {};
   arch: Arch = "upper";
   tab: Tab = "mover";
   active = false;
@@ -52,20 +65,30 @@ export class SetupController {
   private downX = 0;
   private downY = 0;
   private readonly ray = new Raycaster();
+  /** Arrastre del gizmo en curso. */
+  private gizmoDrag: { s: SetupSession; fdi: number; key: MoveKey } | null = null;
+  /** El clic que cierra un arrastre del gizmo no debe seleccionar otro diente. */
+  private suppressClick = false;
 
   constructor(private d: SetupDeps) {
     // Que el grupo del setup siga el centrado del caso (el visor recentra al cargar o quitar modelos).
     d.viewer.beforeRender.push(() => {
       for (const a of ["upper", "lower"] as Arch[]) {
         const s = this.sessions[a];
-        if (s) s.group.position.copy(d.viewer.archOffset(a));
+        if (s) {
+          s.group.position.copy(d.viewer.archOffset(a));
+          if (s.gizmo.visible) s.gizmo.updateScale(d.viewer.camera);
+        }
       }
     });
     const el = d.viewer.renderer.domElement;
     el.addEventListener("pointerdown", (e) => {
       this.downX = e.clientX;
       this.downY = e.clientY;
+      this.suppressClick = false;
     });
+    // En la fase de captura del contenedor: si el clic cae sobre el gizmo, no llega a los controles de la cámara.
+    (el.parentElement ?? el).addEventListener("pointerdown", (e) => this.onGizmoDown(e as PointerEvent), { capture: true });
     el.addEventListener("pointerup", (e) => this.onPointerUp(e));
   }
 
@@ -89,6 +112,13 @@ export class SetupController {
       const input = this.d.input(a);
       if (!input) continue;
       const s = new SetupSession(input);
+      s.limits = this.limits;
+      s.rules = this.rules;
+      const saved = this.pending[a];
+      if (saved) {
+        s.importState(saved);
+        delete this.pending[a];
+      }
       s.setGhost(this.ghost);
       this.sessions[a] = s;
       this.d.viewer.group.add(s.group);
@@ -101,11 +131,13 @@ export class SetupController {
     this.stopPlayer();
     this.placing = null;
     this.active = false;
+    for (const x of Object.values(this.sessions)) x?.showGizmo(false);
     this.d.refreshVisibility();
   }
 
   /** La segmentación (o el modelo) cambió: el setup de esa arcada ya no corresponde. */
   invalidate(arch: Arch): void {
+    delete this.pending[arch];
     const s = this.sessions[arch];
     if (!s) return;
     if (s.hasMoves || s.features.length) this.d.status(`Se reinició el setup de la arcada ${ARCH_NAME[arch].toLowerCase()} porque cambió la segmentación.`);
@@ -117,18 +149,96 @@ export class SetupController {
     }
   }
 
+  /** Estado para guardar en el caso (incluye setups que todavía no se abrieron). */
+  exportState(): SetupSave {
+    const arches: Partial<Record<Arch, SessionState>> = { ...this.pending };
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const s = this.sessions[a];
+      if (s) arches[a] = s.exportState();
+    }
+    return { arches, limits: { ...this.limits }, rules: { ...this.rules } };
+  }
+
+  /** Restaura un estado guardado. Se llama después de restaurar las segmentaciones. */
+  importState(save: SetupSave | undefined): void {
+    if (!save) return;
+    Object.assign(this.limits, save.limits ?? {});
+    Object.assign(this.rules, save.rules ?? {});
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const st = save.arches?.[a];
+      if (!st) continue;
+      const s = this.sessions[a];
+      if (s) s.importState(st);
+      else this.pending[a] = st;
+    }
+    if (this.active) this.d.rerender();
+  }
+
   private get cur(): SetupSession | undefined {
     return this.sessions[this.arch];
   }
 
   // ---------- clic sobre el visor ----------
 
-  private onPointerUp(e: PointerEvent): void {
-    if (!this.active || e.button !== 0) return;
-    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) return;
+  private setRay(e: PointerEvent): void {
     const v = this.d.viewer;
     const rect = v.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), v.camera);
+  }
+
+  private onGizmoDown(e: PointerEvent): void {
+    if (!this.active || this.tab !== "mover" || e.button !== 0 || e.target !== this.d.viewer.renderer.domElement) return;
+    const s = this.cur;
+    if (!s || s.selected === null || !s.gizmo.visible) return;
+    this.setRay(e);
+    const h = s.gizmo.pick(this.ray);
+    if (!h || !s.gizmo.begin(h, this.ray.ray, s.getMove(s.selected)[h.key])) return;
+    e.stopPropagation();
+    e.preventDefault();
+    this.gizmoDrag = { s, fdi: s.selected, key: h.key };
+    this.suppressClick = true;
+    const move = (ev: PointerEvent): void => this.onGizmoMove(ev);
+    const up = (): void => {
+      window.removeEventListener("pointermove", move);
+      this.onGizmoUp();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  }
+
+  private onGizmoMove(e: PointerEvent): void {
+    const g = this.gizmoDrag;
+    if (!g) return;
+    this.setRay(e);
+    const r = g.s.gizmo.update(this.ray.ray);
+    if (!r) return;
+    const info = MOVE_INFO[r.key];
+    const v = Math.min(info.max, Math.max(info.min, r.value));
+    g.s.setMove(g.fdi, r.key, v);
+    const row = this.d.host.querySelector<HTMLElement>(`.mv[data-k="${r.key}"]`);
+    if (row) {
+      row.querySelector<HTMLInputElement>('input[type="range"]')!.value = String(v);
+      row.querySelector<HTMLInputElement>('input[type="number"]')!.value = v.toFixed(2);
+    }
+    this.scheduleLive();
+  }
+
+  private onGizmoUp(): void {
+    const g = this.gizmoDrag;
+    this.gizmoDrag = null;
+    if (!g) return;
+    g.s.gizmo.end();
+    this.afterCommit(g.s);
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (this.suppressClick) {
+      this.suppressClick = false;
+      return;
+    }
+    if (!this.active || e.button !== 0) return;
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) return;
+    this.setRay(e);
     let best: { arch: Arch; fdi: number; point: [number, number, number]; normal: [number, number, number]; distance: number } | null = null;
     for (const a of ["upper", "lower"] as Arch[]) {
       const s = this.sessions[a];
@@ -155,7 +265,13 @@ export class SetupController {
   private select(fdi: number | null): void {
     for (const s of Object.values(this.sessions)) s?.select(null);
     this.cur?.select(fdi);
+    this.updateGizmos();
     this.d.rerender();
+  }
+
+  /** El gizmo se ve solo en la pestaña Mover. */
+  private updateGizmos(): void {
+    for (const s of Object.values(this.sessions)) s?.showGizmo(this.active && this.tab === "mover");
   }
 
   // ---------- reproducción de etapas ----------
@@ -183,6 +299,7 @@ export class SetupController {
     if (!this.sessions[this.arch]) this.arch = have[0];
     const s = this.cur!;
     if (this.tab === "mover") s.setStage(s.total);
+    this.updateGizmos();
     const sel = s.selected;
 
     host.innerHTML = `${intro}
@@ -262,6 +379,7 @@ export class SetupController {
         <button class="btn small" id="st-reset1" ${sel && s.moves[sel] ? "" : "disabled"}>Restablecer diente</button>
         <button class="btn small danger" id="st-resetall" ${s.hasMoves ? "" : "disabled"}>Restablecer todo</button>
       </div>
+      <p class="sub" style="margin-top:8px">También podés arrastrar en el visor: <b>flechas</b> para trasladar (azul mesial, amarilla vestibular, verde extrusión) y <b>aros</b> para girar (verde rotación, azul torque, amarillo angulación).</p>
       <label class="chk" style="margin-top:10px"><input type="checkbox" id="st-ghost" ${this.ghost ? "checked" : ""}/> Ver posición inicial (azul transparente)</label>
       <div id="st-live"></div>`;
   }
@@ -349,7 +467,20 @@ export class SetupController {
       <h3>Resumen</h3>
       <div class="row"><span class="grow">Alineadores necesarios</span><b>${s.autoTotal}</b></div>
       <div class="row"><span class="grow">Contactos que se solapan</span><b>${hits.length}</b></div>
-      ${hits.map((o) => `<div class="row sub"><span class="grow">${o.a} – ${o.b}</span><span class="${o.overlap > s.iprMax ? "tag warn" : "tag"}">${fmt(o.overlap)} mm${o.overlap >= 1.5 ? " o más" : ""}</span></div>`).join("")}`;
+      ${hits.map((o) => `<div class="row sub"><span class="grow">${o.a} – ${o.b}</span><span class="${o.overlap > s.iprMax ? "tag warn" : "tag"}">${fmt(o.overlap)} mm${o.overlap >= 1.5 ? " o más" : ""}</span></div>`).join("")}
+      ${this.antagonistHtml(s)}`;
+  }
+
+  private antagonistHtml(s: SetupSession): string {
+    const other = this.sessions[s.arch === "upper" ? "lower" : "upper"];
+    if (!other) return `<h3>Arcada contraria</h3><p class="sub">Segmentá también la otra arcada para revisar los choques con ella.</p>`;
+    const hits = s.collisionWith(other).slice(0, 8);
+    const fresh = hits.filter((h) => !h.existed);
+    return `<h3>Arcada contraria</h3>
+      <div class="row"><span class="grow">Choques nuevos con la contraria</span><b>${fresh.length}</b></div>
+      ${hits.map((h) => `<div class="row sub"><span class="grow">${h.fdi} ↔ ${h.other}</span><span class="${h.existed ? "tag" : "tag warn"}">${fmt(h.overlap)} mm${h.existed ? " · ya existía" : ""}</span></div>`).join("")}
+      ${hits.length === 0 ? `<p class="sub">Sin choques con la arcada contraria.</p>` : ""}
+      ${hits.some((h) => h.existed) ? `<p class="sub">«Ya existía» = los modelos ya se solapaban sin mover nada: revisá que estén bien registrados en mordida.</p>` : ""}`;
   }
 
   // ---------- pestaña Etapas ----------
@@ -365,6 +496,13 @@ export class SetupController {
         <input type="number" id="st-total" min="1" step="1" value="${s.stageOverride ?? ""}" placeholder="auto" style="width:70px"/>
         <button class="btn small" id="st-auto" ${s.stageOverride === null ? "disabled" : ""}>Automático</button></div>
       ${s.stageOverride !== null && s.stageOverride < s.autoTotal ? `<p class="sub"><span class="tag warn">Atención</span> Con ${s.stageOverride} alineadores cada paso supera lo habitual (${fmt(l.mesial)} mm / ${l.rotation}° por alineador).</p>` : ""}
+      <details class="limits"><summary>Límites por alineador</summary>
+        <p class="sub">Cuánto se puede mover un diente en cada alineador. Con esto se calcula la cantidad de alineadores. Valores habituales orientativos: 0,25 mm y 2°; ajustalos a tu criterio.</p>
+        ${(["mesial", "buccal", "extrusion", "rotation", "angulation", "torque"] as MoveKey[])
+          .map((k) => `<div class="row"><span class="grow">${MOVE_INFO[k].label}</span><input type="number" data-limit="${k}" min="0.05" step="${MOVE_INFO[k].unit === "mm" ? 0.05 : 0.5}" value="${l[k]}" style="width:64px"/><span class="sub" style="width:18px">${MOVE_INFO[k].unit}</span></div>`)
+          .join("")}
+        <button class="btn small" id="st-limits-reset">Volver a los valores habituales</button>
+      </details>
       <h3>Recorrer el tratamiento</h3>
       ${
         total > 0
@@ -421,6 +559,22 @@ export class SetupController {
         }
         go(s.stage + 1);
       }, 450);
+    });
+    host.querySelectorAll<HTMLInputElement>("[data-limit]").forEach((inp) =>
+      inp.addEventListener("change", () => {
+        const v = Number(inp.value);
+        if (!(v > 0)) return;
+        this.limits[inp.dataset.limit as MoveKey] = v;
+        savePref("limitesAlineador", this.limits);
+        s.setStage(s.total);
+        this.d.rerender();
+      }),
+    );
+    host.querySelector("#st-limits-reset")?.addEventListener("click", () => {
+      Object.assign(this.limits, DEFAULT_STAGE_LIMITS);
+      savePref("limitesAlineador", this.limits);
+      s.setStage(s.total);
+      this.d.rerender();
     });
     host.querySelector<HTMLInputElement>("#st-total")?.addEventListener("change", (e) => {
       const v = (e.target as HTMLInputElement).value;
@@ -485,7 +639,8 @@ export class SetupController {
         </div>`,
       )
       .join("");
-    const sug = suggestAttachments(s.moves).filter((x) => s.has(x.fdi));
+    const sug = suggestAttachments(s.moves, this.rules).filter((x) => s.has(x.fdi));
+    const r = this.rules;
     return `
       <h3>${sel ? "Agregar al " + sel : "Agregar a un diente"}</h3>
       ${sel ? "" : `<p class="sub">Primero elegí un diente (clic en el visor o en su número).</p>`}
@@ -501,6 +656,14 @@ export class SetupController {
              <p class="sub">Reglas generales orientativas según el movimiento de cada diente; la decisión es tuya.</p>`
           : `<p class="sub">Con los movimientos actuales no hay sugerencias (por ejemplo, rotaciones de 10° o más, o extrusiones de 0,5 mm o más).</p>`
       }
+      <details class="limits"><summary>Reglas de las sugerencias</summary>
+        <p class="sub">Desde qué movimiento se sugiere un atache. Son reglas generales: cambialas a tu criterio.</p>
+        <div class="row"><span class="grow">Rotación desde</span><input type="number" data-rule="rotation" min="1" step="1" value="${r.rotation}" style="width:64px"/><span class="sub" style="width:18px">°</span></div>
+        <div class="row"><span class="grow">Extrusión / intrusión desde</span><input type="number" data-rule="extrusion" min="0.1" step="0.1" value="${r.extrusion}" style="width:64px"/><span class="sub" style="width:18px">mm</span></div>
+        <div class="row"><span class="grow">Torque desde</span><input type="number" data-rule="torque" min="1" step="1" value="${r.torque}" style="width:64px"/><span class="sub" style="width:18px">°</span></div>
+        <div class="row"><span class="grow">Angulación desde</span><input type="number" data-rule="angulation" min="1" step="1" value="${r.angulation}" style="width:64px"/><span class="sub" style="width:18px">°</span></div>
+        <button class="btn small" id="st-rules-reset">Volver a los valores habituales</button>
+      </details>
       <h3>Piezas agregadas (${s.features.length})</h3>
       ${list || `<p class="sub">Todavía no agregaste ninguna.</p>`}`;
   }
@@ -515,8 +678,22 @@ export class SetupController {
         this.d.rerender();
       }),
     );
+    host.querySelectorAll<HTMLInputElement>("[data-rule]").forEach((inp) =>
+      inp.addEventListener("change", () => {
+        const v = Number(inp.value);
+        if (!(v > 0)) return;
+        this.rules[inp.dataset.rule as keyof SuggestionRules] = v;
+        savePref("reglasAtaches", this.rules);
+        this.d.rerender();
+      }),
+    );
+    host.querySelector("#st-rules-reset")?.addEventListener("click", () => {
+      Object.assign(this.rules, DEFAULT_RULES);
+      savePref("reglasAtaches", this.rules);
+      this.d.rerender();
+    });
     host.querySelector("#st-suggest")?.addEventListener("click", () => {
-      for (const x of suggestAttachments(s.moves)) {
+      for (const x of suggestAttachments(s.moves, this.rules)) {
         if (!s.has(x.fdi) || s.features.some((f) => f.fdi === x.fdi && f.type !== "rampa")) continue;
         const f = s.addFeature(x.type, x.fdi);
         if (f) s.updateFeature(f.id, { angle: x.angle });

@@ -19,7 +19,8 @@ en .gitignore) y `tauri android build --apk --target aarch64 --target armv7`. De
 - Artefacto: **DoryCast-apk** → `DoryCast.apk`.
 - Firma: `src-tauri/dorycast-release.jks` (clave fija, contraseña `dorycast2026`, alias `dorycast`). Es una clave de uso
   libre, no secreta: sirve para que las actualizaciones se instalen encima de la versión anterior.
-- Íconos de Android: `src-tauri/icons/android/` (generados con `tauri icon` desde icon.png).
+- Íconos de Android: `src-tauri/icons/android/` (logo sobre fondo blanco, adaptativo). Como `src-tauri/gen/` se regenera en cada
+  compilación, el workflow copia esos íconos al proyecto generado (paso «Poner el ícono de DoryCast»).
 
 ## Pendientes / sin probar
 
