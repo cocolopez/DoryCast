@@ -7,6 +7,7 @@
 //              anterior desaparece y, al volver, reaparece con todo lo cargado (el contenido de cada
 //              herramienta vive en su propio bloque que nunca se destruye).
 
+import { isAndroid } from "./chrome";
 import { loadPref, savePref } from "./prefs";
 import { radialLayout } from "./radial";
 import { TOOLS, svg, toolLabel } from "./tools";
@@ -57,7 +58,7 @@ export class LayoutManager {
   private listeners: ((m: LayoutMode) => void)[] = [];
 
   constructor(private refs: LayoutRefs, private hooks: LayoutHooks) {
-    const saved = loadPref<LayoutMode>("disposicion", "fijo");
+    const saved = loadPref<LayoutMode>("disposicion", isAndroid() ? "burbuja" : "fijo");
     this.mode = saved in LAYOUT_LABELS ? saved : "fijo";
 
     const { stage } = refs;

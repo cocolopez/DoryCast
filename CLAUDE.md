@@ -77,6 +77,11 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3
 - **Retoque manual de la segmentación**: pincel (botón izquierdo pinta, derecho rota, rueda acerca, Ctrl+Z deshace).
   Reasigna etiquetas por vértice, recalcula anchos/Bolton y números FDI al soltar. Ver `docs/ETAPA2.md`.
 
+## Android
+
+También se compila como APK (mismo código, job `android` del workflow). Ver `docs/ANDROID.md`. Todo ajuste
+de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar el escritorio.
+
 ## Convenciones
 
 - La lógica de análisis va en `src/analysis/` como **funciones puras con pruebas**; la UI solo las llama.

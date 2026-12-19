@@ -356,3 +356,21 @@ body.picking .bubble { opacity: .55; }
 .iprrow.warn { color: var(--warn); }
 .feat { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .feat .row { flex-wrap: wrap; }
+
+/* ---------- Android (solo se aplica con body.android; el escritorio no cambia) ---------- */
+body.android { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body.android #app {
+  height: 100dvh; grid-template-rows: auto 1fr 28px;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* Sin controles de ventana ni pantalla completa (la app ya ocupa toda la pantalla). */
+body.android .winctl, body.android #btn-fs { display: none; }
+/* La barra de arriba pasa a varias filas si no entra en el ancho del teléfono. */
+body.android .titlebar { flex-wrap: wrap; min-height: var(--titlebar-h); padding: 4px 6px 4px 10px; row-gap: 4px; }
+body.android .titlebar .spacer { flex: 1 1 8px; min-height: 0; }
+body.android .titlebar .btn { padding: 6px 10px; }
+body.android .tbtn { width: 40px; height: 36px; }
+/* Botones más cómodos para el dedo. */
+body.android .menu button { padding: 12px 12px; }
+body.android .fwin-close { width: 40px; height: 32px; }
+body.android .views button, body.android .archswitch button { min-height: 34px; }

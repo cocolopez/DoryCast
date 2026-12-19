@@ -110,6 +110,8 @@ const icon = (name: string): string => svg(name);
 // ---------- estructura base ----------
 
 if (chrome.isTauri()) document.body.classList.add("tauri");
+// Android: misma interfaz, sin controles de ventana ni F11, con la barra adaptada al ancho del teléfono.
+if (chrome.isAndroid()) document.body.classList.add("android");
 
 $("#app").innerHTML = `
   <div id="fs-zone"></div>
@@ -452,6 +454,9 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
 
 let pendingArch: Arch | undefined;
 const fileInput = $<HTMLInputElement>("#file");
+// Android no conoce las extensiones .stl/.ply y con "accept" dejaría los archivos sin poder elegir:
+// allí se muestra el selector sin filtro y openFile() valida la extensión.
+if (chrome.isAndroid()) fileInput.removeAttribute("accept");
 fileInput.addEventListener("change", () => {
   const f = fileInput.files?.[0];
   if (f) void openFile(f, pendingArch);
