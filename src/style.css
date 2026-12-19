@@ -337,8 +337,8 @@ body.picking .bubble { opacity: .55; }
 .brushing #viewport canvas { cursor: none; }
 
 /* ---------- Setup (mover dientes, etapas, IPR, ataches) ---------- */
-.subtabs { display: flex; gap: 2px; background: var(--card); border-radius: 999px; padding: 3px; margin: 10px 0 8px; }
-.subtabs button { flex: 1; border: 0; background: none; border-radius: 999px; padding: 5px 4px; font-size: 12px; color: var(--ink); }
+.subtabs { display: flex; flex-wrap: wrap; gap: 2px; background: var(--card); border-radius: 999px; padding: 3px; margin: 10px 0 8px; }
+.subtabs button { flex: 1 1 auto; border: 0; background: none; border-radius: 999px; padding: 5px 4px; font-size: 12px; color: var(--ink); }
 .subtabs button:hover { color: var(--blue); }
 .subtabs button.sel { background: var(--blue); color: #fff; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }

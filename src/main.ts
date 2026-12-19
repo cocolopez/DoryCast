@@ -5,6 +5,7 @@
 // su propio bloque (`hosts`), que no se destruye al cambiar de herramienta: así, en la burbuja
 // flotante, la ventana de cada herramienta vuelve con todo cargado.
 
+import { saveFile } from "./ui/saveFile";
 import "./style.css";
 import { Color } from "three";
 import { Viewer } from "./viewer";
@@ -542,30 +543,8 @@ async function saveCase(): Promise<void> {
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
     const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
-    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: BlobPart): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
-    if (picker) {
-      try {
-        const h = await picker({ suggestedName: name, types: [{ description: "Caso de DoryCast", accept: { "application/octet-stream": [CASE_EXTENSION] } }] });
-        const w = await h.createWritable();
-        await w.write(bytes as BlobPart);
-        await w.close();
-        status(`Caso guardado (${(bytes.length / 1048576).toFixed(1)} MB).`);
-        return;
-      } catch (err) {
-        if ((err as Error).name === "AbortError") {
-          status("Guardado cancelado.");
-          return;
-        }
-        // Si el selector falla por otro motivo, se baja como descarga común.
-      }
-    }
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    status(`Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
+    const res = await saveFile(name, bytes, "Caso de DoryCast", CASE_EXTENSION);
+    status(res === "cancelled" ? "Guardado cancelado." : `Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
   } catch (err) {
     status(`No se pudo guardar el caso: ${(err as Error).message}`);
   }
@@ -658,6 +637,7 @@ setup = new SetupController({
   rerender: renderPanel,
   refreshVisibility: applyVisibility,
   goSegmentar: () => selectTool("segmentar"),
+  save: saveFile,
 });
 
 let shownTool: Tool | null = null;

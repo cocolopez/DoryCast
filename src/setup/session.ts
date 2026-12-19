@@ -4,6 +4,7 @@
 // Todo está en coordenadas ORIGINALES del archivo. `group` se coloca (desde afuera) en el mismo lugar
 // que la malla original de la arcada, y cada diente es un Mesh con `matrix` = su movimiento.
 
+import type { PrintSource } from "../export/printModel";
 import {
   Box3,
   BufferAttribute,
@@ -177,6 +178,7 @@ export class SetupSession {
     this.group.add(this.gizmo.group);
 
     if (split.gum.index.length) {
+      if (inward) flipWinding(split.gum);
       const gg = toGeometry(split.gum);
       this.gumMesh = new Mesh(gg, new MeshPhongMaterial({ color: SETUP_COLORS.gum, shininess: 20, specular: 0x222222, side: DoubleSide }));
       this.group.add(this.gumMesh);
@@ -274,6 +276,23 @@ export class SetupSession {
   setStage(s: number): void {
     this.stage = Math.max(0, Math.min(this.total, Math.round(s)));
     this.pose();
+  }
+
+  /** Datos para armar el modelo imprimible (dientes en su pose original, encía y ataches). */
+  printSource(): PrintSource {
+    const arr = (g: BufferGeometry) => ({
+      positions: Array.from(g.getAttribute("position").array as ArrayLike<number>),
+      index: Array.from((g.getIndex()?.array ?? []) as ArrayLike<number>),
+    });
+    const teeth = [...this.parts.values()].map((p) => ({ fdi: p.fdi, ...arr(p.mesh.geometry) }));
+    const features: PrintSource["features"] = [];
+    for (const f of this.features) {
+      if (!this.parts.has(f.fdi)) continue;
+      const pg = featureGeometry(f.type, f.size);
+      features.push({ fdi: f.fdi, positions: Array.from(pg.positions), index: Array.from(pg.index), local: featureMatrix(f) });
+    }
+    const gum = this.gumMesh ? arr(this.gumMesh.geometry) : { positions: [], index: [] };
+    return { occlusal: [...this.occlusal] as [number, number, number], gum, teeth, features };
   }
 
   matrixAt(fdi: number, stage: number): Matrix4 {
