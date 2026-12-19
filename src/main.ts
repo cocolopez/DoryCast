@@ -46,6 +46,7 @@ import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
+import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
 import { SetupController } from "./ui/setupPanel";
 import type { SessionInput } from "./setup/session";
 
@@ -56,6 +57,8 @@ type ShowMode = "both" | Arch;
 interface ModelInfo {
   name: string;
   triangles: number;
+  /** Bytes del archivo tal cual se abrió (para guardarlo dentro del caso). */
+  raw?: ArrayBuffer;
 }
 
 interface SegState {
@@ -117,6 +120,8 @@ $("#app").innerHTML = `
     <div class="brand" data-tauri-drag-region><img src="./icono.png" alt=""/><span><span class="dory">Dory</span><span class="cast">Cast</span></span></div>
     <button class="btn" id="open-upper">Abrir superior</button>
     <button class="btn" id="open-lower">Abrir inferior</button>
+    <button class="btn" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
+    <button class="btn" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
     <div class="spacer" data-tauri-drag-region></div>
     <div class="menu-wrap">
       <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
@@ -134,6 +139,7 @@ $("#app").innerHTML = `
       <button id="win-close" class="close" title="Cerrar">${icon("cerrar")}</button>
     </div>
     <input type="file" id="file" accept=".stl,.ply" hidden />
+    <input type="file" id="case-file" accept=".dory" hidden />
   </header>
   <div class="body" id="body">
     <nav class="rail" id="rail">
@@ -416,6 +422,14 @@ window.addEventListener("keydown", (e) => {
     layoutMenu.classList.remove("open");
   }
   if (e.key === "Enter" && pick && !pick.labels && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    void saveCase();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+    e.preventDefault();
+    caseInput.click();
+  }
   if (e.key === "F11") {
     e.preventDefault();
     void toggleFullscreen();
@@ -431,22 +445,33 @@ window.addEventListener("keydown", (e) => {
 async function openFile(file: File, forced?: Arch): Promise<void> {
   try {
     status(`Abriendo ${file.name}…`);
-    const model = parseModel(await file.arrayBuffer(), file.name);
-    const arch = forced ?? guessArch(file.name, viewer.has("upper"), viewer.has("lower"));
+    const buf = await file.arrayBuffer();
+    if (file.name.toLowerCase().endsWith(CASE_EXTENSION)) {
+      await openCase(new Uint8Array(buf));
+      return;
+    }
+    loadModelBuffer(buf, file.name, forced ?? guessArch(file.name, viewer.has("upper"), viewer.has("lower")));
+  } catch (err) {
+    status(`No se pudo abrir: ${(err as Error).message}`);
+  }
+}
+
+/** Carga un modelo ya leído en la arcada indicada (lanza si el formato no sirve). */
+function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
+  {
+    const model = parseModel(buf, name);
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
-    state.models[arch] = { name: file.name, triangles: Math.round(model.triangles) };
+    state.models[arch] = { name, triangles: Math.round(model.triangles), raw: buf };
     $("#empty").style.display = "none";
     // Si la arcada recién cargada estaba oculta por el selector, se muestran las dos.
     if (state.show !== "both" && state.show !== arch) state.show = "both";
     applyVisibility();
-    status(`${arch === "upper" ? "Superior" : "Inferior"}: ${file.name} · ${Math.round(model.triangles).toLocaleString("es-AR")} triángulos`);
+    status(`${arch === "upper" ? "Superior" : "Inferior"}: ${name} · ${Math.round(model.triangles).toLocaleString("es-AR")} triángulos`);
     if (state.tool === "modelos") renderPanel();
-  } catch (err) {
-    status(`No se pudo abrir: ${(err as Error).message}`);
   }
 }
 
@@ -474,6 +499,133 @@ stage.addEventListener("drop", (e) => {
   e.preventDefault();
   stage.classList.remove("dropzone-on");
   for (const f of Array.from(e.dataTransfer?.files ?? [])) void openFile(f);
+});
+
+// ---------- guardar y abrir el caso (.dory) ----------
+
+interface CaseData {
+  orientation: { upAxis: "Z" | "Y"; flip: boolean };
+  models: Partial<Record<Arch, { name: string; triangles: number }>>;
+  seg: Partial<Record<Arch, { spacing: number; up: Vec3; vertices: number }>>;
+  segTeeth: Record<Arch, number[]>;
+  widths: Widths;
+  setup: ReturnType<SetupController["exportState"]>;
+}
+
+async function saveCase(): Promise<void> {
+  const arches = (["upper", "lower"] as Arch[]).filter((a) => state.models[a]?.raw);
+  if (arches.length === 0) {
+    status("No hay nada para guardar: abrí un modelo primero.");
+    return;
+  }
+  try {
+    status("Guardando el caso…");
+    const data: CaseData = {
+      orientation: viewer.getOrientation(),
+      models: {},
+      seg: {},
+      segTeeth: state.segTeeth,
+      widths: state.widths,
+      setup: setup!.exportState(),
+    };
+    const blobs: Record<string, Uint8Array> = {};
+    for (const a of arches) {
+      const m = state.models[a]!;
+      data.models[a] = { name: m.name, triangles: m.triangles };
+      blobs[`modelo.${a}`] = new Uint8Array(m.raw!);
+      const seg = state.seg[a];
+      if (seg) {
+        data.seg[a] = { spacing: seg.spacing, up: seg.up, vertices: seg.labels.length };
+        blobs[`etiquetas.${a}`] = new Uint8Array(seg.labels.buffer, seg.labels.byteOffset, seg.labels.byteLength);
+      }
+    }
+    const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
+    const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
+    const name = `${base}${CASE_EXTENSION}`;
+    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: BlobPart): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
+    if (picker) {
+      try {
+        const h = await picker({ suggestedName: name, types: [{ description: "Caso de DoryCast", accept: { "application/octet-stream": [CASE_EXTENSION] } }] });
+        const w = await h.createWritable();
+        await w.write(bytes as BlobPart);
+        await w.close();
+        status(`Caso guardado (${(bytes.length / 1048576).toFixed(1)} MB).`);
+        return;
+      } catch (err) {
+        if ((err as Error).name === "AbortError") {
+          status("Guardado cancelado.");
+          return;
+        }
+        // Si el selector falla por otro motivo, se baja como descarga común.
+      }
+    }
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    status(`Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
+  } catch (err) {
+    status(`No se pudo guardar el caso: ${(err as Error).message}`);
+  }
+}
+
+async function openCase(bytes: Uint8Array): Promise<void> {
+  const { header, blobs } = await decodeCase(bytes);
+  const data = header.data as CaseData;
+  status("Abriendo el caso…");
+  cancelPick();
+  if (state.brush.arch) stopBrush();
+  const notes: string[] = [];
+  for (const a of ["upper", "lower"] as Arch[]) {
+    const info = data.models?.[a];
+    const raw = blobs[`modelo.${a}`];
+    if (!info || !raw) {
+      if (viewer.has(a)) {
+        viewer.removeModel(a);
+        viewer.clearToothLabels(a);
+        delete state.seg[a];
+        delete state.models[a];
+        setup?.invalidate(a);
+      }
+      continue;
+    }
+    loadModelBuffer(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer, info.name, a);
+  }
+  viewer.setOrientation(data.orientation ?? { upAxis: "Z", flip: false });
+  if (data.segTeeth) state.segTeeth = { upper: data.segTeeth.upper ?? state.segTeeth.upper, lower: data.segTeeth.lower ?? state.segTeeth.lower };
+  for (const a of ["upper", "lower"] as Arch[]) {
+    const sg = data.seg?.[a];
+    const lab = blobs[`etiquetas.${a}`];
+    if (!sg || !lab) continue;
+    const labels = new Int16Array(lab.buffer, lab.byteOffset, lab.byteLength / 2);
+    const arrays = geometryArrays(a);
+    if (!arrays || arrays.positions.length / 3 !== sg.vertices || labels.length !== sg.vertices) {
+      notes.push(`la segmentación de la arcada ${a === "upper" ? "superior" : "inferior"} no coincide con el modelo y se descartó`);
+      continue;
+    }
+    installSegmentation(a, labels, sg.spacing, sg.up);
+  }
+  const segmented = (["upper", "lower"] as Arch[]).find((a) => state.seg[a]);
+  if (segmented) state.segArch = segmented;
+  if (data.widths) state.widths = { ...state.widths, ...data.widths };
+  setup?.importState(data.setup);
+  applyVisibility();
+  viewer.setView("frontal");
+  renderPanel();
+  status(notes.length ? `Caso abierto, pero ${notes.join("; ")}.` : "Caso abierto.");
+}
+
+$("#save-case").addEventListener("click", () => void saveCase());
+$("#open-case").addEventListener("click", () => {
+  caseInput.click();
+});
+const caseInput = $<HTMLInputElement>("#case-file");
+caseInput.addEventListener("change", () => {
+  const f = caseInput.files?.[0];
+  if (f) void openFile(f);
+  caseInput.value = "";
 });
 
 // ---------- vistas ----------
@@ -658,8 +810,36 @@ function startSegmentation(arch: Arch): void {
 }
 
 async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Promise<void> {
+  const arrays = geometryArrays(arch);
+  if (!arrays) return;
+  const { positions, index } = arrays;
+  const seeds = [
+    ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
+    ...pts.slice(teeth.length).map((p) => ({ label: 0, point: p })),
+  ];
+  const occlusal = occlusalDir(arch);
+  try {
+    status("Segmentando…");
+    if (state.brush.arch === arch) stopBrush();
+    const res = await runSegmentation({ positions, index, seeds, occlusal });
+    const seg = installSegmentation(arch, res.labels, res.spacing, occlusal)!;
+    const found = new Set(seg.metrics.map((m) => m.fdi));
+    const missing = teeth.filter((t) => !found.has(t));
+    status(
+      missing.length
+        ? `Segmentados ${seg.metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
+        : `Segmentados ${seg.metrics.length} dientes. Anchos cargados en Bolton.`,
+    );
+  } catch (err) {
+    status(`No se pudo segmentar: ${(err as Error).message}`);
+  }
+  if (state.tool === "segmentar") renderPanel();
+}
+
+/** Copia de la malla de una arcada en arreglos simples (posiciones, normales, índice). */
+function geometryArrays(arch: Arch): { positions: Float32Array; normals: Float32Array | null; index: Uint32Array | null } | null {
   const geo = viewer.getGeometry(arch);
-  if (!geo) return;
+  if (!geo) return null;
   const posAttr = geo.getAttribute("position");
   const positions = new Float32Array(posAttr.count * 3);
   for (let i = 0; i < posAttr.count; i++) {
@@ -678,41 +858,28 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Prom
     }
   }
   const index = geo.index ? Uint32Array.from(geo.index.array as ArrayLike<number>) : null;
-  const seeds = [
-    ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
-    ...pts.slice(teeth.length).map((p) => ({ label: 0, point: p })),
-  ];
-  const occlusal = occlusalDir(arch);
-  try {
-    status("Segmentando…");
-    if (state.brush.arch === arch) stopBrush();
-    const res = await runSegmentation({ positions, index, seeds, occlusal });
-    const colors = new Float32Array(res.labels.length * 3);
-    const seg: SegState = {
-      metrics: [],
-      up: occlusal,
-      labels: res.labels,
-      positions,
-      normals,
-      colors,
-      spacing: res.spacing,
-      history: new LabelHistory(),
-    };
-    state.seg[arch] = seg;
-    recolorAll(arch);
-    viewer.setVertexColors(arch, colors);
-    refreshMetrics(arch);
-    const found = new Set(seg.metrics.map((m) => m.fdi));
-    const missing = teeth.filter((t) => !found.has(t));
-    status(
-      missing.length
-        ? `Segmentados ${seg.metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
-        : `Segmentados ${seg.metrics.length} dientes. Anchos cargados en Bolton.`,
-    );
-  } catch (err) {
-    status(`No se pudo segmentar: ${(err as Error).message}`);
-  }
-  if (state.tool === "segmentar") renderPanel();
+  return { positions, normals, index };
+}
+
+/** Deja una segmentación (recién calculada o leída de un caso) lista en pantalla y calcula las medidas. */
+function installSegmentation(arch: Arch, labels: Int16Array, spacing: number, occlusal: Vec3): SegState | null {
+  const arrays = geometryArrays(arch);
+  if (!arrays) return null;
+  const seg: SegState = {
+    metrics: [],
+    up: occlusal,
+    labels,
+    positions: arrays.positions,
+    normals: arrays.normals,
+    colors: new Float32Array(labels.length * 3),
+    spacing,
+    history: new LabelHistory(),
+  };
+  state.seg[arch] = seg;
+  recolorAll(arch);
+  viewer.setVertexColors(arch, seg.colors);
+  refreshMetrics(arch);
+  return seg;
 }
 
 /** Pinta todos los vértices según sus etiquetas. */

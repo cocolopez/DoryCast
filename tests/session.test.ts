@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { measureTeeth } from "../src/analysis/toothMetrics";
-import { LOWER_ORDER } from "../src/analysis/bolton";
+import { LOWER_ORDER, UPPER_ORDER } from "../src/analysis/bolton";
 import { SetupSession } from "../src/setup/session";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -83,5 +83,48 @@ describe("SetupSession (arcada sintética)", () => {
     expect(s.features.length).toBe(0);
     const r = s.addFeature("rampa", 41);
     expect(r).not.toBeNull();
+  });
+});
+
+describe("arcada contraria", () => {
+  const upperTeeth = [16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26];
+  const lowerArch = makeArch({ widths, teeth, curved: true, step: 0.4 });
+  const upperArch = makeArch({ widths, teeth: upperTeeth, curved: true, step: 0.4 });
+  const mkPair = (gap: number): { lower: SetupSession; upper: SetupSession } => {
+    // el superior es el inferior espejado en z; las cúspides se tocan cuando H = 12
+    const pos = Float32Array.from(upperArch.positions);
+    for (let i = 2; i < pos.length; i += 3) pos[i] = 12 + gap - pos[i];
+    const lm = measureTeeth(lowerArch.positions, lowerArch.truth, LOWER_ORDER, [0, 0, 1], 0.4);
+    const um = measureTeeth(pos, upperArch.truth, UPPER_ORDER, [0, 0, -1], 0.4);
+    return {
+      lower: new SetupSession({ arch: "lower", positions: lowerArch.positions, index: lowerArch.index, labels: lowerArch.truth, normals: null, metrics: lm, order: LOWER_ORDER, occlusal: [0, 0, 1] }),
+      upper: new SetupSession({ arch: "upper", positions: pos, index: upperArch.index, labels: upperArch.truth, normals: null, metrics: um, order: UPPER_ORDER, occlusal: [0, 0, -1] }),
+    };
+  };
+
+  it("cúspides apenas separadas: sin choques", () => {
+    const { lower, upper } = mkPair(0.2);
+    expect(lower.collisionWith(upper)).toEqual([]);
+  });
+
+  it("si el superior se mete 1 mm, chocan los dientes enfrentados y se marca que ya existía", () => {
+    const { lower, upper } = mkPair(-1);
+    const hits = lower.collisionWith(upper);
+    expect(hits.length).toBeGreaterThan(5);
+    const h = hits.find((x) => x.fdi === 43 && x.other === 13)!;
+    expect(h).toBeTruthy();
+    expect(h.overlap).toBeGreaterThan(0.4);
+    expect(hits.every((x) => x.existed)).toBe(true);
+  });
+
+  it("un movimiento del setup que provoca un choque nuevo no figura como preexistente", () => {
+    const { lower, upper } = mkPair(0.3);
+    expect(lower.collisionWith(upper)).toEqual([]);
+    lower.setMove(43, "extrusion", 1.2);
+    const hits = lower.collisionWith(upper);
+    const h = hits.find((x) => x.fdi === 43)!;
+    expect(h).toBeTruthy();
+    expect(h.existed).toBe(false);
+    expect(h.overlap).toBeGreaterThan(0.3);
   });
 });

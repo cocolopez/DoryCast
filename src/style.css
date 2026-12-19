@@ -356,3 +356,6 @@ body.picking .bubble { opacity: .55; }
 .iprrow.warn { color: var(--warn); }
 .feat { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .feat .row { flex-wrap: wrap; }
+.limits { margin: 12px 0; font-size: 13px; }
+.limits summary { cursor: pointer; color: var(--blue); font-size: 12.5px; }
+.limits[open] summary { margin-bottom: 6px; }

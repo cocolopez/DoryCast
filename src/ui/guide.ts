@@ -76,7 +76,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
   setup: {
     steps: [
       "Primero segmentá la arcada (herramienta <b>Segmentar</b>). El Setup trabaja sobre esos dientes.",
-      "En <b>Mover</b>, hacé clic en un diente del visor (o en su número) y movelo con los controles: mesial/distal, vestibular/lingual, extrusión, rotación, angulación y torque.",
+      "En <b>Mover</b>, hacé clic en un diente del visor (o en su número) y movelo arrastrando las flechas y aros que aparecen sobre él, o con los controles del panel: mesial/distal, vestibular/lingual, extrusión, rotación, angulación y torque.",
       "En <b>Etapas</b> mirá cuántos alineadores hacen falta y recorré el tratamiento con el deslizador o el botón de reproducir.",
       "En <b>IPR</b> se listan los contactos donde los dientes se solapan en la posición final y cuánto desgaste haría falta.",
       "En <b>Ataches y rampas</b> agregá ataches o bite ramps al diente elegido, o pedí sugerencias según los movimientos.",

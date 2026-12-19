@@ -5,6 +5,7 @@
 // que la malla original de la arcada, y cada diente es un Mesh con `matrix` = su movimiento.
 
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
@@ -27,6 +28,7 @@ import {
   DEFAULT_IPR_MAX,
   DEFAULT_STAGE_LIMITS,
   History,
+  OVERLAP_TOLERANCE,
   ZERO_MOVE,
   adjacentPairs,
   cloneMove,
@@ -40,9 +42,10 @@ import {
   toMatrix4,
 } from "../analysis/setup";
 import type { IprContact, MoveKey, MoveSet, StageLimits, ToothFrame, ToothMove } from "../analysis/setup";
-import { DEFAULT_SIZE, featureGeometry, featureMatrix } from "../analysis/features";
-import type { FeatureSpec, FeatureType } from "../analysis/features";
+import { DEFAULT_RULES, DEFAULT_SIZE, featureGeometry, featureMatrix } from "../analysis/features";
+import type { FeatureSpec, FeatureType, SuggestionRules } from "../analysis/features";
 import { autoPlace } from "../analysis/placement";
+import { Gizmo } from "./gizmo";
 
 export const SETUP_COLORS = {
   upper: "#F4EBDA",
@@ -77,10 +80,27 @@ interface Part {
   featureMeshes: Map<number, Mesh>;
 }
 
+/** Lo que se guarda de un setup en el archivo de caso. */
+export interface SessionState {
+  moves: MoveSet;
+  stageOverride: number | null;
+  features: FeatureSpec[];
+  iprMax: number;
+}
+
 export interface Overlap {
   a: number;
   b: number;
   overlap: number;
+}
+
+/** Choque entre un diente de esta arcada y uno de la contraria. */
+export interface AntagonistHit {
+  fdi: number;
+  other: number;
+  overlap: number;
+  /** true si ya se tocaban en la posición inicial (probable error de registro de la mordida, no del setup). */
+  existed: boolean;
 }
 
 export interface SetupReport {
@@ -102,7 +122,9 @@ export class SetupSession {
   readonly group = new Group();
   readonly occlusal: Vec3;
   readonly order: readonly number[];
-  readonly limits: StageLimits = { ...DEFAULT_STAGE_LIMITS };
+  /** Límites por alineador y reglas de sugerencia (el controlador comparte los mismos objetos entre arcadas). */
+  limits: StageLimits = { ...DEFAULT_STAGE_LIMITS };
+  rules: SuggestionRules = { ...DEFAULT_RULES };
 
   /** Movimiento FINAL de cada diente. */
   moves: MoveSet = {};
@@ -114,10 +136,13 @@ export class SetupSession {
   selected: number | null = null;
 
   private readonly parts = new Map<number, Part>();
-  private readonly history: History<MoveSet>;
+  private history: History<MoveSet>;
   private readonly gumMesh: Mesh | null;
   private readonly ghostGroup = new Group();
   private nextId = 1;
+  /** Gizmo 3D del diente elegido (lo muestra el controlador cuando corresponde). */
+  readonly gizmo = new Gizmo();
+  private gizmoWanted = false;
 
   constructor(input: SessionInput) {
     this.arch = input.arch;
@@ -149,6 +174,7 @@ export class SetupSession {
     }
     this.ghostGroup.visible = false;
     this.group.add(this.ghostGroup);
+    this.group.add(this.gizmo.group);
 
     if (split.gum.index.length) {
       const gg = toGeometry(split.gum);
@@ -263,6 +289,20 @@ export class SetupSession {
       part.mesh.matrix.copy(this.matrixAt(part.fdi, this.stage));
       part.mesh.matrixWorldNeedsUpdate = true;
     }
+    this.syncGizmo();
+  }
+
+  /** Lleva el gizmo al centro (ya movido) del diente elegido. */
+  private syncGizmo(): void {
+    const part = this.selected !== null ? this.parts.get(this.selected) : undefined;
+    this.gizmo.setVisible(this.gizmoWanted && !!part);
+    if (part) this.gizmo.setPosition(new Vector3(...part.frame.pivot).applyMatrix4(part.mesh.matrix));
+  }
+
+  /** Muestra u oculta el gizmo (solo se ve si hay un diente elegido). */
+  showGizmo(on: boolean): void {
+    this.gizmoWanted = on;
+    this.syncGizmo();
   }
 
   // ---------- contactos e IPR ----------
@@ -290,6 +330,67 @@ export class SetupSession {
           : -1,
     }));
     return { overlaps, contacts: iprPlan(withStage, this.iprMax) };
+  }
+
+  // ---------- guardar / restaurar ----------
+
+  exportState(): SessionState {
+    return {
+      moves: cloneMoveSet(this.moves),
+      stageOverride: this.stageOverride,
+      features: this.features.map((f) => ({ ...f, point: [...f.point] as Vec3, normal: [...f.normal] as Vec3, occlusal: [...f.occlusal] as Vec3, size: { ...f.size } })),
+      iprMax: this.iprMax,
+    };
+  }
+
+  /** Restaura un setup guardado (descarta lo que hubiera). Ignora dientes que no existen en esta segmentación. */
+  importState(st: SessionState): void {
+    for (const f of [...this.features]) this.removeFeature(f.id);
+    this.moves = {};
+    for (const k of Object.keys(st.moves ?? {})) if (this.parts.has(Number(k))) this.moves[Number(k)] = { ...(ZERO_MOVE as ToothMove), ...st.moves[Number(k)] };
+    this.stageOverride = st.stageOverride ?? null;
+    this.iprMax = st.iprMax ?? DEFAULT_IPR_MAX;
+    this.history = new History<MoveSet>(this.moves, cloneMoveSet);
+    let max = 0;
+    for (const f of st.features ?? []) {
+      if (!this.parts.has(f.fdi)) continue;
+      this.features.push({ ...f });
+      max = Math.max(max, f.id);
+      this.buildFeature(f);
+    }
+    this.nextId = Math.max(this.nextId, max + 1);
+    this.stage = this.total;
+    this.pose();
+  }
+
+  // ---------- arcada contraria ----------
+
+  /**
+   * Choques con los dientes de la arcada contraria. Ambas arcadas comparten el espacio del escáner,
+   * así que se comparan directamente con las posiciones del setup de cada una.
+   * @param stage       etapa de esta arcada (por defecto la que se ve)
+   * @param otherStage  etapa de la otra (por defecto la que se ve)
+   */
+  collisionWith(other: SetupSession, stage = this.stage, otherStage = other.stage): AntagonistHit[] {
+    const out: AntagonistHit[] = [];
+    const box = (p: Part, m: Matrix4): Box3 => {
+      const g = p.collider.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      return g.boundingBox!.clone().applyMatrix4(m).expandByScalar(1.6);
+    };
+    for (const a of this.parts.values()) {
+      const ma = this.matrixAt(a.fdi, stage);
+      const ba = box(a, ma);
+      for (const b of other.parts.values()) {
+        const mb = other.matrixAt(b.fdi, otherStage);
+        if (!ba.intersectsBox(box(b, mb))) continue;
+        const overlap = overlapBetween(a.collider, ma, b.collider, mb);
+        if (overlap <= OVERLAP_TOLERANCE) continue;
+        const I = new Matrix4();
+        out.push({ fdi: a.fdi, other: b.fdi, overlap, existed: overlapBetween(a.collider, I, b.collider, I) > OVERLAP_TOLERANCE });
+      }
+    }
+    return out.sort((x, y) => y.overlap - x.overlap);
   }
 
   // ---------- ataches y rampas ----------
@@ -366,6 +467,9 @@ export class SetupSession {
 
   select(fdi: number | null): void {
     this.selected = fdi && this.parts.has(fdi) ? fdi : null;
+    const sel = this.selected !== null ? this.parts.get(this.selected) : undefined;
+    if (sel) this.gizmo.setFrame(sel.frame);
+    this.syncGizmo();
     for (const p of this.parts.values()) {
       const mat = p.mesh.material as MeshPhongMaterial;
       mat.emissive.set(p.fdi === this.selected ? SETUP_COLORS.selected : "#000000");
@@ -393,6 +497,7 @@ export class SetupSession {
   }
 
   dispose(): void {
+    this.gizmo.dispose();
     for (const p of this.parts.values()) {
       p.collider.geometry.dispose();
       (p.mesh.material as MeshPhongMaterial).dispose();

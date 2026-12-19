@@ -1,5 +1,7 @@
 # Etapa 3 — Setup de alineadores
 
+> Actualización (misma etapa): se agregaron **guardar/abrir caso**, **límites y reglas editables**, **gizmo 3D** y **choques con la arcada contraria** (secciones al final).
+
 Corresponde al punto 2 de la lista de pendientes: **mover dientes, etapas, IPR, ataches y bite ramps**
 (en la hoja de ruta, Etapas 3 y 4 juntas). Se hizo sobre la versión de la interfaz con modo oscuro,
 barra de título propia, cajón/burbuja y pincel de segmentación.
@@ -71,10 +73,8 @@ barra de título propia, cajón/burbuja y pincel de segmentación.
 - En la arcada sintética, mover 1 mm un diente contra su vecino da un solapamiento de ~0,94 mm; sin movimientos,
   0 en todos los contactos. El error esperado es de ~0,1 mm.
 - Los movimientos son **rígidos y lineales**: no hay trayectorias reales, ni biomecánica, ni control de la
-  raíz (no hay raíces en un escaneo intraoral), ni colisión con la arcada antagonista.
+  raíz (no hay raíces en un escaneo intraoral; eso necesitaría el CBCT, Etapa 8).
 - No se exporta nada todavía (la exportación para impresión es la etapa siguiente).
-- No se guarda el caso: al cerrar el programa se pierde el setup (guardar/abrir `.dory` está en la Etapa 9).
-- No hay gizmo 3D para arrastrar el diente: se mueve con los controles del panel.
 - **DoryCast no tiene respaldo médico**: todo es orientativo.
 
 ## Pruebas
@@ -83,3 +83,46 @@ barra de título propia, cajón/burbuja y pincel de segmentación.
 (cubos con solapamiento conocido, separación de dientes), `tests/features.test.ts` (geometría cerrada y hacia
 afuera, orientación, ubicación por rayo, sugerencias), `tests/session.test.ts` (flujo completo sobre una
 arcada sintética curva). Total del proyecto: 92 pruebas.
+
+## Agregados posteriores (misma etapa)
+
+### Guardar y abrir el caso (`.dory`)
+- Botones **Guardar caso** / **Abrir caso** en la barra de arriba, y atajos Ctrl+S / Ctrl+O. También se puede
+  arrastrar un `.dory` al visor.
+- Se guarda: los modelos tal cual se abrieron, la orientación, la segmentación (etiquetas por vértice) y los
+  dientes elegidos, los anchos de Bolton, y el Setup (movimientos, cantidad de alineadores indicada, ataches y
+  rampas, IPR máximo, límites y reglas). **No se guardan** las mediciones puntuales (distancias, resalte,
+  sobremordida, Spee, forma de arcada): se vuelven a hacer en segundos.
+- Formato (`src/caseFile.ts`): `DORYCASE` + versión + gzip opcional + encabezado JSON + bloques binarios.
+  Si el modelo al reabrirse no tiene la misma cantidad de vértices que la segmentación guardada, esa
+  segmentación se descarta y se avisa.
+- Al guardar se usa el selector de archivos del sistema si existe (WebView2/Chrome) y, si no, una descarga común.
+  **No se probó en Windows/Tauri**: en esa ventana puede comportarse distinto.
+
+### Límites y reglas editables
+- Pestaña **Etapas** → «Límites por alineador» (6 valores) y pestaña **Ataches y rampas** → «Reglas de las
+  sugerencias» (4 umbrales). Se recuerdan entre sesiones (localStorage) y se guardan en cada caso. Los valores
+  iniciales son los habituales, orientativos; los correctos los define el profesional.
+
+### Gizmo 3D (`src/setup/gizmo.ts`)
+- Sobre el diente elegido (pestaña Mover) aparecen 3 flechas (traslaciones) y 3 aros (giros) alineados con
+  los ejes del diente. Arrastrar una manija mueve el parámetro correspondiente, con los mismos rangos y el
+  mismo historial (deshacer) que los controles del panel, que se actualizan en vivo.
+  Flecha azul = mesial/distal · amarilla = vestibular/lingual · verde = extrusión/intrusión;
+  aro verde = rotación · azul = torque · amarillo = angulación.
+- Las cuentas del arrastre (punto más cercano sobre el eje, ángulo sobre un plano) están en funciones puras con
+  pruebas; también se probó el signo de cada aro contra la transformación real.
+- Probado con un arrastre simulado en Chrome headless (sin pantalla real ni mouse): el tamaño, la zona de
+  agarre y la comodidad de uso hay que juzgarlos en uso real y pueden necesitar ajustes.
+
+### Choques con la arcada contraria
+- Si las dos arcadas están segmentadas, la pestaña Mover lista los choques entre dientes enfrentados (misma
+  técnica de muestreo que el IPR, hasta 1,5 mm). Los que ya existían sin mover nada se marcan «ya existía»:
+  suelen ser error de registro de la mordida, no del setup.
+- Supone que los dos modelos ya están en el mismo espacio (mordida registrada), como los entrega el escáner.
+  No hay articulador (movimientos mandibulares): es la Etapa 6.
+- La mordida real puede tener contactos oclusales «normales» que acá figuran como solapamiento de unas
+  décimas de milímetro; se deben interpretar con criterio.
+
+## Pruebas (total del proyecto: 103)
+Se sumaron `tests/caseFile.test.ts`, `tests/gizmo.test.ts` y casos de la arcada contraria en `tests/session.test.ts`.

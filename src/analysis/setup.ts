@@ -143,12 +143,22 @@ const mulVec3 = (r: number[], p: Vec3): Vec3 => [
 
 const RAD = Math.PI / 180;
 
+/**
+ * Signo de cada giro: el que hace que el movimiento tenga el sentido clínico descrito arriba
+ * (positivo = el que dice la tabla). El ángulo que se aplica es `parámetro · signo` alrededor del eje.
+ */
+export function rotationSigns(frame: ToothFrame): { rotation: number; angulation: number; torque: number } {
+  const { m, b, v } = frame;
+  return {
+    rotation: sign(dot(cross(v, m), b)), // mesial hacia vestibular
+    angulation: sign(dot(cross(b, v), m)), // corona hacia mesial
+    torque: sign(dot(cross(m, v), b)), // corona hacia vestibular
+  };
+}
+
 export function moveTransform(frame: ToothFrame, mv: ToothMove): RigidTransform {
   const { m, b, v } = frame;
-  // El signo de cada giro se elige para que el movimiento tenga el sentido clínico descrito arriba.
-  const sRot = sign(dot(cross(v, m), b)); // mesial hacia vestibular
-  const sAng = sign(dot(cross(b, v), m)); // corona hacia mesial
-  const sTor = sign(dot(cross(m, v), b)); // corona hacia vestibular
+  const { rotation: sRot, angulation: sAng, torque: sTor } = rotationSigns(frame);
   const rTor = axisAngle(m, mv.torque * RAD * sTor);
   const rAng = axisAngle(b, mv.angulation * RAD * sAng);
   const rRot = axisAngle(v, mv.rotation * RAD * sRot);
