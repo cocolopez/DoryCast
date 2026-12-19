@@ -128,6 +128,14 @@ jobs:
           cp -r src-tauri/icons/android/. "$RES"/
           ls "$RES"/mipmap-xxxhdpi
 
+      # MainActivity propio: márgenes de pantalla y puente para guardar archivos en Descargas.
+      - name: Agregar MainActivity de DoryCast
+        run: |
+          KT=$(find src-tauri/gen/android -name MainActivity.kt | head -n 1)
+          PKG=$(grep -m1 '^package ' "$KT" | awk '{print $2}')
+          echo "MainActivity: $KT (paquete $PKG)"
+          sed "s/__PACKAGE__/$PKG/" src-tauri/android/MainActivity.kt.tpl > "$KT"
+
       - name: Compilar APK
         run: npx tauri android build --apk --target aarch64 --target armv7
 
