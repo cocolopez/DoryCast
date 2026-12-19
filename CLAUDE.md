@@ -53,6 +53,8 @@ src/analysis/brush.ts  Pincel esférico sobre etiquetas por vértice + historial
 src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de archivo
 src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
                        (+ worker y servicio), toothMetrics, setup, splitTeeth, collision, features, placement
+src/analysis/articulator.ts, contacts.ts  Articulador virtual y mapa de contactos (ver docs/ETAPA6.md)
+src/export/            Exportación para impresión: geometry, printModel, printSession, stl, zip, font (ver docs/ETAPA5.md)
 src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
 src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
 src-tauri/             Capa nativa Rust, tauri.conf.json, íconos e imágenes del instalador
@@ -60,7 +62,7 @@ tests/                 Pruebas de análisis, carga de modelos y segmentación (h
 samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6
 ```
 
 ## Interfaz (cambios pedidos por el autor, diciembre 2026)
@@ -82,7 +84,8 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3
 ## Android
 
 También se compila como APK (mismo código, job `android` del workflow). Ver `docs/ANDROID.md`. Todo ajuste
-de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar el escritorio.
+de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar el escritorio. Todo guardado de archivos
+pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` → Descargas/DoryCast).
 
 ## Convenciones
 
@@ -110,8 +113,14 @@ de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar e
   ataches y bite ramps). Ver `docs/ETAPA3.md`. **Probada solo con arcadas sintéticas**, sin escaneo real ni Windows.
   Al agregarla se sumó el ícono «Setup» al riel (último de la lista) y su guía. Después se sumaron (a pedido del autor)
   **Guardar caso / Abrir caso** en la barra de arriba, gizmo 3D, límites y reglas editables y choques con la arcada contraria.
-- **Pendiente:** etapas 5 a 9 en `docs/ROADMAP.md` (lo próximo: exportación para impresión). Siguen pendientes
-  afinar la segmentación con un escaneo real y el gizmo 3D del setup.
+- **Etapa 5 (hecha, primera versión):** pestaña **Exportar** dentro de Setup: STL por etapa o ZIP, base plana, ahuecado con
+  desagües, texto en relieve y ataches. Ver `docs/ETAPA5.md`. **Probada solo con arcada sintética** (salida verificada con trimesh); no en Windows.
+  Se agregó la 5.ª pestaña «Exportar» a Setup (las pestañas ahora pueden pasar a dos renglones).
+- **Etapa 6 (hecha, primera versión):** herramienta **Articulador** (apertura, protrusión, lateralidad de valores promedio y mapa de
+  contactos en colores con tabla por diente). Ver `docs/ETAPA6.md`. **Probada solo con arcadas sintéticas**, no en Windows. Se activó
+  el ícono «Articulador» del riel (antes en «Pronto») y se agregó `Viewer.setArchPose`.
+- **Pendiente:** etapas 7 a 9 en `docs/ROADMAP.md` (lo próximo: cementado indirecto con brackets y guías). Siguen pendientes
+  afinar la segmentación con un escaneo real.
 
 ## Notas de la Etapa 3 (Setup)
 

@@ -13,13 +13,16 @@ import { DEFAULT_RULES, DEFAULT_SIZE, FEATURE_LABEL, suggestAttachments } from "
 import type { FeatureType, SuggestionRules } from "../analysis/features";
 import { bindGuide, guideHtml } from "./guide";
 import { toothName } from "./tools";
+import { bindExport, exportHtml } from "./exportTab";
+import type { ExportDeps } from "./exportTab";
 
-type Tab = "mover" | "etapas" | "ipr" | "ataches";
+type Tab = "mover" | "etapas" | "ipr" | "ataches" | "exportar";
 const TABS: { id: Tab; label: string }[] = [
   { id: "mover", label: "Mover" },
   { id: "etapas", label: "Etapas" },
   { id: "ipr", label: "IPR" },
   { id: "ataches", label: "Ataches y rampas" },
+  { id: "exportar", label: "Exportar" },
 ];
 
 export interface SetupDeps {
@@ -34,6 +37,8 @@ export interface SetupDeps {
   refreshVisibility(): void;
   /** Lleva al usuario a la herramienta Segmentar. */
   goSegmentar(): void;
+  /** Guarda un archivo (selector del sistema o descarga). */
+  save: ExportDeps["save"];
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -339,6 +344,8 @@ export class SetupController {
         return `<div id="st-ipr"></div>`;
       case "ataches":
         return this.atachesHtml(s);
+      case "exportar":
+        return exportHtml(this.exportDeps());
     }
   }
 
@@ -352,7 +359,13 @@ export class SetupController {
         return this.bindIpr(s);
       case "ataches":
         return this.bindAtaches(s);
+      case "exportar":
+        return bindExport(this.d.host, this.exportDeps());
     }
+  }
+
+  private exportDeps(): ExportDeps {
+    return { sessions: this.sessions, arch: this.arch, status: this.d.status, save: this.d.save };
   }
 
   // ---------- pestaña Mover ----------

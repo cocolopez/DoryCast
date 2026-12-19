@@ -5,6 +5,8 @@
 // su propio bloque (`hosts`), que no se destruye al cambiar de herramienta: así, en la burbuja
 // flotante, la ventana de cada herramienta vuelve con todo cargado.
 
+import { saveFile } from "./ui/saveFile";
+import { ArticulatorController } from "./ui/articulatorPanel";
 import "./style.css";
 import { Color } from "three";
 import { Viewer } from "./viewer";
@@ -217,9 +219,12 @@ function selectTool(tool: Tool): void {
   cancelPick();
   stopBrush();
   const wasSetup = state.tool === "setup";
+  const wasArt = state.tool === "articulador";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
+  if (wasArt && tool !== "articulador") articulator.leave();
   if (tool === "setup") setup?.enter();
+  if (tool === "articulador") articulator.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -314,6 +319,17 @@ guideBtn.addEventListener("click", () => {
 const pickHidden = new Set<Arch>();
 /** Controlador de la herramienta Setup (se crea más abajo, cuando ya existen los paneles). */
 let setup: SetupController | null = null;
+
+const articulator = new ArticulatorController({
+  host: hosts.articulador,
+  viewer,
+  status,
+  labels: (a) => state.seg[a]?.labels ?? null,
+  restoreColors: (a) => viewer.setVertexColors(a, state.seg[a]?.colors ?? null),
+  showBoth: () => {
+    if (state.show !== "both") setShow("both");
+  },
+});
 
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
@@ -464,6 +480,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     const model = parseModel(buf, name);
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
+    articulator.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -481,7 +498,10 @@ let pendingArch: Arch | undefined;
 const fileInput = $<HTMLInputElement>("#file");
 // Android no conoce las extensiones .stl/.ply y con "accept" dejaría los archivos sin poder elegir:
 // allí se muestra el selector sin filtro y openFile() valida la extensión.
-if (chrome.isAndroid()) fileInput.removeAttribute("accept");
+if (chrome.isAndroid()) {
+  fileInput.removeAttribute("accept");
+  $<HTMLInputElement>("#case-file").removeAttribute("accept");
+}
 fileInput.addEventListener("change", () => {
   const f = fileInput.files?.[0];
   if (f) void openFile(f, pendingArch);
@@ -547,30 +567,8 @@ async function saveCase(): Promise<void> {
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
     const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
-    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: BlobPart): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
-    if (picker) {
-      try {
-        const h = await picker({ suggestedName: name, types: [{ description: "Caso de DoryCast", accept: { "application/octet-stream": [CASE_EXTENSION] } }] });
-        const w = await h.createWritable();
-        await w.write(bytes as BlobPart);
-        await w.close();
-        status(`Caso guardado (${(bytes.length / 1048576).toFixed(1)} MB).`);
-        return;
-      } catch (err) {
-        if ((err as Error).name === "AbortError") {
-          status("Guardado cancelado.");
-          return;
-        }
-        // Si el selector falla por otro motivo, se baja como descarga común.
-      }
-    }
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    status(`Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
+    const res = await saveFile(name, bytes, "Caso de DoryCast", CASE_EXTENSION);
+    status(res === "cancelled" ? "Guardado cancelado." : `Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
   } catch (err) {
     status(`No se pudo guardar el caso: ${(err as Error).message}`);
   }
@@ -663,6 +661,7 @@ setup = new SetupController({
   rerender: renderPanel,
   refreshVisibility: applyVisibility,
   goSegmentar: () => selectTool("segmentar"),
+  save: saveFile,
 });
 
 let shownTool: Tool | null = null;
@@ -697,6 +696,9 @@ function renderPanel(): void {
       break;
     case "setup":
       setup?.render();
+      break;
+    case "articulador":
+      articulator.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;

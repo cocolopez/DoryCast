@@ -48,6 +48,16 @@ vértice (`Viewer.setVertexColors`) y muestra el número FDI con sprites (`setTo
 La arcada segmentada se separa en piezas (un `Mesh` por diente + encía) y cada diente se mueve con su matriz.
 Colisiones por muestreo + BVH, etapas lineales, IPR y ataches. Detalle en [`ETAPA3.md`](ETAPA3.md).
 
+## Exportación (`src/export/`, `src/ui/exportTab.ts`)
+
+Cada etapa se arma como un conjunto de cáscaras cerradas (encía, dientes con tallo, ataches, base ahuecada, texto) que se
+escriben en un STL binario; varias etapas van en un ZIP. Detalle en [`ETAPA5.md`](ETAPA5.md).
+
+## Articulador (`articulator.ts`, `contacts.ts`, `src/ui/articulatorPanel.ts`)
+
+Cinemática de valores promedio (matriz del inferior) y distancia con signo entre arcadas con BVH; el visor mueve la malla con
+`Viewer.setArchPose`. Detalle en [`ETAPA6.md`](ETAPA6.md).
+
 ## Carga de modelos (`loaders.ts`)
 
 STL: se sueldan vértices y se recalculan normales (muchos STL traen normales nulas). PLY: se respetan

@@ -10,6 +10,14 @@ Misma app (Tauri 2 + TypeScript) compilada también como APK. El código es el m
 - `src/style.css` (final del archivo): reglas `body.android` (barra en varias filas, sin controles de ventana ni
   pantalla completa, botones más grandes, márgenes seguros). **El escritorio no cambia.**
 
+## Guardar archivos en Android
+
+El WebView no descarga archivos creados en memoria y el selector de archivos de Tauri escribe 0 bytes con `content://`.
+Por eso `src-tauri/android/MainActivity.kt.tpl` (copiado por el workflow sobre el MainActivity generado) expone el objeto
+JavaScript `AndroidBridge`; `saveFile()` (`src/ui/saveFile.ts`) le manda el archivo por partes y queda en
+**Descargas/DoryCast** (Android 10+; en Android 9 o anterior, en la carpeta propia de la app). La misma clase ajusta la
+pantalla a la barra de estado, la de navegación y el teclado.
+
 ## Compilación (GitHub Actions, `.github/workflows/build.yml`)
 
 Jobs: `preparar` (descomprime dc.zip) → `windows` (instalador) y `android` (APK) en paralelo.
@@ -27,4 +35,6 @@ en .gitignore) y `tauri android build --apk --target aarch64 --target armv7`. De
 - No se pudo compilar el APK en el entorno de desarrollo (sin SDK/NDK): la primera corrida en GitHub puede pedir ajustes.
 - Falta probar en un teléfono real: rendimiento con escaneos grandes, gestos táctiles (pincel, selección de puntos)
   y las disposiciones «barra fija» y «cajón» en pantallas angostas (están pensadas para la burbuja).
+- El guardado en Descargas y el `MainActivity` propio no se pudieron probar en un teléfono (el hook `onWebViewCreate`
+  depende de la versión de Tauri: si el build de Android falla en `MainActivity.kt`, mirar ahí primero).
 - Si el APK no instala por «aplicación no compatible», probar con otra ABI (x86_64 no se compila).

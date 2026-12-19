@@ -16,6 +16,7 @@ import {
   Color,
   DirectionalLight,
   Group,
+  Matrix4,
   Mesh,
   MeshPhongMaterial,
   PerspectiveCamera,
@@ -171,6 +172,37 @@ export class Viewer {
     return this.meshes[arch]?.position ?? new Vector3();
   }
 
+  private readonly poses: Partial<Record<Arch, Matrix4>> = {};
+
+  /** Mueve la arcada como cuerpo rígido (matriz en coordenadas del modelo); null la deja en su lugar. */
+  setArchPose(arch: Arch, pose: Matrix4 | null): void {
+    if (pose) this.poses[arch] = pose.clone();
+    else delete this.poses[arch];
+    const m = this.meshes[arch];
+    if (m && !pose) {
+      m.matrixAutoUpdate = true;
+      m.updateMatrix();
+    }
+  }
+
+  private applyPoses(): void {
+    // Los números de diente acompañan a su arcada.
+    for (const c of this.labels.children) {
+      const base = c.userData.base as Vector3 | undefined;
+      if (!base) continue;
+      const pose = this.poses[c.userData.arch as Arch];
+      c.position.copy(base);
+      if (pose) c.position.applyMatrix4(pose);
+    }
+    for (const a of Object.keys(this.poses) as Arch[]) {
+      const m = this.meshes[a];
+      if (!m) continue;
+      m.matrixAutoUpdate = false;
+      m.matrix.makeTranslation(m.position.x, m.position.y, m.position.z).multiply(this.poses[a]!);
+      m.matrixWorldNeedsUpdate = true;
+    }
+  }
+
   /** Funciones que se llaman antes de dibujar cada cuadro (el setup las usa para seguir el centrado del caso). */
   readonly beforeRender: (() => void)[] = [];
 
@@ -239,6 +271,7 @@ export class Viewer {
       sp.position.set(it.pos[0], it.pos[1], it.pos[2]);
       sp.renderOrder = 20;
       sp.userData.arch = arch;
+      sp.userData.base = new Vector3(it.pos[0], it.pos[1], it.pos[2]);
       this.labels.add(sp);
     }
   }
@@ -430,6 +463,7 @@ export class Viewer {
   private loop = (): void => {
     this.frame = requestAnimationFrame(this.loop);
     this.controls.update();
+    this.applyPoses();
     for (const f of this.beforeRender) f();
     this.renderer.render(this.scene, this.camera);
   };

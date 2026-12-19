@@ -20,8 +20,8 @@ _Creado por Andrés Londero._
 | Retoque manual de la segmentación (pincel), modo oscuro, pantalla completa, cajón y burbuja flotante de herramientas, guías ocultables | ✅ Etapa 2b |
 | Setup de alineadores: mover dientes (6 movimientos), etapas, IPR, ataches y bite ramps | ✅ Etapas 3–4 (primera versión; probado solo con arcadas sintéticas, ver `docs/ETAPA3.md`) |
 | Guardar y abrir el caso (`.dory`), gizmo 3D para arrastrar dientes, choques con la arcada contraria | ✅ |
-| Exportación para impresión (base, ahuecado, etiquetado) | ⏳ Etapa 5 |
-| Articulador virtual y mapa de contactos | ⏳ Etapa 6 |
+| Exportación para impresión (base, ahuecado, etiquetado) | ✅ Etapa 5 (primera versión; probada solo con arcada sintética, ver `docs/ETAPA5.md`) |
+| Articulador virtual y mapa de contactos | ✅ Etapa 6 (primera versión; valores promedio, probada solo con arcadas sintéticas, ver `docs/ETAPA6.md`) |
 | Cementado indirecto (brackets, guías) | ⏳ Etapa 7 |
 | CBCT y microtornillos | ⏳ Etapa 8 |
 
