@@ -359,3 +359,11 @@ body.picking .bubble { opacity: .55; }
 .limits { margin: 12px 0; font-size: 13px; }
 .limits summary { cursor: pointer; color: var(--blue); font-size: 12.5px; }
 .limits[open] summary { margin-bottom: 6px; }
+
+/* Articulador */
+.card.off { opacity: 0.55; pointer-events: none; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; font-size: 11.5px; color: var(--muted); margin: 8px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
+.mv-grid { display: grid; gap: 6px; margin-top: 8px; }
+.mv-n { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.mv-n input { width: 70px; }

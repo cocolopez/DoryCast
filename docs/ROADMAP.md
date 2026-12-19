@@ -10,7 +10,7 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 3 | **Setup**: mover dientes individualmente (torque, angulación, extrusión/intrusión, rotación), detección de colisiones, deshacer/rehacer, comparación antes/después | ✅ con controles numéricos (ver `ETAPA3.md`); gizmo 3D hecho (falta probarlo en uso real) |
 | 4 | **Secuenciación por etapas**, **IPR automático**, **ataches** y **bite ramps** | ✅ básico (ver `ETAPA3.md`); límites y reglas editables; falta la biblioteca personalizable de formas de ataches |
 | 5 | **Exportación para impresión 3D**: modelos con base/zocalado, ahuecado, etiquetado, STL por etapa | ✅ (ver `ETAPA5.md`) |
-| 6 | **Articulador virtual**: movimientos mandibulares y mapa de contactos oclusales | ⏳ |
+| 6 | **Articulador virtual**: movimientos mandibulares y mapa de contactos oclusales | ✅ (ver `ETAPA6.md`) |
 | 7 | **Cementado indirecto**: posicionamiento virtual de brackets (librería de marcas) y guías de transferencia imprimibles | ⏳ |
 | 8 | **CBCT** (DICOM): superposición con los modelos, raíces, planificación de microtornillos/TADs y guías quirúrgicas | ⏳ |
 | 9 | Pulido: ~~guardar/abrir caso (`.dory`)~~ (hecho en la Etapa 3), informe en PDF, atajos, rendimiento con modelos pesados | ⏳ |

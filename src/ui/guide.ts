@@ -73,6 +73,16 @@ export const GUIDES: Record<Tool, GuideInfo> = {
       "En la curva de Spee, pulsá Enter o <b>Terminar</b> al llegar al último punto.",
     ],
   },
+  articulador: {
+    steps: [
+      "Cargá las dos arcadas, ya en oclusión (como salen del escáner con el registro de mordida).",
+      "Mové <b>Apertura</b>, <b>Protrusión</b> o <b>Lateralidad</b>: la arcada inferior se mueve como la mandíbula y los colores muestran la distancia entre arcadas.",
+      "Rojo = contacto, violeta = interferencia (una arcada entra en la otra), verde/azul = separadas.",
+      "<b>Cerrar hasta el contacto</b> busca la apertura a la que las arcadas se tocan por primera vez.",
+      "Si el articulador puso el frente al revés, abrí <b>Ajustes</b> y tocá «Invertir adelante/atrás».",
+    ],
+    tip: "Los valores del articulador son promedios; se pueden cambiar en Ajustes.",
+  },
   setup: {
     steps: [
       "Primero segmentá la arcada (herramienta <b>Segmentar</b>). El Setup trabaja sobre esos dientes.",

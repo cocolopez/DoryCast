@@ -6,6 +6,7 @@
 // flotante, la ventana de cada herramienta vuelve con todo cargado.
 
 import { saveFile } from "./ui/saveFile";
+import { ArticulatorController } from "./ui/articulatorPanel";
 import "./style.css";
 import { Color } from "three";
 import { Viewer } from "./viewer";
@@ -216,9 +217,12 @@ function selectTool(tool: Tool): void {
   cancelPick();
   stopBrush();
   const wasSetup = state.tool === "setup";
+  const wasArt = state.tool === "articulador";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
+  if (wasArt && tool !== "articulador") articulator.leave();
   if (tool === "setup") setup?.enter();
+  if (tool === "articulador") articulator.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -313,6 +317,17 @@ guideBtn.addEventListener("click", () => {
 const pickHidden = new Set<Arch>();
 /** Controlador de la herramienta Setup (se crea más abajo, cuando ya existen los paneles). */
 let setup: SetupController | null = null;
+
+const articulator = new ArticulatorController({
+  host: hosts.articulador,
+  viewer,
+  status,
+  labels: (a) => state.seg[a]?.labels ?? null,
+  restoreColors: (a) => viewer.setVertexColors(a, state.seg[a]?.colors ?? null),
+  showBoth: () => {
+    if (state.show !== "both") setShow("both");
+  },
+});
 
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
@@ -463,6 +478,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     const model = parseModel(buf, name);
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
+    articulator.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -672,6 +688,9 @@ function renderPanel(): void {
       break;
     case "setup":
       setup?.render();
+      break;
+    case "articulador":
+      articulator.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
