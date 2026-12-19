@@ -120,6 +120,14 @@ jobs:
       - name: Crear el proyecto Android
         run: npx tauri android init --ci
 
+      # El proyecto generado trae el ícono por defecto: se reemplaza por el ícono de DoryCast.
+      - name: Poner el ícono de DoryCast
+        run: |
+          RES=src-tauri/gen/android/app/src/main/res
+          rm -f "$RES"/mipmap-*/ic_launcher*.png "$RES"/mipmap-anydpi-v26/ic_launcher*.xml
+          cp -r src-tauri/icons/android/. "$RES"/
+          ls "$RES"/mipmap-xxxhdpi
+
       - name: Compilar APK
         run: npx tauri android build --apk --target aarch64 --target armv7
 
