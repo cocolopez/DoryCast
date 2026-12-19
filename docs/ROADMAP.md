@@ -7,8 +7,8 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 |---|---|---|
 | 1 | Base: Tauri + visor 3D, STL/PLY, medición manual, Bolton, espacio, resalte, sobremordida, forma de arcada, Spee, instalador y CI | ✅ Hecha |
 | 2 | **Segmentación de dientes**: semiautomática (semillas + curvatura/watershed), numeración FDI, ejes y anchos mesiodistales automáticos → Bolton y espacio **automáticos**. Opción de IA (modelo ONNX descargable aparte para no engordar el instalador) | ✅ semiautomática (ver `ETAPA2.md`); retoque manual con pincel hecho (2b); la IA queda pendiente |
-| 3 | **Setup**: mover dientes individualmente (torque, angulación, extrusión/intrusión, rotación) con gizmo, detección de colisiones, deshacer/rehacer, comparación antes/después | ⏳ |
-| 4 | **Secuenciación por etapas**, **IPR automático**, **ataches** (biblioteca personalizable) y **bite ramps** | ⏳ |
+| 3 | **Setup**: mover dientes individualmente (torque, angulación, extrusión/intrusión, rotación), detección de colisiones, deshacer/rehacer, comparación antes/después | ✅ con controles numéricos (ver `ETAPA3.md`); falta el gizmo 3D para arrastrar |
+| 4 | **Secuenciación por etapas**, **IPR automático**, **ataches** y **bite ramps** | ✅ básico (ver `ETAPA3.md`); falta la biblioteca personalizable de ataches |
 | 5 | **Exportación para impresión 3D**: modelos con base/zocalado, ahuecado, etiquetado, STL por etapa | ⏳ |
 | 6 | **Articulador virtual**: movimientos mandibulares y mapa de contactos oclusales | ⏳ |
 | 7 | **Cementado indirecto**: posicionamiento virtual de brackets (librería de marcas) y guías de transferencia imprimibles | ⏳ |

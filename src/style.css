@@ -335,3 +335,24 @@ body.picking .bubble { opacity: .55; }
 
 /* Cursor de pincel */
 .brushing #viewport canvas { cursor: none; }
+
+/* ---------- Setup (mover dientes, etapas, IPR, ataches) ---------- */
+.subtabs { display: flex; gap: 2px; background: var(--card); border-radius: 999px; padding: 3px; margin: 10px 0 8px; }
+.subtabs button { flex: 1; border: 0; background: none; border-radius: 999px; padding: 5px 4px; font-size: 12px; color: var(--ink); }
+.subtabs button:hover { color: var(--blue); }
+.subtabs button.sel { background: var(--blue); color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.chip { min-width: 34px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 4px 6px; font-size: 12px; position: relative; }
+.chip:hover { border-color: var(--blue-light); }
+.chip.sel { background: var(--blue); border-color: var(--blue); color: #fff; }
+.chip.moved::after { content: ""; position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); }
+.mv { margin: 8px 0 2px; }
+.mvhead { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; gap: 8px; }
+.mvhead .sub { font-size: 11px; }
+.iprtable { font-size: 12.5px; margin: 6px 0; }
+.iprh, .iprrow { display: grid; grid-template-columns: 1fr 0.8fr 1.4fr 0.9fr; gap: 6px; padding: 4px 2px; }
+.iprh { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; border-bottom: 1px solid var(--line); }
+.iprrow { border-bottom: 1px solid var(--line); }
+.iprrow.warn { color: var(--warn); }
+.feat { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.feat .row { flex-wrap: wrap; }

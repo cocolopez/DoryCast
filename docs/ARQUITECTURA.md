@@ -43,6 +43,11 @@ Watershed geodésico con semillas sobre la malla soldada, con costo por concavid
 Detalle del método, parámetros y precisión en [`ETAPA2.md`](ETAPA2.md). El visor pinta los dientes con color por
 vértice (`Viewer.setVertexColors`) y muestra el número FDI con sprites (`setToothLabels`).
 
+## Setup (`src/setup/`, `src/ui/setupPanel.ts`)
+
+La arcada segmentada se separa en piezas (un `Mesh` por diente + encía) y cada diente se mueve con su matriz.
+Colisiones por muestreo + BVH, etapas lineales, IPR y ataches. Detalle en [`ETAPA3.md`](ETAPA3.md).
+
 ## Carga de modelos (`loaders.ts`)
 
 STL: se sueldan vértices y se recalculan normales (muchos STL traen normales nulas). PLY: se respetan

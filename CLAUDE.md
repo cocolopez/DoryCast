@@ -45,10 +45,12 @@ src/viewer.ts          Visor three.js: modelos, vistas, orientación, picking co
 src/ui/                Interfaz: theme (claro/oscuro), chrome (ventana Tauri, pantalla completa), layout
                        (barra fija / cajón / burbuja flotante), radial (geometría del menú circular, pura),
                        guide (guías "Cómo se hace"), tools (íconos, herramientas, nombres FDI), prefs
+src/setup/session.ts   SetupSession: dientes separados, movimientos, etapas, IPR y ataches de una arcada (sin DOM)
+src/ui/setupPanel.ts   Panel y controlador de la herramienta Setup (pestañas Mover · Etapas · IPR · Ataches)
 src/analysis/brush.ts  Pincel esférico sobre etiquetas por vértice + historial para deshacer (puro)
 src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de archivo
 src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
-                       (+ worker y servicio), toothMetrics
+                       (+ worker y servicio), toothMetrics, setup, splitTeeth, collision, features, placement
 src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
 src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
 src-tauri/             Capa nativa Rust, tauri.conf.json, íconos e imágenes del instalador
@@ -56,7 +58,7 @@ tests/                 Pruebas de análisis, carga de modelos y segmentación (h
 samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3
 ```
 
 ## Interfaz (cambios pedidos por el autor, diciembre 2026)
@@ -97,8 +99,20 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2
   **No se pudo probar en Windows/Tauri**: barra de título propia, pantalla completa nativa y redimensionado de la ventana
   sin bordes quedan por verificar en la primera compilación. Sí se probó el frontend en Chrome headless (claro/oscuro,
   cajón, burbuja, menú circular, guías, segmentación + pincel).
-- **Pendiente:** etapas 3 a 9 en `docs/ROADMAP.md`. Lo próximo recomendado: afinar la segmentación con un
-  escaneo real y luego la **Etapa 3 (setup: mover dientes)**, que parte de los dientes ya segmentados.
+- **Etapas 3–4 (hechas, primera versión):** herramienta **Setup** (mover dientes con 6 movimientos, etapas, IPR,
+  ataches y bite ramps). Ver `docs/ETAPA3.md`. **Probada solo con arcadas sintéticas**, sin escaneo real ni Windows.
+  Al agregarla se sumó el ícono «Setup» al riel (último de la lista) y su guía; el resto de la interfaz no se tocó.
+- **Pendiente:** etapas 5 a 9 en `docs/ROADMAP.md` (lo próximo: exportación para impresión). Siguen pendientes
+  afinar la segmentación con un escaneo real y el gizmo 3D del setup.
+
+## Notas de la Etapa 3 (Setup)
+
+- El `SetupSession` de cada arcada se crea al abrir Setup y se descarta (`SetupController.invalidate`) cada vez
+  que cambia la segmentación: `refreshMetrics`, nueva carga de modelo, quitar modelo y quitar segmentación.
+- Mientras Setup está activo, `applyVisibility` oculta la malla original (`setup.covers`) y muestra el grupo del setup.
+- Los movimientos viven en coordenadas originales del archivo; el grupo del setup sigue el centrado del caso
+  con `Viewer.beforeRender`.
+- Si se agrega una herramienta nueva: sumar su id a `Tool`, `TOOLS`, `GUIDES` y un `case` en `renderPanel`.
 
 ## Notas de la Etapa 2
 

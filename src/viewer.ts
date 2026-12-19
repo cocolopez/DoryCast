@@ -166,6 +166,14 @@ export class Viewer {
     if (m) m.visible = visible;
   }
 
+  /** Posición de la malla de la arcada dentro del grupo (la que la centra en el origen). */
+  archOffset(arch: Arch): Vector3 {
+    return this.meshes[arch]?.position ?? new Vector3();
+  }
+
+  /** Funciones que se llaman antes de dibujar cada cuadro (el setup las usa para seguir el centrado del caso). */
+  readonly beforeRender: (() => void)[] = [];
+
   isVisible(arch: Arch): boolean {
     return this.meshes[arch]?.visible ?? false;
   }
@@ -422,6 +430,7 @@ export class Viewer {
   private loop = (): void => {
     this.frame = requestAnimationFrame(this.loop);
     this.controls.update();
+    for (const f of this.beforeRender) f();
     this.renderer.render(this.scene, this.camera);
   };
 

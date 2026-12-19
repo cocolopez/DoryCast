@@ -46,6 +46,8 @@ import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
+import { SetupController } from "./ui/setupPanel";
+import type { SessionInput } from "./setup/session";
 
 // ---------- estado ----------
 
@@ -206,7 +208,10 @@ const layout = new LayoutManager(
 function selectTool(tool: Tool): void {
   cancelPick();
   stopBrush();
+  const wasSetup = state.tool === "setup";
   state.tool = tool;
+  if (wasSetup && tool !== "setup") setup?.leave();
+  if (tool === "setup") setup?.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -299,10 +304,15 @@ guideBtn.addEventListener("click", () => {
 
 /** Arcadas ocultadas un momento (mientras se hacen clics o se retoca la otra). */
 const pickHidden = new Set<Arch>();
+/** Controlador de la herramienta Setup (se crea más abajo, cuando ya existen los paneles). */
+let setup: SetupController | null = null;
 
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
-    viewer.setVisible(a, viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a));
+    const shown = viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a);
+    // Con la herramienta Setup, la malla original se reemplaza por los dientes separados.
+    viewer.setVisible(a, shown && !setup?.covers(a));
+    setup?.sync(a, shown);
   }
   document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => {
     const v = b.dataset.show as ShowMode;
@@ -401,6 +411,7 @@ $("#pick-done").addEventListener("click", () => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     cancelPick();
+    setup?.cancel();
     layout.closeRadial();
     layoutMenu.classList.remove("open");
   }
@@ -425,6 +436,7 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     delete state.seg[arch];
+    setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
     state.models[arch] = { name: file.name, triangles: Math.round(model.triangles) };
     $("#empty").style.display = "none";
@@ -472,6 +484,30 @@ document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
 
 // ---------- paneles ----------
 
+setup = new SetupController({
+  host: hosts.setup,
+  viewer,
+  input: (arch): SessionInput | null => {
+    const seg = state.seg[arch];
+    const geo = viewer.getGeometry(arch);
+    if (!seg || !geo || seg.metrics.length === 0) return null;
+    return {
+      arch,
+      positions: seg.positions,
+      index: geo.index ? Uint32Array.from(geo.index.array as ArrayLike<number>) : null,
+      labels: seg.labels,
+      normals: seg.normals,
+      metrics: seg.metrics,
+      order: orderOf(arch),
+      occlusal: seg.up,
+    };
+  },
+  status,
+  rerender: renderPanel,
+  refreshVisibility: applyVisibility,
+  goSegmentar: () => selectTool("segmentar"),
+});
+
 let shownTool: Tool | null = null;
 const scrollTops: Partial<Record<Tool, number>> = {};
 
@@ -501,6 +537,9 @@ function renderPanel(): void {
       break;
     case "arcada":
       panelArcada();
+      break;
+    case "setup":
+      setup?.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
@@ -541,6 +580,7 @@ function panelModelos(): void {
       viewer.removeModel(arch);
       viewer.clearToothLabels(arch);
       delete state.seg[arch];
+      setup?.invalidate(arch);
       delete state.models[arch];
       if (state.show === arch) state.show = "both";
       applyVisibility();
@@ -696,6 +736,7 @@ function refreshMetrics(arch: Arch): void {
   if (!seg) return;
   const before = new Set(seg.metrics.map((m) => m.fdi));
   seg.metrics = measureTeeth(seg.positions, seg.labels, orderOf(arch), seg.up, seg.spacing);
+  setup?.invalidate(arch); // cambió la segmentación: el setup anterior ya no corresponde
   const now = new Set(seg.metrics.map((m) => m.fdi));
   for (const t of before) if (!now.has(t)) delete state.widths[t];
   for (const m of seg.metrics) state.widths[m.fdi] = Math.round(m.width * 100) / 100;
@@ -714,6 +755,7 @@ function clearSegmentation(arch: Arch): void {
   viewer.setVertexColors(arch, null);
   viewer.clearToothLabels(arch);
   delete state.seg[arch];
+  setup?.invalidate(arch);
 }
 
 // ---------- retoque manual con pincel ----------
