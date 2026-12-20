@@ -54,6 +54,7 @@ src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de arch
 src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
                        (+ worker y servicio), toothMetrics, setup, splitTeeth, collision, features, placement
 src/analysis/articulator.ts, contacts.ts  Articulador virtual y mapa de contactos (ver docs/ETAPA6.md)
+src/idb/                brackets, placement, session, tray: cementado indirecto y guía (ver docs/ETAPA7.md)
 src/export/            Exportación para impresión: geometry, printModel, printSession, stl, zip, font (ver docs/ETAPA5.md)
 src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
 src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
@@ -62,7 +63,7 @@ tests/                 Pruebas de análisis, carga de modelos y segmentación (h
 samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6, ETAPA7
 ```
 
 ## Interfaz (cambios pedidos por el autor, diciembre 2026)
@@ -119,7 +120,10 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
 - **Etapa 6 (hecha, primera versión):** herramienta **Articulador** (apertura, protrusión, lateralidad de valores promedio y mapa de
   contactos en colores con tabla por diente). Ver `docs/ETAPA6.md`. **Probada solo con arcadas sintéticas**, no en Windows. Se activó
   el ícono «Articulador» del riel (antes en «Pronto») y se agregó `Viewer.setArchPose`.
-- **Pendiente:** etapas 7 a 9 en `docs/ROADMAP.md` (lo próximo: cementado indirecto con brackets y guías). Siguen pendientes
+- **Etapa 7 (hecha, primera versión):** herramienta **Cementado** (brackets genéricos por diente, prescripción MBT/Roth, CSV/STL de
+  posiciones y **guía de transferencia** por vóxeles + marching cubes). Ver `docs/ETAPA7.md`. **Probada solo con arcadas
+  sintéticas**, no en Windows. Se activó el ícono «Cementado» del riel; código en `src/idb/`.
+- **Pendiente:** etapas 8 y 9 en `docs/ROADMAP.md` (lo próximo: CBCT y microtornillos). Siguen pendientes
   afinar la segmentación con un escaneo real.
 
 ## Notas de la Etapa 3 (Setup)

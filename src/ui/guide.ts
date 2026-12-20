@@ -73,6 +73,16 @@ export const GUIDES: Record<Tool, GuideInfo> = {
       "En la curva de Spee, pulsá Enter o <b>Terminar</b> al llegar al último punto.",
     ],
   },
+  cementado: {
+    steps: [
+      "Segmentá la arcada (herramienta Segmentar) para que cada diente tenga su número.",
+      "Elegí la prescripción: DoryCast ubica un bracket en cada diente a la altura habitual, centrado y paralelo al eje del diente.",
+      "Tocá un diente (o su bracket en el visor) para subirlo, bajarlo, correrlo o sumarle angulación.",
+      "Mirá la columna <b>Base</b>: si la separación es grande, la superficie es muy curva y conviene más adhesivo.",
+      "Exportá las posiciones (CSV) o los brackets (STL).",
+    ],
+    tip: "Los brackets son genéricos; las alturas y prescripciones son valores de referencia que se pueden ajustar.",
+  },
   articulador: {
     steps: [
       "Cargá las dos arcadas, ya en oclusión (como salen del escáner con el registro de mordida).",

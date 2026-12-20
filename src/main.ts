@@ -7,6 +7,7 @@
 
 import { saveFile } from "./ui/saveFile";
 import { ArticulatorController } from "./ui/articulatorPanel";
+import { IdbController } from "./ui/idbPanel";
 import "./style.css";
 import { Color } from "three";
 import { Viewer } from "./viewer";
@@ -220,11 +221,14 @@ function selectTool(tool: Tool): void {
   stopBrush();
   const wasSetup = state.tool === "setup";
   const wasArt = state.tool === "articulador";
+  const wasIdb = state.tool === "cementado";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
   if (wasArt && tool !== "articulador") articulator.leave();
   if (tool === "setup") setup?.enter();
+  if (wasIdb && tool !== "cementado") idb.leave();
   if (tool === "articulador") articulator.enter();
+  if (tool === "cementado") idb.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -331,12 +335,29 @@ const articulator = new ArticulatorController({
   },
 });
 
+const idb = new IdbController({
+  host: hosts.cementado,
+  viewer,
+  input: (arch) => {
+    const seg = state.seg[arch];
+    if (!seg || seg.metrics.length === 0) return null;
+    return { positions: seg.positions, index: null, labels: seg.labels, metrics: seg.metrics, order: orderOf(arch), occlusal: seg.up };
+  },
+  status,
+  rerender: renderPanel,
+  refreshVisibility: applyVisibility,
+  goSegmentar: () => selectTool("segmentar"),
+  save: saveFile,
+});
+
+
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
     const shown = viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a);
     // Con la herramienta Setup, la malla original se reemplaza por los dientes separados.
     viewer.setVisible(a, shown && !setup?.covers(a));
     setup?.sync(a, shown);
+    idb.sync(a, shown);
   }
   document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => {
     const v = b.dataset.show as ShowMode;
@@ -481,6 +502,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     articulator.reset();
+    idb.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -535,6 +557,7 @@ interface CaseData {
   segTeeth: Record<Arch, number[]>;
   widths: Widths;
   setup: ReturnType<SetupController["exportState"]>;
+  idb?: ReturnType<IdbController["exportState"]>;
 }
 
 async function saveCase(): Promise<void> {
@@ -552,6 +575,7 @@ async function saveCase(): Promise<void> {
       segTeeth: state.segTeeth,
       widths: state.widths,
       setup: setup!.exportState(),
+      idb: idb.exportState(),
     };
     const blobs: Record<string, Uint8Array> = {};
     for (const a of arches) {
@@ -614,6 +638,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   if (segmented) state.segArch = segmented;
   if (data.widths) state.widths = { ...state.widths, ...data.widths };
   setup?.importState(data.setup);
+  idb.importState(data.idb);
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -699,6 +724,9 @@ function renderPanel(): void {
       break;
     case "articulador":
       articulator.render();
+      break;
+    case "cementado":
+      idb.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
