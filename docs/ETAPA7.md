@@ -1,0 +1,55 @@
+# Etapa 7 — Cementado indirecto: brackets y guía de transferencia
+
+**Estado:** primera versión. **Probada solo con arcadas sintéticas** (la inferior de muestra) en Chrome headless; no con
+escaneos reales ni en Windows (`tauri build` nunca se corrió ahí). 165 pruebas automáticas pasan (21 son de esta etapa).
+
+## Qué hace
+
+Herramienta **Cementado** (ícono nuevo en el riel; estaba anunciada en «Pronto»). Requiere una arcada **segmentada**.
+
+1. Coloca un **bracket genérico** (base, cuerpo y ranura .022″) en cada diente, a la **altura de ranura** estándar medida desde el
+   borde incisal/cúspide. Se puede ajustar por diente: altura (1–9 mm), mesial/distal (±2 mm) y angulación extra (±10°);
+   también desactivar el bracket de un diente. Se elige haciendo clic en el bracket o en el número del diente.
+2. **Prescripción**: MBT, Roth o ninguna (torque y angulación por tipo de diente). Son valores de referencia, no de un fabricante.
+3. **Espesor de adhesivo** (0–1 mm, por defecto 0,1).
+4. Tabla por diente: altura, torque, angulación y «Base» (separación máxima entre la base plana y la corona; avisa si la
+   superficie es muy curva).
+5. **Exportar posiciones (CSV)** (separador `;`, decimales con coma, BOM para Excel) y **Exportar brackets (STL)** en las
+   coordenadas del modelo original.
+6. **Guía de transferencia**: espesor (1,2 mm), holgura al diente (0,1 mm), cobertura (vestibular y oclusal / completa) y calidad
+   del vóxel (0,4 / 0,3 / 0,25 mm). *Generar guía* la muestra translúcida; *Exportar guía (STL)* la guarda. Si cambiás brackets
+   después de generarla, el panel avisa que está desactualizada.
+7. Todo se guarda en el archivo de caso `.dory` (campo `idb`).
+
+## Archivos
+
+- `src/idb/brackets.ts` — dimensiones por tipo de diente, prescripciones, alturas estándar y geometría del bracket (cerrada, volumen positivo).
+- `src/idb/placement.ts` — marcos de cada diente, rayo hacia la cara vestibular, normal promediada con 4 rayos vecinos, torque y
+  angulación, separación/solapamiento de la base, matriz 4×4.
+- `src/idb/session.ts` — estado editable por arcada, mallas en el visor, vista previa de la guía, exportar/importar estado.
+- `src/idb/tray.ts` — generador de la guía (abajo).
+- `src/ui/idbPanel.ts` — panel y exportaciones. Pruebas: `brackets`, `idbPlacement`, `idbSession`, `tray`.
+
+## Cómo se genera la guía
+
+Campo de distancia con signo sobre una grilla de vóxeles + *marching cubes*, solo en una banda alrededor de dientes y brackets:
+
+- Cáscara de `holgura` a `holgura + espesor` mm por fuera de la corona, solo donde el punto más cercano es diente y cae en la
+  zona cubierta (vestibular + oclusal, o todas las caras).
+- Alrededor de cada bracket se agrega una «capucha» de espesor y se le resta el bracket + 0,1 mm: queda un **bolsillo** donde
+  el bracket calza.
+- Vértices compartidos por clave de arista (malla estanca), orientación corregida por volumen con signo, se descartan islas
+  flotantes (queda **una sola pieza**) y se aplica un suavizado de Taubin (no encoge) de 3 iteraciones.
+- Si la grilla superara 14 millones de vóxeles se agranda el vóxel automáticamente.
+- Verificado con trimesh sobre la muestra: la guía es estanca, de una sola pieza y volumen positivo (≈2,56 cm³, 82 mil
+  triángulos, ~2 s en calidad rápida); los brackets exportados son 11 cáscaras estancas.
+
+## Límites conocidos
+
+- Brackets **genéricos paramétricos**, no réplicas de una marca; alturas y prescripciones son valores de referencia: verificalos
+  con la tabla de tu fabricante. Idea futura: importar el STL de un bracket real.
+- Base **plana** sobre una corona curva: se informa la separación en la tabla, pero el adhesivo no se modela.
+- La guía no tiene retención fina ni compensa zonas retentivas/socavados; con escaneos reales conviene revisar que salga de la boca/modelo.
+- Una guía de bandeja única por arcada (sin dividir por segmentos ni crear ventanas/asas).
+- Sin escaneos reales: tiempos y calidad con ~90 mil vértices por arcada medidos solo en la muestra sintética.
+- La guía no se guarda en el `.dory` (se regenera) y no se invalida si cambia la segmentación (solo si cambian los brackets).

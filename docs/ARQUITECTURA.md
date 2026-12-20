@@ -68,3 +68,8 @@ orden de apertura.
 
 `.github/workflows/build.yml` corre en `windows-latest`: descomprime `dc.zip` si existe, instala
 dependencias, corre las pruebas, compila con `npm run tauri build` y publica el `.exe` como artefacto.
+
+## Cementado indirecto (`src/idb/`, `src/ui/idbPanel.ts`)
+
+`brackets.ts` (geometría y prescripciones), `placement.ts` (colocación sobre la corona con BVH), `session.ts` (estado y mallas en
+el visor) y `tray.ts` (guía: campo de distancia en vóxeles + marching cubes, una sola pieza). Detalle en [`ETAPA7.md`](ETAPA7.md).

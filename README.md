@@ -22,7 +22,7 @@ _Creado por Andrés Londero._
 | Guardar y abrir el caso (`.dory`), gizmo 3D para arrastrar dientes, choques con la arcada contraria | ✅ |
 | Exportación para impresión (base, ahuecado, etiquetado) | ✅ Etapa 5 (primera versión; probada solo con arcada sintética, ver `docs/ETAPA5.md`) |
 | Articulador virtual y mapa de contactos | ✅ Etapa 6 (primera versión; valores promedio, probada solo con arcadas sintéticas, ver `docs/ETAPA6.md`) |
-| Cementado indirecto (brackets, guías) | ⏳ Etapa 7 |
+| Cementado indirecto (brackets, guía de transferencia) | ✅ Etapa 7 (primera versión; brackets genéricos, probada solo con arcadas sintéticas, ver `docs/ETAPA7.md`) |
 | CBCT y microtornillos | ⏳ Etapa 8 |
 
 Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).

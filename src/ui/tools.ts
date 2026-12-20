@@ -1,6 +1,6 @@
 // Herramientas de DoryCast y los íconos de la interfaz (trazo simple, minimalista).
 
-export type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "setup" | "articulador";
+export type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "setup" | "articulador" | "cementado";
 
 export const ICONS: Record<string, string> = {
   modelos: "M12 3 3 8v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8",
@@ -40,10 +40,10 @@ export const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "arcada", label: "Arcada", icon: "arcada" },
   { id: "setup", label: "Setup", icon: "setup" },
   { id: "articulador", label: "Articulador", icon: "articulador" },
+  { id: "cementado", label: "Cementado", icon: "cementado" },
 ];
 
 export const SOON = [
-  { label: "Cementado", icon: "cementado" },
   { label: "Micro-tornillos", icon: "tornillo" },
 ];
 
