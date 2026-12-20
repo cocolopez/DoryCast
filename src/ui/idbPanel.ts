@@ -178,6 +178,7 @@ export class IdbController {
         <select id="id-presc">${PRESCRIPTIONS.map((p) => `<option value="${p.id}" ${p.id === s.prescription ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
       <div class="row"><span class="grow sub">Espesor de adhesivo (mm)</span>
         <input type="number" id="id-adh" min="0" max="1" step="0.05" value="${s.adhesive}" style="width:62px"/></div>
+      <div class="row"><label class="chk grow" title="Rellena con adhesivo el espacio entre la base plana del bracket y la corona curva"><input type="checkbox" id="id-pad" ${s.adhesivePadOn ? "checked" : ""}/> Base adhesiva adaptada a la corona</label></div>
       ${this.customHtml(s)}
       <div class="chips" id="id-teeth">${s.teeth
         .map((f) => `<button class="chip ${f === sel ? "sel" : ""} ${s.placed.has(f) ? "moved" : ""}" data-fdi="${f}" title="${esc(toothName(f))}${s.placed.has(f) ? "" : " · sin bracket"}">${f}</button>`)
@@ -218,13 +219,15 @@ export class IdbController {
     const t = this.trays[this.arch];
     const fresh = !!t && t.stamp === this.stamp(s);
     const info = t
-      ? `<p class="sub">${fresh ? "Guía lista" : '<span class="tag warn">Desactualizada: cambiaste brackets después de generarla</span>'} · ${t.result.stats.triangles.toLocaleString("es-AR")} triángulos · ${fmt(t.result.stats.volume / 1000, 2)} cm³ · ${fmt(t.result.stats.seconds, 1)} s${t.result.stats.openEdges ? ` · <span class="tag warn">${t.result.stats.openEdges} aristas abiertas</span>` : ""}</p>`
+      ? `<p class="sub">${fresh ? "Guía lista" : '<span class="tag warn">Desactualizada: cambiaste brackets después de generarla</span>'} · ${t.result.stats.pieces && t.result.stats.pieces > 1 ? `${t.result.stats.pieces} piezas · ` : ""}${t.result.stats.triangles.toLocaleString("es-AR")} triángulos · ${fmt(t.result.stats.volume / 1000, 2)} cm³ · ${fmt(t.result.stats.seconds, 1)} s${t.result.stats.openEdges ? ` · <span class="tag warn">${t.result.stats.openEdges} aristas abiertas</span>` : ""}</p>`
       : "";
     return `<h3>Guía de transferencia</h3>
       <div class="row"><span class="grow sub">Espesor (mm)</span><input type="number" id="tr-th" min="0.6" max="3" step="0.1" value="${o.thickness}" style="width:62px"/></div>
       <div class="row"><span class="grow sub">Holgura al diente (mm)</span><input type="number" id="tr-cl" min="0" max="0.5" step="0.05" value="${o.clearance}" style="width:62px"/></div>
       <div class="row"><span class="grow sub">Cobertura</span>
         <select id="tr-cov"><option value="vestibular" ${o.coverage === "vestibular" ? "selected" : ""}>Vestibular y oclusal</option><option value="completa" ${o.coverage === "completa" ? "selected" : ""}>Completa</option></select></div>
+      <div class="row"><span class="grow sub">Piezas</span>
+        <select id="tr-seg"><option value="unica" ${o.segments === "unica" ? "selected" : ""}>Una sola bandeja</option><option value="tres" ${o.segments === "tres" ? "selected" : ""}>Tres segmentos (3-3 y posteriores)</option></select></div>
       <div class="row"><span class="grow sub">Calidad</span>
         <select id="tr-q"><option value="0.4" ${o.voxel === 0.4 ? "selected" : ""}>Rápida (0,4 mm)</option><option value="0.3" ${o.voxel === 0.3 ? "selected" : ""}>Normal (0,3 mm)</option><option value="0.25" ${o.voxel === 0.25 ? "selected" : ""}>Fina (0,25 mm)</option></select></div>
       <div class="row" style="flex-wrap:wrap">
@@ -280,6 +283,10 @@ export class IdbController {
       s.setAdhesive(Number((e.target as HTMLInputElement).value));
       this.d.rerender();
     });
+    h.querySelector<HTMLInputElement>("#id-pad")!.addEventListener("change", (e) => {
+      for (const a of this.have()) this.sessions[a]!.setAdhesivePad((e.target as HTMLInputElement).checked);
+      this.d.rerender();
+    });
     h.querySelectorAll<HTMLButtonElement>("#id-teeth [data-fdi]").forEach((b) =>
       b.addEventListener("click", () => {
         s.select(Number(b.dataset.fdi));
@@ -327,6 +334,7 @@ export class IdbController {
     h.querySelector("#tr-th")!.addEventListener("change", () => (this.trayOpt.thickness = Math.min(3, Math.max(0.6, num("#tr-th") || 1.2))));
     h.querySelector("#tr-cl")!.addEventListener("change", () => (this.trayOpt.clearance = Math.min(0.5, Math.max(0, num("#tr-cl") || 0))));
     h.querySelector("#tr-cov")!.addEventListener("change", (e) => (this.trayOpt.coverage = (e.target as HTMLSelectElement).value as TrayOptions["coverage"]));
+    h.querySelector("#tr-seg")!.addEventListener("change", (e) => (this.trayOpt.segments = (e.target as HTMLSelectElement).value as TrayOptions["segments"]));
     h.querySelector("#tr-q")!.addEventListener("change", (e) => (this.trayOpt.voxel = Number((e.target as HTMLSelectElement).value)));
     h.querySelector("#tr-go")!.addEventListener("click", () => void this.generateTray(s));
     h.querySelector("#tr-stl")!.addEventListener("click", () => void this.exportTray(s));
@@ -373,7 +381,7 @@ export class IdbController {
 
   private async generateTray(s: IdbSession): Promise<void> {
     if (this.busy) return;
-    const meshes = s.worldMeshes().map((w) => w.mesh);
+    const meshes = s.worldMeshes();
     if (!meshes.length) return this.out("Primero ubicá al menos un bracket.");
     this.busy = true;
     const btn = this.d.host.querySelector<HTMLButtonElement>("#tr-go");
@@ -418,10 +426,14 @@ export class IdbController {
 
   private async exportBrackets(): Promise<void> {
     const meshes = [];
-    for (const a of this.have()) for (const m of this.sessions[a]!.worldMeshes()) meshes.push(m.mesh);
+    let pads = 0;
+    for (const a of this.have()) {
+      for (const m of this.sessions[a]!.worldMeshes()) meshes.push(m.mesh);
+      for (const m of this.sessions[a]!.worldPads()) { meshes.push(m.mesh); pads++; }
+    }
     if (!meshes.length) return this.out("No hay brackets para exportar.");
     const bytes = toBinaryStl(meshes, "DoryCast brackets");
     const res = await this.d.save("brackets.stl", bytes, "Modelo STL", ".stl", "model/stl");
-    this.out(res === "cancelled" ? "Guardado cancelado." : `${meshes.length} brackets guardados (en las coordenadas del modelo original).`);
+    this.out(res === "cancelled" ? "Guardado cancelado." : `${meshes.length - pads} brackets${pads ? ` y ${pads} bases adhesivas` : ""} guardados (en las coordenadas del modelo original).`);
   }
 }

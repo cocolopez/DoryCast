@@ -3,7 +3,7 @@ import { LOWER_ORDER } from "../src/analysis/bolton";
 import { measureTeeth } from "../src/analysis/toothMetrics";
 import { makeIdbArch } from "../src/idb/placement";
 import { IdbSession } from "../src/idb/session";
-import { buildTray, DEFAULT_TRAY } from "../src/idb/tray";
+import { buildTray, DEFAULT_TRAY, traySegments } from "../src/idb/tray";
 import { openEdges, signedVolume } from "../src/export/geometry";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -14,11 +14,11 @@ const up: [number, number, number] = [0, 0, 1];
 const metrics = measureTeeth(raw.positions, raw.truth, LOWER_ORDER, up, 0.3);
 const arch = makeIdbArch({ positions: raw.positions, index: raw.index, labels: raw.truth, metrics, order: LOWER_ORDER, occlusal: up });
 const session = new IdbSession("lower", arch);
-const meshes = session.worldMeshes().map((w) => w.mesh);
+const brs = session.worldMeshes();
 
 describe("guía de transferencia", () => {
   it("genera una malla con volumen positivo, casi cerrada, de tamaño razonable", async () => {
-    const r = await buildTray(arch, meshes, { ...DEFAULT_TRAY, voxel: 0.4 });
+    const r = await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4 });
     expect(r).not.toBeNull();
     const s = r!.stats;
     expect(s.triangles).toBeGreaterThan(2000);
@@ -31,7 +31,7 @@ describe("guía de transferencia", () => {
 
   it("no invade los dientes: todo vértice está a ≥ holgura − tolerancia de la corona, salvo en los bolsillos de brackets", async () => {
     const opt = { ...DEFAULT_TRAY, voxel: 0.4 };
-    const r = (await buildTray(arch, meshes, opt))!;
+    const r = (await buildTray(arch, brs, opt))!;
     let nearTeeth = 0, total = 0;
     const g = (await import("three")).BufferGeometry;
     void g;
@@ -51,9 +51,9 @@ describe("guía de transferencia", () => {
   }, 120000);
 
   it("deja libre el bolsillo de cada bracket y cubre su cara externa", async () => {
-    const r = (await buildTray(arch, meshes, { ...DEFAULT_TRAY, voxel: 0.4 }))!;
+    const r = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4 }))!;
     // ningún vértice de la guía dentro del bracket (cerca de su centro)
-    for (const w of session.worldMeshes()) {
+    for (const w of brs) {
       const p = w.mesh.positions;
       let cx = 0, cy = 0, cz = 0;
       for (let i = 0; i < p.length; i += 3) { cx += p[i]; cy += p[i + 1]; cz += p[i + 2]; }
@@ -66,7 +66,7 @@ describe("guía de transferencia", () => {
   }, 120000);
 
   it("la guía es una sola pieza (sin islas flotantes)", async () => {
-    const r = (await buildTray(arch, meshes, { ...DEFAULT_TRAY, voxel: 0.4 }))!;
+    const r = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4 }))!;
     const parent = new Map<number, number>();
     const find = (a: number): number => { while ((parent.get(a) ?? a) !== a) a = parent.get(a)!; return a; };
     for (let t = 0; t < r.index.length; t += 3) for (let k = 1; k < 3; k++) { const a = find(r.index[t]), b = find(r.index[t + k]); if (a !== b) parent.set(b, a); }
@@ -74,6 +74,14 @@ describe("guía de transferencia", () => {
     for (const v of r.index) roots.add(find(v));
     expect(roots.size).toBe(1);
   }, 60000);
+
+  it("en tres segmentos da piezas independientes, cada una cerrada", async () => {
+    expect(traySegments([46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36])).toEqual([[43, 42, 41, 31, 32, 33], [46, 45, 44], [34, 35, 36]]);
+    const r = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, segments: "tres" }))!;
+    expect(r.stats.pieces).toBe(3);
+    expect(signedVolume(r.positions, r.index)).toBeGreaterThan(0);
+    expect(r.stats.openEdges).toBeLessThanOrEqual(r.stats.triangles * 0.002);
+  }, 120000);
 
   it("cobertura completa agrega material; sin brackets igual funciona", async () => {
     const a = (await buildTray(arch, [], { ...DEFAULT_TRAY, voxel: 0.5 }))!;

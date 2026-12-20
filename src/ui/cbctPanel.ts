@@ -5,13 +5,14 @@ import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshPhongMateria
 import type { MeshBVH } from "three-mesh-bvh";
 import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
-import { looksLikeDicom, parseDicom, DicomSlice } from "../cbct/dicom";
+import { looksLikeDicom, parseDicomFrames, DicomSlice } from "../cbct/dicom";
 import { DEFAULT_ISO, buildIsosurface } from "../cbct/isosurface";
 import { fitRigid, icp, rmsError } from "../cbct/registration";
 import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
 } from "../cbct/screws";
 import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry } from "../cbct/volume";
+import { RootInput, RootProximity, estimateRoots, nearestRoot } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 
@@ -20,6 +21,8 @@ export interface CbctDeps {
   viewer: Viewer;
   status(msg: string): void;
   rerender(): void;
+  /** Dientes segmentados (para estimar las raíces); vacío si no hay segmentación. */
+  roots(): RootInput[];
   save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
 }
 
@@ -73,6 +76,7 @@ export class CbctController {
   private markers = new Group();
   private preset = "1.6x8";
   private analysis: ScrewAnalysis | null = null;
+  private rootNear: RootProximity | null = null;
   private th: ScrewThresholds = { ...DEFAULT_THRESHOLDS };
   private downX = 0;
   private downY = 0;
@@ -159,7 +163,7 @@ export class CbctController {
         const buf = await f.arrayBuffer();
         if (!looksLikeDicom(buf)) { skipped++; continue; }
         try {
-          slices.push(parseDicom(buf, f.name));
+          slices.push(...parseDicomFrames(buf, f.name));
         } catch (e) {
           if (!firstError) firstError = (e as Error).message;
           skipped++;
@@ -446,8 +450,16 @@ export class CbctController {
 
   private runAnalysis(): void {
     const s = this.selectedScrew();
-    if (!this.vol || !s) { this.analysis = null; return; }
+    if (!this.vol || !s) { this.analysis = null; this.rootNear = null; return; }
     this.analysis = analyzeScrew(this.vol, s, this.th);
+    this.rootNear = this.rootProximity(s);
+  }
+
+  /** Raíz estimada (a partir de las coronas segmentadas y el registro) más cercana al tornillo. */
+  private rootProximity(s: ScrewState): RootProximity | null {
+    const roots = estimateRoots(this.d.roots());
+    if (!roots.length) return null;
+    return nearestRoot(this.toModel(s.entry), this.toModel(screwTip(s)), s.diameter / 2, roots);
   }
 
   /** Posición de un punto de CBCT en el modelo (para exportar). */
@@ -656,7 +668,9 @@ export class CbctController {
     if (!a) return `<p class="sub"><button class="btn small" id="cb-an-go">Analizar recorrido</button></p>`;
     return `<p class="sub">Cortical en la entrada: <b>${fmt(a.corticalMm)} mm</b> · densidad media: <b>${fmt(a.meanHU, 0)} HU</b><br>
       Dentro de hueso: ${fmt(a.boneMm)} mm · en aire/cavidad: ${fmt(a.airMm)} mm<br>
-      Zona muy densa más cercana: ${a.denseDistance === null ? "ninguna a menos de 4 mm" : fmt(a.denseDistance) + " mm"}</p>
+      Zona muy densa más cercana: ${a.denseDistance === null ? "ninguna a menos de 4 mm" : fmt(a.denseDistance) + " mm"}<br>
+      ${this.rootNear ? `Raíz estimada más cercana: diente <b>${this.rootNear.fdi}</b> a <b>${fmt(this.rootNear.mm)} mm</b> <span class="sub">(modelo aproximado: corona segmentada + raíz típica)</span>` : "Raíces estimadas: segmentá y registrá los modelos para estimarlas."}</p>
+      ${this.rootNear && this.rootNear.mm < 1 ? `<p class="sub"><span class="tag warn">Aviso</span> La raíz estimada del ${this.rootNear.fdi} queda a ${fmt(this.rootNear.mm)} mm: confirmalo en los cortes (se recomiendan ≥ 1 mm).</p>` : ""}
       ${a.warnings.map((w) => `<p class="sub"><span class="tag warn">Aviso</span> ${esc(w)}</p>`).join("")}
       <p class="sub"><button class="btn small" id="cb-an-go">Volver a analizar</button></p>`;
   }
@@ -803,7 +817,7 @@ export class CbctController {
   }
 
   /** Tornillos con su análisis (si hay CBCT cargado) para el informe. */
-  reportData(): { name: string; size: string; entry: V3; tiltA: number; tiltB: number; analysis?: ScrewAnalysis }[] {
+  reportData(): { name: string; size: string; entry: V3; tiltA: number; tiltB: number; analysis?: ScrewAnalysis; rootNear?: RootProximity }[] {
     return this.screws.map((s) => ({
       name: s.name,
       size: `${fmt(s.diameter, 1)} × ${fmt(s.length, 0)} mm`,
@@ -811,6 +825,7 @@ export class CbctController {
       tiltA: s.tiltA,
       tiltB: s.tiltB,
       analysis: this.vol ? analyzeScrew(this.vol, s, this.th) : undefined,
+      rootNear: this.rootProximity(s) ?? undefined,
     }));
   }
 

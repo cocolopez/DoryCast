@@ -5,7 +5,7 @@ import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Matrix4
 import type { Arch } from "../loaders";
 import { BracketMesh, bracketDims, bracketGeometry, prescriptionById, standardHeight } from "./brackets";
 import type { CustomBracket } from "./customBracket";
-import { BracketParams, IdbArch, PlacedBracket, bracketMatrix, placeBracket } from "./placement";
+import { adhesivePad, BracketParams, IdbArch, PlacedBracket, bracketMatrix, placeBracket } from "./placement";
 
 export const IDB_COLORS = { bracket: "#0561FD", selected: "#FEC605" };
 
@@ -16,6 +16,8 @@ export interface BracketState extends BracketParams {
 export interface IdbState {
   prescription: string;
   adhesive: number;
+  /** Base adhesiva adaptada a la corona (por defecto sí). */
+  pad?: boolean;
   teeth: Record<number, BracketState>;
 }
 
@@ -31,6 +33,10 @@ export class IdbSession {
   private readonly meshes = new Map<number, Mesh>();
 
   private trayMesh: Mesh | null = null;
+  /** Base adhesiva que rellena el espacio entre la base plana del bracket y la corona. */
+  adhesivePadOn = true;
+  private pads = new Map<number, Mesh>();
+  private padData = new Map<number, { positions: number[]; index: number[] }>();
   /** Bracket propio (STL del usuario); si es null se usa el genérico. */
   custom: CustomBracket | null = null;
 
@@ -139,6 +145,14 @@ export class IdbSession {
     m.geometry.dispose();
     (m.material as MeshPhongMaterial).dispose();
     this.meshes.delete(fdi);
+    const pm = this.pads.get(fdi);
+    if (pm) {
+      this.group.remove(pm);
+      pm.geometry.dispose();
+      (pm.material as MeshPhongMaterial).dispose();
+      this.pads.delete(fdi);
+    }
+    this.padData.delete(fdi);
   }
 
   private replace(fdi: number): void {
@@ -160,6 +174,43 @@ export class IdbSession {
     mesh.userData.fdi = fdi;
     this.meshes.set(fdi, mesh);
     this.group.add(mesh);
+    if (this.adhesivePadOn) {
+      const dims = this.custom ?? bracketDims(fdi);
+      const pad = adhesivePad(this.idb, pl, dims, this.adhesive);
+      this.padData.set(fdi, pad);
+      const pg = new BufferGeometry();
+      pg.setAttribute("position", new BufferAttribute(Float32Array.from(pad.positions), 3));
+      pg.setIndex(pad.index);
+      pg.computeVertexNormals();
+      const pmesh = new Mesh(pg, new MeshPhongMaterial({ color: "#d9a441", shininess: 20 }));
+      pmesh.matrixAutoUpdate = false;
+      pmesh.matrix.copy(mesh.matrix);
+      this.pads.set(fdi, pmesh);
+      this.group.add(pmesh);
+    }
+  }
+
+  setAdhesivePad(on: boolean): void {
+    this.adhesivePadOn = on;
+    this.replaceAll();
+  }
+
+  /** Bases adhesivas en coordenadas del modelo (vacío si están desactivadas). */
+  worldPads(): { fdi: number; mesh: BracketMesh }[] {
+    const out: { fdi: number; mesh: BracketMesh }[] = [];
+    const v = new Vector3();
+    for (const [fdi, pl] of this.placed) {
+      const g = this.padData.get(fdi);
+      if (!g) continue;
+      const m = new Matrix4().fromArray(bracketMatrix(pl, this.adhesive));
+      const pos: number[] = [];
+      for (let i = 0; i < g.positions.length; i += 3) {
+        v.set(g.positions[i], g.positions[i + 1], g.positions[i + 2]).applyMatrix4(m);
+        pos.push(v.x, v.y, v.z);
+      }
+      out.push({ fdi, mesh: { positions: pos, index: g.index.slice() } });
+    }
+    return out;
   }
 
   /** Mallas de los brackets en coordenadas del modelo (para exportar o generar la guía). */
@@ -186,12 +237,13 @@ export class IdbSession {
   exportState(): IdbState {
     const teeth: Record<number, BracketState> = {};
     for (const [f, s] of this.params) teeth[f] = { ...s };
-    return { prescription: this.prescription, adhesive: this.adhesive, teeth };
+    return { prescription: this.prescription, adhesive: this.adhesive, pad: this.adhesivePadOn, teeth };
   }
 
   importState(s: IdbState): void {
     this.prescription = prescriptionById(s.prescription).id;
     this.adhesive = typeof s.adhesive === "number" ? s.adhesive : DEFAULT_ADHESIVE;
+    this.adhesivePadOn = s.pad !== false;
     for (const [f, st] of Object.entries(s.teeth ?? {})) {
       const fdi = Number(f);
       if (this.idb.frames.has(fdi)) this.params.set(fdi, { ...this.defaults(fdi), ...st });

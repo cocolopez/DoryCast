@@ -24,9 +24,13 @@ export interface ReportData {
     entry: [number, number, number];
     tiltA: number;
     tiltB: number;
-    analysis?: { corticalMm: number; meanHU: number; boneMm: number; airMm: number; denseDistance: number | null; warnings: string[] };
+    analysis?: { corticalMm: number; meanHU: number; boneMm: number; airMm: number; denseDistance: number | null; warnings: string[]; rootNear?: { fdi: number; mm: number } };
   }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
+  /** Varias capturas (vistas) con su rótulo; si hay, se usan en lugar de `screenshot`. */
+  screenshots?: { label: string; jpeg: Uint8Array; w: number; h: number }[];
+  /** Datos que escribe el usuario al generar el informe (no se guardan en el caso). */
+  patient?: { name?: string; id?: string; professional?: string; notes?: string };
 }
 
 const BLUE: RGB = [5, 97, 253], NAVY: RGB = [3, 32, 94], GRAY: RGB = [110, 120, 135], LIGHT: RGB = [236, 241, 250], YELLOW: RGB = [254, 198, 5];
@@ -123,12 +127,45 @@ export function buildCaseReport(d: ReportData): Uint8Array {
   L.y += 44;
   L.para(d.title, { size: 14, bold: true, color: NAVY });
   L.y += 4;
-  if (d.screenshot) {
-    const w = A4[0] - 2 * M, h = Math.min(260, (w * d.screenshot.h) / d.screenshot.w), ww = (h * d.screenshot.w) / d.screenshot.h;
+  const pt = d.patient;
+  if (pt && (pt.name || pt.id || pt.professional || pt.notes)) {
+    const kv = (k: string, v?: string): void => {
+      if (!v) return;
+      L.need(14);
+      L.page.text(M, L.y, `${k}:`, { size: 9.5, bold: true, color: NAVY });
+      const x = M + textWidth(`${k}:`, 9.5, true) + 6;
+      const lines = wrapText(v, 9.5, A4[0] - M - x);
+      lines.forEach((l, i) => { L.need(13); L.page.text(x, L.y, l, { size: 9.5 }); if (i < lines.length - 1) L.y += 12.5; });
+      L.y += 13;
+    };
+    kv("Paciente", pt.name);
+    kv("Documento / historia clínica", pt.id);
+    kv("Profesional", pt.professional);
+    kv("Observaciones", pt.notes);
+    L.y += 2;
+  }
+  const shots = d.screenshots?.length ? d.screenshots : d.screenshot ? [{ label: "", ...d.screenshot }] : [];
+  if (shots.length === 1) {
+    const sh = shots[0];
+    const w = A4[0] - 2 * M, h = Math.min(260, (w * sh.h) / sh.w), ww = (h * sh.w) / sh.h;
     L.need(h + 10);
     L.page.rect(M, L.y, w, h, { fill: [240, 244, 252] });
-    L.page.image(d.screenshot.jpeg, d.screenshot.w, d.screenshot.h, M + (w - ww) / 2, L.y, ww, h);
+    L.page.image(sh.jpeg, sh.w, sh.h, M + (w - ww) / 2, L.y, ww, h);
     L.y += h + 12;
+  } else if (shots.length > 1) {
+    const gap = 10, w = (A4[0] - 2 * M - gap) / 2;
+    for (let i = 0; i < shots.length; i += 2) {
+      const row = shots.slice(i, i + 2);
+      const h = Math.min(165, Math.max(...row.map((sh) => (w * sh.h) / sh.w)));
+      L.need(h + 24);
+      row.forEach((sh, j) => {
+        const x = M + j * (w + gap), ww = Math.min(w, (h * sh.w) / sh.h), hh = (ww * sh.h) / sh.w;
+        L.page.rect(x, L.y, w, h, { fill: [240, 244, 252] });
+        L.page.image(sh.jpeg, sh.w, sh.h, x + (w - ww) / 2, L.y + (h - hh) / 2, ww, hh);
+        if (sh.label) L.page.text(x + 4, L.y + h + 10, sh.label, { size: 8, color: GRAY });
+      });
+      L.y += h + 20;
+    }
   }
 
   L.heading("Modelos");
@@ -176,11 +213,15 @@ export function buildCaseReport(d: ReportData): Uint8Array {
   if (d.screws?.length) {
     L.heading("Microtornillos");
     L.table(
-      [{ t: "Nombre", w: 1 }, { t: "Medida", w: 1.2 }, { t: "Incl. A/B (°)", w: 1.3, right: true }, { t: "Cortical (mm)", w: 1.2, right: true }, { t: "Dens. (HU)", w: 1.1, right: true }, { t: "En hueso (mm)", w: 1.3, right: true }, { t: "Zona densa (mm)", w: 1.5, right: true }],
-      d.screws.map((s) => [s.name, s.size, `${f(s.tiltA, 0)} / ${f(s.tiltB, 0)}`, s.analysis ? f(s.analysis.corticalMm) : "-", s.analysis ? f(s.analysis.meanHU, 0) : "-", s.analysis ? f(s.analysis.boneMm) : "-", s.analysis ? (s.analysis.denseDistance === null ? ">4" : f(s.analysis.denseDistance)) : "-"]),
+      [{ t: "Nombre", w: 1 }, { t: "Medida", w: 1.2 }, { t: "Incl. A/B (°)", w: 1.3, right: true }, { t: "Cortical (mm)", w: 1.2, right: true }, { t: "Dens. (HU)", w: 1.1, right: true }, { t: "En hueso (mm)", w: 1.3, right: true }, { t: "Zona densa (mm)", w: 1.4, right: true }, { t: "Raíz estim.", w: 1.5, right: true }],
+      d.screws.map((s) => [s.name, s.size, `${f(s.tiltA, 0)} / ${f(s.tiltB, 0)}`, s.analysis ? f(s.analysis.corticalMm) : "-", s.analysis ? f(s.analysis.meanHU, 0) : "-", s.analysis ? f(s.analysis.boneMm) : "-", s.analysis ? (s.analysis.denseDistance === null ? ">4" : f(s.analysis.denseDistance)) : "-", s.analysis?.rootNear ? `${s.analysis.rootNear.fdi}: ${f(s.analysis.rootNear.mm)} mm` : "-"]),
     );
-    for (const s of d.screws) for (const w of s.analysis?.warnings ?? []) L.para(`${s.name}: ${w}`, { size: 8.5, color: [160, 60, 0] });
-    L.para("Análisis orientativo sobre el CBCT: los HU no están calibrados y no se segmentaron las raíces. Confirmar en los cortes.", { size: 8, color: GRAY });
+    for (const s of d.screws) {
+      for (const w of s.analysis?.warnings ?? []) L.para(`${s.name}: ${w}`, { size: 8.5, color: [160, 60, 0] });
+      const rn = s.analysis?.rootNear;
+      if (rn && rn.mm < 1) L.para(`${s.name}: la raíz estimada del ${rn.fdi} queda a ${f(rn.mm)} mm (se recomiendan >= 1 mm).`, { size: 8.5, color: [160, 60, 0] });
+    }
+    L.para("Análisis orientativo sobre el CBCT: los HU no están calibrados y las raíces son una estimación a partir de las coronas (no se segmentaron en el CBCT). Confirmar en los cortes.", { size: 8, color: GRAY });
   }
   return doc.build();
 }

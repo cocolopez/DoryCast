@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { looksLikeDicom, parseDicom } from "../src/cbct/dicom";
+import { looksLikeDicom, parseDicom, parseDicomFrames } from "../src/cbct/dicom";
 import { buildVolume, mprImage, obliqueImage, planeGeometry, sampleHU, WINDOWS } from "../src/cbct/volume";
-import { dicomBytes, phantomSlices } from "./helpers/cbctPhantom";
+import { dicomBytes, multiframeBytes, phantomSlices } from "./helpers/cbctPhantom";
 
 const ab = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
@@ -27,6 +27,32 @@ describe("lector DICOM", () => {
     expect(Array.from(r.pixels)).toEqual(Array.from(t.pixels));
     const neg = { ...t, pixels: Int16Array.from(t.pixels, (_, i) => (i % 7) * 300 - 1000) };
     expect(Array.from(parseDicom(ab(dicomBytes(neg, { rle: true })), "r2.dcm").pixels)).toEqual(Array.from(neg.pixels));
+  });
+  it("lee JPEG Lossless (todos los predictores, con reinicios y con valores negativos)", () => {
+    const t = phantomSlices({ n: 16, cavity: true })[3];
+    for (const sel of [1, 2, 3, 4, 5, 6, 7]) {
+      const r = parseDicom(ab(dicomBytes(t, { jpeg: { sel } })), "j.dcm");
+      expect(Array.from(r.pixels)).toEqual(Array.from(t.pixels));
+    }
+    const rr = parseDicom(ab(dicomBytes(t, { jpeg: { sel: 4, restart: 37 } })), "jr.dcm");
+    expect(Array.from(rr.pixels)).toEqual(Array.from(t.pixels));
+    const neg = { ...t, signed: true, pixels: Int16Array.from(t.pixels, (_, i) => ((i * 7919) % 4000) - 1000 + (i % 2 ? 32000 : 0)) };
+    expect(Array.from(parseDicom(ab(dicomBytes(neg, { jpeg: { sel: 7 } })), "j2.dcm").pixels)).toEqual(Array.from(neg.pixels));
+  });
+  it("lee multiframe sin comprimir: un corte por frame, con posiciones de la secuencia o por índice", () => {
+    const sl = phantomSlices({ n: 16, cavity: true });
+    const r = parseDicomFrames(ab(multiframeBytes(sl)), "m.dcm");
+    expect(r.length).toBe(sl.length);
+    expect(Array.from(r[5].pixels)).toEqual(Array.from(sl[5].pixels));
+    expect(r[5].position![2]).toBeCloseTo(sl[5].position![2], 5);
+    expect(r[0].spacing[0]).toBeCloseTo(sl[0].spacing[0], 6);
+    const v = buildVolume(r);
+    expect(v.nz).toBe(sl.length);
+    expect(v.sz).toBeCloseTo(buildVolume(sl).sz, 5);
+    const sinPos = parseDicomFrames(ab(multiframeBytes(sl, { perFrame: false })), "m2.dcm");
+    expect(sinPos[3].position).toBeNull();
+    expect(buildVolume(sinPos).nz).toBe(sl.length);
+    expect(() => parseDicom(ab(multiframeBytes(sl)), "m.dcm")).toThrow(/multiframe/);
   });
   it("rechaza lo comprimido, lo cortado y lo que no es DICOM con mensajes claros", () => {
     expect(() => parseDicom(ab(dicomBytes(s, { syntax: "1.2.840.10008.1.2.4.50" })), "c.dcm")).toThrow(/comprimido/);

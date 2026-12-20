@@ -54,8 +54,8 @@ Campo de distancia con signo sobre una grilla de vóxeles + *marching cubes*, so
 - El bracket por defecto es **genérico paramétrico**, no réplica de una marca; alturas y prescripciones son valores de referencia:
   verificalos con la tabla de tu fabricante. Para tu marca, importá su STL (arriba). Con un STL propio la separación de la base se
   calcula con su ancho y alto (esquinas), no con su forma real.
-- Base **plana** sobre una corona curva: se informa la separación en la tabla, pero el adhesivo no se modela.
+- La base del bracket sigue siendo **plana**, pero ahora se modela el adhesivo: la «base adhesiva adaptada a la corona» (casilla `#id-pad`, activada por defecto, guardada en el caso) es un prisma cerrado entre la base plana y la superficie del diente (grilla de 7×7 rayos, espesor mínimo 0,05 mm). Se dibuja en ámbar y se exporta junto con los brackets en el STL. Es una aproximación por muestreo, no una simulación del adhesivo real.
 - La guía no tiene retención fina ni compensa zonas retentivas/socavados; con escaneos reales conviene revisar que salga de la boca/modelo.
-- Una guía de bandeja única por arcada (sin dividir por segmentos ni crear ventanas/asas).
+- La guía puede ser **única** o **en 3 piezas** (selector «Piezas»: anterior 1–3 y posteriores derecho/izquierdo; cada pieza es un componente propio). Siguen sin existir ventanas ni asas.
 - Sin escaneos reales: tiempos y calidad con ~90 mil vértices por arcada medidos solo en la muestra sintética.
 - La guía no se guarda en el `.dory` (se regenera).

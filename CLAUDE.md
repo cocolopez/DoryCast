@@ -134,6 +134,7 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
   El bracket propio de la Etapa 7 ahora se guarda en el `.dory` (`idbCustom`).
 - **Etapa 9 (hecha, primera versión):** botón «Informe (PDF)» (`src/report/`, escritor de PDF propio), atajos de teclado
   (`src/ui/shortcuts.ts`, ayuda con `?`) y resolución adaptativa con modelos pesados. Ver `docs/ETAPA9.md`.
+- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe sin comprimir y JPEG Lossless (`src/cbct/jpegLossless.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL. Ver los «Límites conocidos» de ETAPA7/8/9. 207 tests.
 - **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, DICOM JPEG/JPEG2000,
   decimación de modelos pesados, bracket/guía por segmentos. Siguen pendientes
   afinar la segmentación con un escaneo real.

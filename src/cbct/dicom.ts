@@ -1,7 +1,9 @@
 // Lector mínimo de DICOM para CBCT/TC: una imagen por archivo, sin comprimir (Little Endian implícito o explícito).
 //
 // No es un lector general de DICOM: lee solo las etiquetas necesarias para armar el volumen y rechaza con un mensaje claro lo que
-// no soporta (JPEG/JPEG2000, Big Endian, multiframe, color, 8 bits). Sí lee RLE Lossless (sin pérdida), que usan algunos equipos.
+// no soporta (JPEG con pérdida/JPEG2000, Big Endian, multiframe, color, 8 bits). Sí lee RLE Lossless y JPEG Lossless (sin pérdida), que usan algunos equipos.
+
+import { decodeJpegLossless } from "./jpegLossless";
 
 export interface DicomSlice {
   rows: number;
@@ -26,6 +28,7 @@ const EXPLICIT_LONG = new Set(["OB", "OD", "OF", "OL", "OV", "OW", "SQ", "UC", "
 const SYNTAX_IMPLICIT = "1.2.840.10008.1.2";
 const SYNTAX_EXPLICIT = "1.2.840.10008.1.2.1";
 const SYNTAX_RLE = "1.2.840.10008.1.2.5";
+const JPEG_LOSSLESS = new Set(["1.2.840.10008.1.2.4.57", "1.2.840.10008.1.2.4.70"]);
 
 const readStr = (buf: Uint8Array, pos: number, len: number): string => {
   let s = "";
@@ -88,7 +91,37 @@ export function decodeRle16(d: Uint8Array, n: number): ArrayBuffer {
   return out.buffer;
 }
 
+/** Busca elementos DS (grupo/elemento) dentro de [a,b) de una secuencia y devuelve sus valores numéricos. */
+function scanDs(u: Uint8Array, dv: DataView, a: number, b: number, g: number, e: number, explicit: boolean): number[][] {
+  const out: number[][] = [];
+  for (let p = a; p + 8 <= b; p++) {
+    if (u[p] !== (g & 255) || u[p + 1] !== g >> 8 || u[p + 2] !== (e & 255) || u[p + 3] !== e >> 8) continue;
+    let len: number;
+    if (explicit) {
+      if (u[p + 4] !== 0x44 || u[p + 5] !== 0x53) continue; // "DS"
+      len = dv.getUint16(p + 6, true);
+    } else len = dv.getUint32(p + 4, true);
+    const st = p + 8;
+    if (len < 1 || len > 200 || st + len > b) continue;
+    const v = nums(readStr(u, st, len));
+    if (v.length && v.every(Number.isFinite)) { out.push(v); p = st + len - 1; }
+  }
+  return out;
+}
+
+/**
+ * DICOM «multiframe» sin comprimir: devuelve un corte por frame. Las posiciones por frame se leen de la
+ * secuencia de grupos funcionales (5200,9230); si no están, se usa el índice de frame.
+ */
+export function parseDicomFrames(buf: ArrayBuffer, fileName = "archivo"): DicomSlice[] {
+  return parseDicomInner(buf, fileName, true);
+}
+
 export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
+  return parseDicomInner(buf, fileName, false)[0];
+}
+
+function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
   const u = new Uint8Array(buf);
   const dv = new DataView(buf);
   const fail = (msg: string): never => {
@@ -100,6 +133,8 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
   let metaEnd = -1;
   const tags: Record<string, string> = {};
   let rleData: Uint8Array | null = null;
+  const shared: [number, number][] = [];
+  const perFrame: [number, number][] = [];
   let rows = 0, cols = 0, bits = 0, pixRep = 0, spp = 1, frames = 1, pixelPos = -1, pixelLen = 0;
 
   /** Salta un elemento de longitud indefinida (secuencia/ítem) y devuelve la posición siguiente. */
@@ -138,7 +173,7 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
     // Terminó el encabezado «meta» (grupo 0002): desde acá manda la sintaxis de transferencia.
     if (g !== 0x0002 && metaEnd < 0) {
       metaEnd = pos;
-      if (syntax && syntax !== SYNTAX_IMPLICIT && syntax !== SYNTAX_EXPLICIT && syntax !== SYNTAX_RLE) {
+      if (syntax && syntax !== SYNTAX_IMPLICIT && syntax !== SYNTAX_EXPLICIT && syntax !== SYNTAX_RLE && !JPEG_LOSSLESS.has(syntax)) {
         if (syntax === "1.2.840.10008.1.2.2") fail("DICOM Big Endian no soportado.");
         fail("el DICOM está comprimido (JPEG/JPEG2000/RLE) y DoryCast aún no lo lee; exportalo sin compresión desde el software del tomógrafo.");
       }
@@ -156,9 +191,15 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
     if (g === 0x7fe0 && e === 0x0010) {
       pixelPos = start;
       pixelLen = len;
-      if (len === 0xffffffff && syntax !== SYNTAX_RLE) fail("los píxeles están encapsulados (formato comprimido), no soportado todavía.");
+      if (len === 0xffffffff && syntax !== SYNTAX_RLE && !JPEG_LOSSLESS.has(syntax)) fail("los píxeles están encapsulados (formato comprimido), no soportado todavía.");
       if (len === 0xffffffff) rleData = collectFragments(u, dv, start);
       break;
+    }
+    if (g === 0x5200 && (e === 0x9229 || e === 0x9230)) {
+      const end = len === 0xffffffff ? skipUndefined(start) : start + len;
+      (e === 0x9229 ? shared : perFrame).push([start, Math.min(end, u.length)]);
+      pos = Math.min(end, u.length);
+      continue;
     }
     if (len === 0xffffffff) { pos = skipUndefined(start); continue; }
     if (start + len > u.length) fail("archivo cortado o dañado.");
@@ -173,36 +214,67 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
   if (pixelPos < 0) fail("no tiene píxeles (¿es una imagen DICOM?).");
   if (metaEnd < 0 && !syntax) explicit = false;
   frames = Number(tags["00280008"] ?? 1) || 1;
-  if (frames > 1) fail("DICOM multiframe (varias imágenes en un archivo) no soportado todavía.");
+  if (frames > 1 && !allowMulti) fail("DICOM multiframe (varias imágenes en un archivo).");
   if (spp !== 1) fail("imagen en color, no soportada.");
   if (bits !== 16) fail(`${bits} bits por píxel no soportado (se esperan 16).`);
   if (!rows || !cols) fail("faltan las dimensiones de la imagen.");
   let raw: ArrayBuffer;
-  if (rleData) {
+  if (rleData && frames > 1) fail("multiframe con RLE no soportado; exportalo sin compresión.");
+  if (rleData && JPEG_LOSSLESS.has(syntax)) {
+    try {
+      const j = decodeJpegLossless(rleData);
+      if (j.width !== cols || j.height !== rows) throw new Error("el JPEG no coincide con las dimensiones de la imagen.");
+      raw = j.data.buffer.slice(j.data.byteOffset, j.data.byteOffset + j.data.byteLength) as ArrayBuffer;
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+  } else if (rleData) {
     try {
       raw = decodeRle16(rleData, rows * cols);
     } catch (e) {
       return fail((e as Error).message);
     }
   } else {
-    if (pixelLen < rows * cols * 2 || pixelPos + rows * cols * 2 > u.length) fail("faltan píxeles (archivo cortado).");
-    raw = buf.slice(pixelPos, pixelPos + rows * cols * 2);
+    if (pixelLen < rows * cols * 2 * frames || pixelPos + rows * cols * 2 * frames > u.length) fail("faltan píxeles (archivo cortado).");
+    raw = buf.slice(pixelPos, pixelPos + rows * cols * 2 * frames);
   }
   const signed = pixRep === 1;
   const ps = tags["00280030"] ? nums(tags["00280030"]) : [1, 1];
   const ipp = tags["00200032"] ? nums(tags["00200032"]) : null;
   const iop = tags["00200037"] ? nums(tags["00200037"]) : null;
   const ok = (a: number[] | null, n: number): boolean => !!a && a.length === n && a.every(Number.isFinite);
-  return {
+  const frameIpp: number[][] = [];
+  for (const [a, b] of perFrame) frameIpp.push(...scanDs(u, dv, a, b, 0x0020, 0x0032, explicit));
+  const sharedFind = (g: number, e: number): number[] | null => {
+    for (const [a, b] of [...shared, ...perFrame]) {
+      const r = scanDs(u, dv, a, b, g, e, explicit);
+      if (r.length) return r[0];
+    }
+    return null;
+  };
+  const ps2 = tags["00280030"] ? ps : sharedFind(0x0028, 0x0030) ?? ps;
+  const iop2 = iop ?? sharedFind(0x0020, 0x0037);
+  const thick = tags["00180050"] ? Number(tags["00180050"]) : (sharedFind(0x0018, 0x0050)?.[0] ?? null);
+  const base = {
     rows, cols, signed,
-    pixels: signed ? new Int16Array(raw) : new Uint16Array(raw),
     slope: Number(tags["00281053"] ?? 1) || 1,
     intercept: Number(tags["00281052"] ?? 0) || 0,
-    position: ok(ipp, 3) ? (ipp as [number, number, number]) : null,
-    orientation: ok(iop, 6) ? (iop as [number, number, number, number, number, number]) : null,
-    spacing: ok(ps, 2) && ps[0] > 0 && ps[1] > 0 ? [ps[0], ps[1]] : [1, 1],
-    instance: Number(tags["00200013"] ?? 0) || 0,
-    thickness: tags["00180050"] ? Number(tags["00180050"]) : null,
+    orientation: ok(iop2, 6) ? (iop2 as [number, number, number, number, number, number]) : null,
+    spacing: ok(ps2, 2) && ps2[0] > 0 && ps2[1] > 0 ? ([ps2[0], ps2[1]] as [number, number]) : ([1, 1] as [number, number]),
+    thickness: thick,
     series: tags["0020000e"] ?? "",
   };
+  const out: DicomSlice[] = [];
+  const n = rows * cols;
+  for (let f = 0; f < frames; f++) {
+    const part = frames === 1 ? raw : raw.slice(f * n * 2, (f + 1) * n * 2);
+    const pos = frames === 1 ? ipp : frameIpp.length === frames ? frameIpp[f] : null;
+    out.push({
+      ...base,
+      pixels: signed ? new Int16Array(part) : new Uint16Array(part),
+      position: ok(pos, 3) ? (pos as [number, number, number]) : null,
+      instance: frames === 1 ? Number(tags["00200013"] ?? 0) || 0 : f + 1,
+    });
+  }
+  return out;
 }

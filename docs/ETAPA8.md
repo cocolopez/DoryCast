@@ -40,10 +40,9 @@ Herramienta **CBCT** (ícono nuevo en el riel; desapareció el cartel «Pronto»
 
 - Sin CBCT real probado: rendimiento y memoria con volúmenes de cientos de millones de vóxeles (p. ej. 512×512×400) sin medir;
   el límite duro es 700 M de vóxeles. La superficie puede tardar y tener ruido/artefactos (metal, mesa del equipo).
-- DICOM JPEG/JPEG2000 y multiframe no se leen: hay que exportar «sin compresión» (o RLE) del software del tomógrafo.
+- DICOM **multiframe sin comprimir** se lee desde esta versión (`parseDicomFrames`: un corte por frame; posiciones por frame de la secuencia 5200,9230 o, si faltan, por índice con espesor declarado). Probado solo con archivos armados por el test. **JPEG Lossless** (sintaxis .4.57 y .4.70, un componente, 8–16 bits, predictores 1–7, reinicios) también se lee (`src/cbct/jpegLossless.ts`); probado solo contra un codificador propio escrito para los tests, no con archivos de un tomógrafo real. **JPEG con pérdida, JPEG2000 y multiframe con RLE/JPEG siguen sin leerse**: exportar «sin compresión», RLE o JPEG Lossless de un corte por archivo.
 - Los HU de un CBCT **no están calibrados** (varían entre equipos y con el campo de visión). Los umbrales de hueso/cortical/aire/denso
-  son valores típicos, **editables** en «Umbrales del análisis» (se guardan en el caso). **No se segmentan las raíces**: «zona muy densa» es una heurística (incluye
-  cortical gruesa, esmalte y metal), no un cálculo de distancia a la raíz.
+  son valores típicos, **editables** en «Umbrales del análisis» (se guardan en el caso). **Las raíces no se segmentan del CBCT**: «zona muy densa» sigue siendo una heurística (incluye cortical gruesa, esmalte y metal). Se agregó una **raíz estimada** (`src/cbct/roots.ts`): una cápsula por diente desde la corona segmentada (largo típico por tipo de diente, radio ≈ 1/3 del ancho) y la distancia del tornillo a esa cápsula (aviso si < 1 mm; columna «Raíz estim.» en el informe). Es un modelo promedio, no la raíz del paciente: necesita segmentar y registrar los modelos, y la dirección de la raíz se toma del eje de la corona.
 - El ICP asume que hay superficie en común (coronas visibles en el CBCT); con CBCT sin dientes visibles o con mucho artefacto usá
   pares de puntos. El registro es rígido (sin escala).
 - La superposición se ve con los modelos en su posición; no sigue el «explotado» de las arcadas ni el articulador.

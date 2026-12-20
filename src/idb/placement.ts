@@ -6,6 +6,7 @@
 //  3. un rayo desde afuera encuentra la superficie; la normal se promedia con cuatro rayos vecinos;
 //  4. el bracket se orienta con su eje largo paralelo al eje del diente y la ranura inclinada según la angulación.
 
+import { signedVolume } from "../export/geometry";
 import { BufferAttribute, BufferGeometry, DoubleSide, Ray } from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { computeFrames, ToothFrame } from "../analysis/setup";
@@ -181,4 +182,46 @@ export function placeBracket(a: IdbArch, fdi: number, params: BracketParams, pre
 export function bracketMatrix(p: Pick<PlacedBracket, "point" | "x" | "y" | "z">, adhesive = 0.1): number[] {
   const o = add(p.point, scale(p.z, adhesive));
   return [p.x[0], p.x[1], p.x[2], 0, p.y[0], p.y[1], p.y[2], 0, p.z[0], p.z[1], p.z[2], 0, o[0], o[1], o[2], 1];
+}
+
+/**
+ * Base adhesiva: prisma que rellena el espacio entre la base plana del bracket y la corona (que es curva).
+ * Se arma en el sistema local del bracket: arriba, la base plana (z = 0); abajo, la superficie del diente trazada con rayos en una
+ * grilla `n × n`. Espesor mínimo 0,05 mm donde la corona toca o sobrepasa la base. Es una malla cerrada de volumen positivo.
+ */
+export function adhesivePad(a: IdbArch, pl: PlacedBracket, dims: { width: number; height: number }, adhesive: number, n = 7): { positions: number[]; index: number[] } {
+  const positions: number[] = [];
+  const idx = (i: number, j: number): number => j * n + i;
+  const top: number[] = [], bot: number[] = [];
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const lx = (i / (n - 1) - 0.5) * dims.width, ly = (j / (n - 1) - 0.5) * dims.height;
+      top.push(lx, ly, 0);
+      // el origen local está `adhesive` por encima del punto de contacto
+      const o = add(add(add(pl.point, scale(pl.x, lx)), scale(pl.y, ly)), scale(pl.z, adhesive));
+      const h = cast(a, add(o, scale(pl.z, 3)), scale(pl.z, -1));
+      const zs = h ? 3 - h.distance : -(adhesive + 0.5); // altura de la superficie sobre la base, en el sistema local
+      bot.push(lx, ly, Math.min(zs, -0.05));
+    }
+  for (let k = 0; k < top.length; k++) positions.push(top[k]);
+  for (let k = 0; k < bot.length; k++) positions.push(bot[k]);
+  const N = n * n;
+  const index: number[] = [];
+  for (let j = 0; j + 1 < n; j++)
+    for (let i = 0; i + 1 < n; i++) {
+      const a0 = idx(i, j), a1 = idx(i + 1, j), a2 = idx(i + 1, j + 1), a3 = idx(i, j + 1);
+      index.push(a0, a1, a2, a0, a2, a3); // cara superior (+z)
+      index.push(N + a0, N + a2, N + a1, N + a0, N + a3, N + a2); // cara inferior
+    }
+  const wall = (p: number, q: number): void => { index.push(q, p, N + p, q, N + p, N + q); };
+  for (let i = 0; i + 1 < n; i++) {
+    wall(idx(i, 0), idx(i + 1, 0));
+    wall(idx(i + 1, n - 1), idx(i, n - 1));
+  }
+  for (let j = 0; j + 1 < n; j++) {
+    wall(idx(n - 1, j), idx(n - 1, j + 1));
+    wall(idx(0, j + 1), idx(0, j));
+  }
+  if (signedVolume(positions, index) < 0) for (let t = 0; t < index.length; t += 3) { const x = index[t + 1]; index[t + 1] = index[t + 2]; index[t + 2] = x; }
+  return { positions, index };
 }

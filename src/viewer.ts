@@ -489,6 +489,26 @@ export class Viewer {
     this.renderer.render(this.scene, this.camera);
   };
 
+  /** Varias capturas, una por vista; "actual" usa la cámara tal como está. Al terminar restaura la cámara. */
+  captureViews(views: (ViewName | "actual")[], maxW = 800): { label: string; jpeg: Uint8Array; w: number; h: number }[] {
+    const pos = this.camera.position.clone(), target = this.controls.target.clone(), up = this.camera.up.clone();
+    const LABEL: Record<string, string> = { actual: "Vista actual", frontal: "Frontal", derecha: "Derecha", izquierda: "Izquierda", oclusalSup: "Oclusal superior", oclusalInf: "Oclusal inferior", posterior: "Posterior" };
+    const out: { label: string; jpeg: Uint8Array; w: number; h: number }[] = [];
+    try {
+      for (const v of views) {
+        if (v !== "actual") this.setView(v);
+        const sh = this.snapshot(maxW);
+        if (sh) out.push({ label: LABEL[v] ?? v, ...sh });
+      }
+    } finally {
+      this.camera.position.copy(pos);
+      this.camera.up.copy(up);
+      this.controls.target.copy(target);
+      this.controls.update();
+    }
+    return out;
+  }
+
   /** Captura del visor como JPEG (para el informe). Se reduce a `maxW` px de ancho. */
   snapshot(maxW = 1000): { jpeg: Uint8Array; w: number; h: number } | null {
     this.controls.update();

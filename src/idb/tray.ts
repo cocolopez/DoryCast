@@ -31,9 +31,11 @@ export interface TrayOptions {
   coverage: "vestibular" | "completa";
   /** Holgura del bolsillo de cada bracket (mm). */
   pocket: number;
+  /** "unica": una sola bandeja; "tres": anterior (3-3) y posterior derecho e izquierdo por separado (piezas independientes). */
+  segments: "unica" | "tres";
 }
 
-export const DEFAULT_TRAY: TrayOptions = { thickness: 1.2, clearance: 0.1, voxel: 0.3, coverage: "vestibular", pocket: 0.1 };
+export const DEFAULT_TRAY: TrayOptions = { thickness: 1.2, clearance: 0.1, voxel: 0.3, coverage: "vestibular", pocket: 0.1, segments: "unica" };
 
 export interface TrayStats {
   triangles: number;
@@ -42,6 +44,8 @@ export interface TrayStats {
   openEdges: number;
   voxel: number;
   seconds: number;
+  /** Piezas independientes (1 si es una sola bandeja). */
+  pieces?: number;
 }
 
 export interface TrayResult {
@@ -105,11 +109,58 @@ function signed(bvh: MeshBVH, pos: ArrayLike<number>, idx: ArrayLike<number>, in
   return { d: side < 0 ? -hit.distance : hit.distance, face: f, point: hit.point };
 }
 
+/** Dientes de cada segmento: anterior (tipos 1–3) y posteriores derecho (cuadrantes 1 y 4) e izquierdo (2 y 3). */
+export function traySegments(teeth: number[]): number[][] {
+  const ant = teeth.filter((f) => f % 10 <= 3);
+  const right = teeth.filter((f) => f % 10 > 3 && [1, 4].includes(Math.floor(f / 10)));
+  const left = teeth.filter((f) => f % 10 > 3 && [2, 3].includes(Math.floor(f / 10)));
+  return [ant, right, left].filter((g) => g.length > 0);
+}
+
 export async function buildTray(
   arch: IdbArch,
-  brackets: BracketMesh[],
+  brackets: { fdi: number; mesh: BracketMesh }[],
   opt: TrayOptions = DEFAULT_TRAY,
   onProgress?: (fraction: number, message: string) => void,
+): Promise<TrayResult | null> {
+  if (opt.segments !== "tres") return buildTrayCore(arch, brackets.map((b) => b.mesh), opt, onProgress);
+  const t0 = performance.now();
+  const groups = traySegments([...arch.frames.keys()]);
+  const parts: TrayResult[] = [];
+  for (let g = 0; g < groups.length; g++) {
+    const set = new Set(groups[g]);
+    const r = await buildTrayCore(arch, brackets.filter((b) => set.has(b.fdi)).map((b) => b.mesh), opt, (f, m) => onProgress?.((g + f) / groups.length, `${m} (segmento ${g + 1} de ${groups.length})`), set);
+    if (r) parts.push(r);
+  }
+  if (!parts.length) return null;
+  const positions: number[] = [], index: number[] = [];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const r of parts) {
+    const off = positions.length / 3;
+    for (const v of r.positions) positions.push(v);
+    for (const t of r.index) index.push(t + off);
+  }
+  for (let i = 0; i < positions.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], positions[i + k]); hi[k] = Math.max(hi[k], positions[i + k]); }
+  return {
+    positions, index,
+    stats: {
+      triangles: index.length / 3,
+      volume: parts.reduce((a, r) => a + r.stats.volume, 0),
+      size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]],
+      openEdges: parts.reduce((a, r) => a + r.stats.openEdges, 0),
+      voxel: parts[0].stats.voxel,
+      seconds: (performance.now() - t0) / 1000,
+      pieces: parts.length,
+    },
+  };
+}
+
+async function buildTrayCore(
+  arch: IdbArch,
+  brackets: BracketMesh[],
+  opt: TrayOptions,
+  onProgress?: (fraction: number, message: string) => void,
+  onlyTeeth?: Set<number>,
 ): Promise<TrayResult | null> {
   const t0 = performance.now();
   const T = opt.thickness, c = opt.clearance, pk = opt.pocket;
@@ -119,7 +170,7 @@ export async function buildTray(
   for (const f of arch.frames.keys()) tips.set(f, toothTip(arch, f) ?? -Infinity);
   const accept = (label: number, p: Vec3): boolean => {
     const fr = arch.frames.get(label);
-    if (!fr) return false;
+    if (!fr || (onlyTeeth && !onlyTeeth.has(label))) return false;
     if (opt.coverage === "completa") return true;
     return dot(sub(p, fr.pivot), fr.b) > -0.5 || dot(p, fr.v) > (tips.get(label) ?? 0) - 2.5;
   };

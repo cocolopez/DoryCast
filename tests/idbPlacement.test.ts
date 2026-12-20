@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { LOWER_ORDER } from "../src/analysis/bolton";
 import { measureTeeth } from "../src/analysis/toothMetrics";
 import { dot, sub } from "../src/analysis/vec";
-import { bracketMatrix, makeIdbArch, placeBracket, toothTip } from "../src/idb/placement";
-import { prescriptionById, standardHeight } from "../src/idb/brackets";
+import { adhesivePad, bracketMatrix, makeIdbArch, placeBracket, toothTip } from "../src/idb/placement";
+import { bracketDims, prescriptionById, standardHeight } from "../src/idb/brackets";
+import { openEdges, signedVolume } from "../src/export/geometry";
 import { makeArch } from "./helpers/syntheticArch";
 
 const teeth = [46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36];
@@ -65,5 +66,17 @@ describe("colocación de brackets", () => {
     expect(m[12]).toBeCloseTo(pl.point[0] + 0.2 * pl.z[0], 9);
     expect(m[8]).toBeCloseTo(pl.z[0], 9);
     expect(standardHeight(41)).toBe(4.5);
+  });
+});
+
+describe("base adhesiva", () => {
+  it("es una malla cerrada de volumen positivo que llega hasta la corona", () => {
+    const pl = placeBracket(arch, 43, { height: 5, mesial: 0, tip: 0 }, prescriptionById("mbt"))!;
+    const pad = adhesivePad(arch, pl, bracketDims(43), 0.1);
+    expect(openEdges(pad.index, pad.positions.length / 3)).toBe(0);
+    expect(signedVolume(pad.positions, pad.index)).toBeGreaterThan(0);
+    const zs = pad.positions.filter((_, i) => i % 3 === 2);
+    expect(Math.max(...zs)).toBeCloseTo(0, 9);
+    expect(Math.min(...zs)).toBeLessThan(-0.04);
   });
 });

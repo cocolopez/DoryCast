@@ -51,7 +51,8 @@ import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllG
 import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
 import { buildCaseReport } from "./report/caseReport";
 import type { ReportData } from "./report/caseReport";
-import { stageCountFor } from "./analysis/setup";
+import { computeFrames, stageCountFor } from "./analysis/setup";
+import type { RootInput } from "./cbct/roots";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
@@ -362,6 +363,21 @@ const idb = new IdbController({
 const cbct = new CbctController({
   host: hosts.cbct,
   viewer,
+  roots: () => {
+    const out: RootInput[] = [];
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const seg = state.seg[a];
+      if (!seg || seg.metrics.length === 0) continue;
+      const order = orderOf(a);
+      const present = order.filter((f) => seg.metrics.some((m) => m.fdi === f));
+      const frames = computeFrames(present.map((f) => ({ fdi: f, centroid: seg.metrics.find((m) => m.fdi === f)!.centroid })), seg.up);
+      for (const m of seg.metrics) {
+        const fr = frames.get(m.fdi);
+        if (fr) out.push({ fdi: m.fdi, pivot: m.centroid, apical: [-fr.v[0], -fr.v[1], -fr.v[2]], width: m.width });
+      }
+    }
+    return out;
+  },
   status,
   rerender: renderPanel,
   save: saveFile,
@@ -550,8 +566,42 @@ function collectReport(): ReportData {
   const br = idb.reportData();
   if (br.length) data.brackets = br;
   const sc = cbct.reportData();
-  if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis }));
+  if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
   return data;
+}
+
+const REPORT_VIEWS: [ViewName | "actual", string][] = [
+  ["actual", "Vista actual"], ["frontal", "Frontal"], ["derecha", "Derecha"], ["izquierda", "Izquierda"], ["oclusalSup", "Oclusal superior"], ["oclusalInf", "Oclusal inferior"],
+];
+const PRO_KEY = "dorycast.profesional";
+
+/** Pide los datos del informe (paciente, profesional, observaciones y vistas). El paciente no se guarda en ningún lado. */
+function askReportOptions(): Promise<{ patient: NonNullable<ReportData["patient"]>; views: (ViewName | "actual")[] } | null> {
+  return new Promise((resolve) => {
+    let pro = "";
+    try { pro = localStorage.getItem(PRO_KEY) ?? ""; } catch { /* sin almacenamiento */ }
+    const modal = document.createElement("div");
+    modal.className = "modal";
+    modal.innerHTML = `<div class="box" style="text-align:left;max-width:420px"><h3 style="margin-top:0">Informe del caso</h3>
+      <label class="sub">Paciente (opcional)</label><input type="text" id="rp-name" style="width:100%"/>
+      <label class="sub">Documento / historia clínica (opcional)</label><input type="text" id="rp-id" style="width:100%"/>
+      <label class="sub">Profesional / consultorio (se recuerda)</label><input type="text" id="rp-pro" style="width:100%" value="${esc(pro)}"/>
+      <label class="sub">Observaciones</label><textarea id="rp-notes" rows="3" style="width:100%"></textarea>
+      <div class="sub" style="margin-top:6px">Vistas del visor 3D a incluir</div>
+      <div id="rp-views">${REPORT_VIEWS.map(([v, l], i) => `<label class="chk" style="display:inline-block;margin-right:10px"><input type="checkbox" value="${v}" ${i === 0 ? "checked" : ""}/> ${l}</label>`).join("")}</div>
+      <p class="sub">Los datos del paciente van solo en el PDF: DoryCast no los guarda.</p>
+      <div style="text-align:right;margin-top:8px"><button class="btn" id="rp-cancel">Cancelar</button> <button class="btn primary" id="rp-ok">Generar PDF</button></div></div>`;
+    const done = (r: Awaited<ReturnType<typeof askReportOptions>>): void => { modal.remove(); resolve(r); };
+    modal.addEventListener("click", (e) => { if (e.target === modal || (e.target as HTMLElement).id === "rp-cancel") done(null); });
+    modal.querySelector("#rp-ok")!.addEventListener("click", () => {
+      const v = (id: string): string => (modal.querySelector<HTMLInputElement>(id)!.value ?? "").trim();
+      const views = [...modal.querySelectorAll<HTMLInputElement>("#rp-views input:checked")].map((c) => c.value as ViewName | "actual");
+      try { localStorage.setItem(PRO_KEY, v("#rp-pro")); } catch { /* sin almacenamiento */ }
+      done({ patient: { name: v("#rp-name"), id: v("#rp-id"), professional: v("#rp-pro"), notes: v("#rp-notes") }, views: views.length ? views : ["actual"] });
+    });
+    document.body.appendChild(modal);
+    modal.querySelector<HTMLInputElement>("#rp-name")!.focus();
+  });
 }
 
 async function saveReport(): Promise<void> {
@@ -559,14 +609,17 @@ async function saveReport(): Promise<void> {
     status("No hay nada para informar: abrí un modelo primero.");
     return;
   }
+  if (document.querySelector("#rp-ok")) return;
+  const opt = await askReportOptions();
+  if (!opt) return;
   try {
     status("Armando el informe…");
     const data = collectReport();
-    const shot = viewer.snapshot();
-    if (shot) data.screenshot = shot;
+    data.patient = opt.patient;
+    data.screenshots = viewer.captureViews(opt.views);
     const bytes = buildCaseReport(data);
-    const safe = data.title.replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "caso";
-    const res = await saveFile(`Informe ${safe}.pdf`, bytes, "Documento PDF", ".pdf", "application/pdf");
+    const base = (opt.patient.name || data.title).replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "caso";
+    const res = await saveFile(`Informe ${base}.pdf`, bytes, "Documento PDF", ".pdf", "application/pdf");
     status(res === "cancelled" ? "Informe cancelado." : "Informe guardado.");
   } catch (e) {
     status(`No se pudo armar el informe: ${(e as Error).message}`);
