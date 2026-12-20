@@ -35,6 +35,8 @@ en .gitignore) y `tauri android build --apk --target aarch64 --target armv7`. De
 - No se pudo compilar el APK en el entorno de desarrollo (sin SDK/NDK): la primera corrida en GitHub puede pedir ajustes.
 - Falta probar en un teléfono real: rendimiento con escaneos grandes, gestos táctiles (pincel, selección de puntos)
   y las disposiciones «barra fija» y «cajón» en pantallas angostas (están pensadas para la burbuja).
+- CBCT en teléfono: los volúmenes DICOM son pesados y el WebView no tiene selector de carpetas (se eligen varios archivos
+  a la vez); puede quedarse sin memoria con tomografías grandes. Sin probar.
 - El guardado en Descargas y el `MainActivity` propio no se pudieron probar en un teléfono (el hook `onWebViewCreate`
   depende de la versión de Tauri: si el build de Android falla en `MainActivity.kt`, mirar ahí primero).
 - Si el APK no instala por «aplicación no compatible», probar con otra ABI (x86_64 no se compila).

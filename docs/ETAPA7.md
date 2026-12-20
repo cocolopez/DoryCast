@@ -1,7 +1,7 @@
 # Etapa 7 — Cementado indirecto: brackets y guía de transferencia
 
 **Estado:** primera versión. **Probada solo con arcadas sintéticas** (la inferior de muestra) en Chrome headless; no con
-escaneos reales ni en Windows (`tauri build` nunca se corrió ahí). 165 pruebas automáticas pasan (21 son de esta etapa).
+escaneos reales ni en Windows (`tauri build` nunca se corrió ahí). Las pruebas automáticas de la etapa cubren brackets, colocación, sesión, bracket propio y guía.
 
 ## Qué hace
 
@@ -17,9 +17,13 @@ Herramienta **Cementado** (ícono nuevo en el riel; estaba anunciada en «Pronto
 5. **Exportar posiciones (CSV)** (separador `;`, decimales con coma, BOM para Excel) y **Exportar brackets (STL)** en las
    coordenadas del modelo original.
 6. **Guía de transferencia**: espesor (1,2 mm), holgura al diente (0,1 mm), cobertura (vestibular y oclusal / completa) y calidad
-   del vóxel (0,4 / 0,3 / 0,25 mm). *Generar guía* la muestra translúcida; *Exportar guía (STL)* la guarda. Si cambiás brackets
-   después de generarla, el panel avisa que está desactualizada.
-7. Todo se guarda en el archivo de caso `.dory` (campo `idb`).
+   del vóxel (0,4 / 0,3 / 0,25 mm). *Generar guía* la muestra translúcida; *Exportar guía (STL)* la guarda. Si cambiás brackets,
+   el bracket propio o la segmentación después de generarla, el panel avisa que está desactualizada.
+7. **Bracket propio**: «Usar mi STL…» reemplaza el genérico en todos los dientes por el STL de tu marca (binario o ASCII). Se
+   recentra solo (base en Z = 0); si vino girado, los selectores de giro (pasos de 90° en X, Y, Z) lo orientan: +X = ranura,
+   +Y = oclusal, +Z = hacia afuera del diente. El torque ya viene en la pieza, no se vuelve a aplicar; las medidas (ancho y alto) se
+   toman de la pieza. Se guarda dentro del `.dory` (como STL original + giro, en base64).
+8. Todo lo demás se guarda en el archivo de caso `.dory` (campo `idb`).
 
 ## Archivos
 
@@ -28,7 +32,8 @@ Herramienta **Cementado** (ícono nuevo en el riel; estaba anunciada en «Pronto
   angulación, separación/solapamiento de la base, matriz 4×4.
 - `src/idb/session.ts` — estado editable por arcada, mallas en el visor, vista previa de la guía, exportar/importar estado.
 - `src/idb/tray.ts` — generador de la guía (abajo).
-- `src/ui/idbPanel.ts` — panel y exportaciones. Pruebas: `brackets`, `idbPlacement`, `idbSession`, `tray`.
+- `src/idb/customBracket.ts` — lector de STL y normalización del bracket propio.
+- `src/ui/idbPanel.ts` — panel y exportaciones. Pruebas: `brackets`, `idbPlacement`, `idbSession`, `customBracket`, `tray`.
 
 ## Cómo se genera la guía
 
@@ -46,10 +51,11 @@ Campo de distancia con signo sobre una grilla de vóxeles + *marching cubes*, so
 
 ## Límites conocidos
 
-- Brackets **genéricos paramétricos**, no réplicas de una marca; alturas y prescripciones son valores de referencia: verificalos
-  con la tabla de tu fabricante. Idea futura: importar el STL de un bracket real.
+- El bracket por defecto es **genérico paramétrico**, no réplica de una marca; alturas y prescripciones son valores de referencia:
+  verificalos con la tabla de tu fabricante. Para tu marca, importá su STL (arriba). Con un STL propio la separación de la base se
+  calcula con su ancho y alto (esquinas), no con su forma real.
 - Base **plana** sobre una corona curva: se informa la separación en la tabla, pero el adhesivo no se modela.
 - La guía no tiene retención fina ni compensa zonas retentivas/socavados; con escaneos reales conviene revisar que salga de la boca/modelo.
 - Una guía de bandeja única por arcada (sin dividir por segmentos ni crear ventanas/asas).
 - Sin escaneos reales: tiempos y calidad con ~90 mil vértices por arcada medidos solo en la muestra sintética.
-- La guía no se guarda en el `.dory` (se regenera) y no se invalida si cambia la segmentación (solo si cambian los brackets).
+- La guía no se guarda en el `.dory` (se regenera).

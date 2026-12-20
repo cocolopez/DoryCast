@@ -4,6 +4,7 @@
 import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshPhongMaterial, Vector3 } from "three";
 import type { Arch } from "../loaders";
 import { BracketMesh, bracketDims, bracketGeometry, prescriptionById, standardHeight } from "./brackets";
+import type { CustomBracket } from "./customBracket";
 import { BracketParams, IdbArch, PlacedBracket, bracketMatrix, placeBracket } from "./placement";
 
 export const IDB_COLORS = { bracket: "#0561FD", selected: "#FEC605" };
@@ -30,6 +31,18 @@ export class IdbSession {
   private readonly meshes = new Map<number, Mesh>();
 
   private trayMesh: Mesh | null = null;
+  /** Bracket propio (STL del usuario); si es null se usa el genérico. */
+  custom: CustomBracket | null = null;
+
+  /** Cambia entre el bracket genérico y uno propio (o null) y vuelve a colocar todo. */
+  setCustom(c: CustomBracket | null): void {
+    this.custom = c;
+    this.replaceAll();
+  }
+
+  private local(fdi: number, torque: number): BracketMesh {
+    return this.custom ? this.custom.mesh : bracketGeometry(bracketDims(fdi), torque);
+  }
 
   constructor(readonly arch: Arch, private idb: IdbArch) {
     this.placeAll();
@@ -133,10 +146,10 @@ export class IdbSession {
     this.placed.delete(fdi);
     const st = this.params.get(fdi);
     if (!st || !st.enabled) return;
-    const pl = placeBracket(this.idb, fdi, st, prescriptionById(this.prescription));
+    const pl = placeBracket(this.idb, fdi, st, prescriptionById(this.prescription), this.custom ?? undefined);
     if (!pl) return;
     this.placed.set(fdi, pl);
-    const g = bracketGeometry(bracketDims(fdi), pl.torque);
+    const g = this.local(fdi, pl.torque);
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(Float32Array.from(g.positions), 3));
     geo.setIndex(g.index);
@@ -154,7 +167,7 @@ export class IdbSession {
     const out: { fdi: number; mesh: BracketMesh }[] = [];
     const v = new Vector3();
     for (const [fdi, pl] of this.placed) {
-      const g = bracketGeometry(bracketDims(fdi), pl.torque);
+      const g = this.local(fdi, pl.torque);
       const m = new Matrix4().fromArray(bracketMatrix(pl, this.adhesive));
       const pos: number[] = [];
       for (let i = 0; i < g.positions.length; i += 3) {

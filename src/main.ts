@@ -7,6 +7,7 @@
 
 import { saveFile } from "./ui/saveFile";
 import { ArticulatorController } from "./ui/articulatorPanel";
+import { CbctController } from "./ui/cbctPanel";
 import { IdbController } from "./ui/idbPanel";
 import "./style.css";
 import { Color } from "three";
@@ -47,6 +48,10 @@ import * as chrome from "./ui/chrome";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
+import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
+import { buildCaseReport } from "./report/caseReport";
+import type { ReportData } from "./report/caseReport";
+import { stageCountFor } from "./analysis/setup";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
@@ -127,6 +132,7 @@ $("#app").innerHTML = `
     <button class="btn" id="open-lower">Abrir inferior</button>
     <button class="btn" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
     <button class="btn" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
+    <button class="btn" id="report" title="Informe del caso en PDF (Ctrl+P)">Informe (PDF)</button>
     <div class="spacer" data-tauri-drag-region></div>
     <div class="menu-wrap">
       <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
@@ -149,7 +155,7 @@ $("#app").innerHTML = `
   <div class="body" id="body">
     <nav class="rail" id="rail">
       ${TOOLS.map((t) => `<button data-tool="${t.id}" title="${t.label}">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
-      <div class="sep">Pronto</div>
+      ${SOON.length ? `<div class="sep">Pronto</div>` : ""}
       ${SOON.map((t) => `<button disabled title="${t.label} (próxima etapa)">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
     </nav>
     <aside class="panel" id="panel"><div id="panel-body"></div></aside>
@@ -222,6 +228,7 @@ function selectTool(tool: Tool): void {
   const wasSetup = state.tool === "setup";
   const wasArt = state.tool === "articulador";
   const wasIdb = state.tool === "cementado";
+  const wasCbct = state.tool === "cbct";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
   if (wasArt && tool !== "articulador") articulator.leave();
@@ -229,6 +236,8 @@ function selectTool(tool: Tool): void {
   if (wasIdb && tool !== "cementado") idb.leave();
   if (tool === "articulador") articulator.enter();
   if (tool === "cementado") idb.enter();
+  if (wasCbct && tool !== "cbct") cbct.leave();
+  if (tool === "cbct") cbct.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -350,6 +359,13 @@ const idb = new IdbController({
   save: saveFile,
 });
 
+const cbct = new CbctController({
+  host: hosts.cbct,
+  viewer,
+  status,
+  rerender: renderPanel,
+  save: saveFile,
+});
 
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
@@ -454,6 +470,24 @@ $("#pick-done").addEventListener("click", () => {
   if (pick && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
 });
 window.addEventListener("keydown", (e) => {
+  const el = e.target as HTMLElement | null;
+  const act = resolveShortcut({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target: el?.tagName, editable: !!el?.isContentEditable });
+  if (act && !e.repeat) {
+    if (act.kind === "tool") {
+      const t = TOOLS[act.index];
+      if (t) selectTool(t.id);
+    } else if (act.kind === "view") viewer.setView(act.view);
+    else if (act.kind === "show") setShow(state.show === "both" ? "upper" : state.show === "upper" ? "lower" : "both");
+    else if (act.kind === "theme") toggleTheme();
+    else if (act.kind === "report") {
+      e.preventDefault();
+      void saveReport();
+    } else if (act.kind === "help") {
+      e.preventDefault();
+      showShortcuts();
+    }
+    return;
+  }
   if (e.key === "Escape") {
     cancelPick();
     setup?.cancel();
@@ -479,6 +513,82 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- informe en PDF ----------
+
+function collectReport(): ReportData {
+  const name = (["upper", "lower"] as Arch[]).map((a) => state.models[a]?.name).find(Boolean) ?? "Caso sin nombre";
+  const archName = (a: Arch): string => (a === "upper" ? "Superior" : "Inferior");
+  const data: ReportData = {
+    title: name.replace(/\.[^.]+$/, ""),
+    date: new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    models: (["upper", "lower"] as Arch[]).filter((a) => state.models[a]).map((a) => ({ arch: archName(a), name: state.models[a]!.name, triangles: state.models[a]!.triangles })),
+  };
+  const widths = (["upper", "lower"] as Arch[])
+    .map((a) => ({ arch: archName(a), rows: orderOf(a).filter((t) => state.widths[t] !== undefined).map((t) => ({ fdi: t, width: state.widths[t]! })) }))
+    .filter((w) => w.rows.length);
+  if (widths.length) data.widths = widths;
+  const b = computeBolton(state.widths);
+  if (b.anterior || b.overall) data.bolton = b;
+  if (state.occlusion) data.occlusion = state.occlusion;
+  if (state.spee !== null) data.spee = state.spee;
+  const arcs = (["upper", "lower"] as Arch[]).filter((a) => state.arcLength[a] !== undefined).map((a) => ({ arch: archName(a), mm: state.arcLength[a]! }));
+  if (arcs.length) data.arcLength = arcs;
+  const sv = setup?.exportState();
+  if (sv) {
+    const out: NonNullable<ReportData["setup"]> = [];
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const st = sv.arches[a];
+      if (!st) continue;
+      const moves = Object.entries(st.moves)
+        .filter(([, m]) => Object.values(m).some((v) => Math.abs(v) > 1e-6))
+        .map(([f, m]) => ({ fdi: Number(f), mesial: m.mesial, buccal: m.buccal, extrusion: m.extrusion, rotation: m.rotation, angulation: m.angulation, torque: m.torque }))
+        .sort((x, y) => x.fdi - y.fdi);
+      if (moves.length || st.features.length) out.push({ arch: archName(a), stages: st.stageOverride ?? stageCountFor(st.moves, sv.limits), features: st.features.length, moves });
+    }
+    if (out.length) data.setup = out;
+  }
+  const br = idb.reportData();
+  if (br.length) data.brackets = br;
+  const sc = cbct.reportData();
+  if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis }));
+  return data;
+}
+
+async function saveReport(): Promise<void> {
+  if (!(["upper", "lower"] as Arch[]).some((a) => state.models[a])) {
+    status("No hay nada para informar: abrí un modelo primero.");
+    return;
+  }
+  try {
+    status("Armando el informe…");
+    const data = collectReport();
+    const shot = viewer.snapshot();
+    if (shot) data.screenshot = shot;
+    const bytes = buildCaseReport(data);
+    const safe = data.title.replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "caso";
+    const res = await saveFile(`Informe ${safe}.pdf`, bytes, "Documento PDF", ".pdf", "application/pdf");
+    status(res === "cancelled" ? "Informe cancelado." : "Informe guardado.");
+  } catch (e) {
+    status(`No se pudo armar el informe: ${(e as Error).message}`);
+  }
+}
+
+// ---------- ayuda de atajos ----------
+
+function showShortcuts(): void {
+  if (document.querySelector("#shortcuts-modal")) return;
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.id = "shortcuts-modal";
+  modal.innerHTML = `<div class="box"><h3 style="margin-top:0">Atajos de teclado</h3>
+    <table class="shortcuts">${SHORTCUT_HELP.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table>
+    <button class="btn primary" id="close-shortcuts" style="margin-top:10px">Cerrar</button></div>`;
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal || (e.target as HTMLElement).id === "close-shortcuts") modal.remove();
+  });
+  document.body.appendChild(modal);
+}
+
 // ---------- carga de modelos ----------
 
 async function openFile(file: File, forced?: Arch): Promise<void> {
@@ -503,6 +613,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     viewer.setModel(arch, model.geometry, model.hasColors);
     articulator.reset();
     idb.reset();
+    cbct.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -521,8 +632,20 @@ const fileInput = $<HTMLInputElement>("#file");
 // Android no conoce las extensiones .stl/.ply y con "accept" dejaría los archivos sin poder elegir:
 // allí se muestra el selector sin filtro y openFile() valida la extensión.
 if (chrome.isAndroid()) {
-  fileInput.removeAttribute("accept");
-  $<HTMLInputElement>("#case-file").removeAttribute("accept");
+  // Android no conoce .stl/.ply/.dory (con "accept" los archivos quedarían sin poder elegirse) y su WebView
+  // no tiene selector de carpetas: antes de abrir cualquier selector se quitan "accept" y "webkitdirectory"
+  // (la carpeta del CBCT se elige entonces marcando varios archivos). Cada lector valida el archivo.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement && t.type === "file") {
+        t.removeAttribute("accept");
+        t.removeAttribute("webkitdirectory");
+      }
+    },
+    true,
+  );
 }
 fileInput.addEventListener("change", () => {
   const f = fileInput.files?.[0];
@@ -558,6 +681,8 @@ interface CaseData {
   widths: Widths;
   setup: ReturnType<SetupController["exportState"]>;
   idb?: ReturnType<IdbController["exportState"]>;
+  cbct?: ReturnType<CbctController["exportState"]>;
+  idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
 async function saveCase(): Promise<void> {
@@ -576,6 +701,8 @@ async function saveCase(): Promise<void> {
       widths: state.widths,
       setup: setup!.exportState(),
       idb: idb.exportState(),
+      cbct: cbct.exportState(),
+      idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
     for (const a of arches) {
@@ -638,7 +765,9 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   if (segmented) state.segArch = segmented;
   if (data.widths) state.widths = { ...state.widths, ...data.widths };
   setup?.importState(data.setup);
+  idb.importCustom(data.idbCustom);
   idb.importState(data.idb);
+  cbct.importState(data.cbct);
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -646,6 +775,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
 }
 
 $("#save-case").addEventListener("click", () => void saveCase());
+$("#report").addEventListener("click", () => void saveReport());
 $("#open-case").addEventListener("click", () => {
   caseInput.click();
 });
@@ -727,6 +857,9 @@ function renderPanel(): void {
       break;
     case "cementado":
       idb.render();
+      break;
+    case "cbct":
+      cbct.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
@@ -1375,6 +1508,7 @@ $("#about").addEventListener("click", () => {
   modal.innerHTML = `<div class="box"><img class="lockup" src="./logo-completo.png" alt="DoryCast"/>
     <p>Versión ${APP_VERSION}</p>
     <p><b>Creado por ${esc(AUTHOR)}</b>${CONTACT_EMAIL ? `<br/>${esc(CONTACT_EMAIL)}` : ""}</p>
+    <p style="font-size:12px">Atajos de teclado: tocá <b>?</b> o F1.</p>
     <p style="font-size:12px"><b>${DISCLAIMER_TITLE}.</b> ${DISCLAIMER_TEXT}</p>
     <button class="btn primary" id="close-about">Cerrar</button></div>`;
   modal.addEventListener("click", (e) => {

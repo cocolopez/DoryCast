@@ -4,6 +4,7 @@ import { Raycaster, Vector2 } from "three";
 import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
 import { PRESCRIPTIONS, bracketDims, prescriptionById } from "../idb/brackets";
+import { CustomBracket, CustomSave, decodeCustom, encodeCustom, normalizeBracket, parseStlMesh, BracketOrientation } from "../idb/customBracket";
 import { IdbInput, makeIdbArch } from "../idb/placement";
 import { IdbSession, IdbState } from "../idb/session";
 import { toBinaryStl } from "../export/stl";
@@ -36,6 +37,8 @@ export class IdbController {
   private trays: Partial<Record<Arch, { result: TrayResult; stamp: string; opt: TrayOptions }>> = {};
   private trayOpt: TrayOptions = { ...DEFAULT_TRAY };
   private busy = false;
+  /** STL original del bracket propio y su orientación, por arcada (para poder girarlo sin volver a abrir el archivo). */
+  private customSrc: { name: string; mesh: { positions: number[]; index: number[] }; o: BracketOrientation } | null = null;
   private downX = 0;
   private downY = 0;
   private readonly ray = new Raycaster();
@@ -71,6 +74,7 @@ export class IdbController {
         s = new IdbSession(a, idb);
         this.sessions[a] = s;
         this.d.viewer.group.add(s.group);
+        if (this.customSrc) s.setCustom(normalizeBracket(this.customSrc.name, this.customSrc.mesh, this.customSrc.o));
         const saved = this.pending[a];
         if (saved) {
           s.importState(saved);
@@ -108,6 +112,24 @@ export class IdbController {
     for (const a of this.have()) out[a] = this.sessions[a]!.exportState();
     for (const a of ["upper", "lower"] as Arch[]) if (!out[a] && this.pending[a]) out[a] = this.pending[a];
     return out;
+  }
+
+  /** Datos del cementado para el informe (una entrada por arcada con brackets). */
+  reportData(): { arch: string; prescription: string; adhesive: number; custom?: string; rows: { fdi: number; height: number; torque: number; tip: number; gap: number }[] }[] {
+    return this.have().map((a) => {
+      const s = this.sessions[a]!;
+      const rows = [...s.placed.values()].sort((x, y) => x.fdi - y.fdi).map((pl) => ({ fdi: pl.fdi, height: pl.params.height, torque: pl.torque, tip: pl.tip, gap: pl.padGap }));
+      return { arch: a === "upper" ? "Superior" : "Inferior", prescription: prescriptionById(s.prescription).label, adhesive: s.adhesive, custom: s.custom?.name, rows };
+    }).filter((x) => x.rows.length);
+  }
+
+  /** Bracket propio para guardar en el caso (null si se usa el genérico). */
+  exportCustom(): CustomSave | undefined {
+    return this.customSrc ? encodeCustom(this.customSrc.name, this.customSrc.mesh, this.customSrc.o) : undefined;
+  }
+
+  importCustom(c: CustomSave | undefined): void {
+    this.customSrc = c ? decodeCustom(c) : null;
   }
 
   importState(data: Partial<Record<Arch, IdbState>> | undefined): void {
@@ -156,6 +178,7 @@ export class IdbController {
         <select id="id-presc">${PRESCRIPTIONS.map((p) => `<option value="${p.id}" ${p.id === s.prescription ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
       <div class="row"><span class="grow sub">Espesor de adhesivo (mm)</span>
         <input type="number" id="id-adh" min="0" max="1" step="0.05" value="${s.adhesive}" style="width:62px"/></div>
+      ${this.customHtml(s)}
       <div class="chips" id="id-teeth">${s.teeth
         .map((f) => `<button class="chip ${f === sel ? "sel" : ""} ${s.placed.has(f) ? "moved" : ""}" data-fdi="${f}" title="${esc(toothName(f))}${s.placed.has(f) ? "" : " · sin bracket"}">${f}</button>`)
         .join("")}</div>
@@ -172,8 +195,22 @@ export class IdbController {
     this.bind(s);
   }
 
+  private customHtml(s: IdbSession): string {
+    const c = s.custom, o = this.customSrc?.o ?? { rx: 0, ry: 0, rz: 0 };
+    const sel = (id: string, v: number): string => `<select id="${id}" style="width:62px">${[0, 1, 2, 3].map((k) => `<option value="${k}" ${k === v ? "selected" : ""}>${k * 90}°</option>`).join("")}</select>`;
+    return `<div class="row"><span class="grow sub">Bracket</span><span class="sub">${c ? esc(c.name) : "genérico"}</span>
+        <button class="btn small" id="cb-load" title="STL de tu marca: base hacia abajo, ranura a lo largo de X, oclusal hacia +Y; si no, giralo con los selectores">Usar mi STL…</button>
+        ${c ? '<button class="btn small" id="cb-off">Genérico</button>' : ""}
+        <input type="file" id="cb-file" accept=".stl" hidden/></div>
+      ${c ? `<div class="row"><span class="sub grow">Giro X · Y · Z</span>${sel("cb-rx", o.rx)}${sel("cb-ry", o.ry)}${sel("cb-rz", o.rz)}</div>
+        <p class="sub">${fmt(c.width)} × ${fmt(c.height)} mm, alto total ${fmt(c.thickness)} mm. Base hacia afuera del diente = +Z. El torque ya viene en la pieza, no se aplica otra vez.  Se guarda dentro del caso.</p>` : ""}`;
+  }
+
   private stamp(s: IdbSession): string {
-    return JSON.stringify(s.exportState());
+    const d = s.data;
+    let g = 0;
+    for (let i = 0; i < d.labels.length; i += 97) g = (g * 31 + d.labels[i] + i) % 1000003;
+    return JSON.stringify([s.exportState(), d.labels.length, g, s.custom?.name ?? "", s.custom?.width ?? 0]);
   }
 
   private trayHtml(s: IdbSession): string {
@@ -207,7 +244,7 @@ export class IdbController {
         <div class="mv" data-k="${k}"><div class="mvhead"><span>${label}</span><span class="sub">${hint}</span></div>
           <div class="row"><input type="range" min="${min}" max="${max}" step="${step}" value="${p[k]}" class="grow"/>
           <input type="number" min="${min}" max="${max}" step="${step}" value="${p[k].toFixed(2)}" style="width:62px"/><span class="sub" style="width:18px">${unit}</span></div></div>`;
-      const dims = bracketDims(sel);
+      const dims = s.custom ?? bracketDims(sel);
       card = `<h3>${esc(toothName(sel))} (${sel})</h3>
         <label class="chk"><input type="checkbox" id="id-on" ${p.enabled ? "checked" : ""}/> Colocar bracket en este diente</label>
         ${row("height", "Altura de la ranura", "desde el borde o la cúspide", 1, 9, 0.25, "mm")}
@@ -294,6 +331,27 @@ export class IdbController {
     h.querySelector("#tr-go")!.addEventListener("click", () => void this.generateTray(s));
     h.querySelector("#tr-stl")!.addEventListener("click", () => void this.exportTray(s));
     h.querySelector("#tr-show")!.addEventListener("change", (e) => s.setTrayVisible((e.target as HTMLInputElement).checked));
+    const cbFile = h.querySelector<HTMLInputElement>("#cb-file")!;
+    h.querySelector("#cb-load")!.addEventListener("click", () => cbFile.click());
+    cbFile.addEventListener("change", async () => {
+      const f = cbFile.files?.[0];
+      if (!f) return;
+      const mesh = parseStlMesh(await f.arrayBuffer());
+      if (!mesh) return this.out("No pude leer ese STL (¿está vacío o dañado?).");
+      this.customSrc = { name: f.name.replace(/\.stl$/i, ""), mesh, o: { rx: 0, ry: 0, rz: 0 } };
+      this.applyCustom(s);
+    });
+    h.querySelector("#cb-off")?.addEventListener("click", () => {
+      this.customSrc = null;
+      for (const a of this.have()) this.sessions[a]!.setCustom(null);
+      this.d.rerender();
+    });
+    for (const k of ["rx", "ry", "rz"] as const)
+      h.querySelector<HTMLSelectElement>(`#cb-${k}`)?.addEventListener("change", (e) => {
+        if (!this.customSrc) return;
+        this.customSrc.o[k] = Number((e.target as HTMLSelectElement).value);
+        this.applyCustom(s);
+      });
     h.querySelector("#id-csv")!.addEventListener("click", () => void this.exportCsv(s));
     h.querySelector("#id-stl")!.addEventListener("click", () => void this.exportBrackets());
   }
@@ -304,6 +362,13 @@ export class IdbController {
     const el = this.d.host.querySelector<HTMLElement>("#id-out");
     if (el) el.textContent = msg;
     this.d.status(msg);
+  }
+
+  private applyCustom(s: IdbSession): void {
+    const c: CustomBracket | null = this.customSrc ? normalizeBracket(this.customSrc.name, this.customSrc.mesh, this.customSrc.o) : null;
+    for (const a of this.have()) this.sessions[a]!.setCustom(c);
+    void s;
+    this.d.rerender();
   }
 
   private async generateTray(s: IdbSession): Promise<void> {

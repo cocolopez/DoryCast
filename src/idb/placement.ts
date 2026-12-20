@@ -121,7 +121,7 @@ export function toothTip(a: IdbArch, fdi: number): number | null {
   return hs[Math.min(hs.length - 1, Math.floor(hs.length * 0.995))];
 }
 
-export function placeBracket(a: IdbArch, fdi: number, params: BracketParams, presc: Prescription): PlacedBracket | null {
+export function placeBracket(a: IdbArch, fdi: number, params: BracketParams, presc: Prescription, dimsOverride?: { width: number; height: number }): PlacedBracket | null {
   const fr = a.frames.get(fdi);
   const tip0 = toothTip(a, fdi);
   if (!fr || tip0 === null) return null;
@@ -162,7 +162,7 @@ export function placeBracket(a: IdbArch, fdi: number, params: BracketParams, pre
   const x = normalize(add(scale(x0, Math.cos(phi)), scale(y0, Math.sin(phi))));
   const y = cross(z, x);
   // base plana vs superficie
-  const dims = bracketDims(fdi);
+  const dims = dimsOverride ?? bracketDims(fdi);
   let gap = 0, overlap = 0;
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
     const c = add(add(center.point, scale(x, (sx * dims.width) / 2)), scale(y, (sy * dims.height) / 2));

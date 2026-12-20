@@ -54,7 +54,9 @@ src/loaders.ts         Lectura STL/PLY, asignación de arcada por nombre de arch
 src/analysis/          Lógica pura (sin DOM ni three): vec, bolton, arch, occlusion, segmentation
                        (+ worker y servicio), toothMetrics, setup, splitTeeth, collision, features, placement
 src/analysis/articulator.ts, contacts.ts  Articulador virtual y mapa de contactos (ver docs/ETAPA6.md)
-src/idb/                brackets, placement, session, tray: cementado indirecto y guía (ver docs/ETAPA7.md)
+src/idb/                brackets, placement, session, tray, customBracket: cementado indirecto y guía (ver docs/ETAPA7.md)
+src/report/             pdf, caseReport: informe en PDF (ver docs/ETAPA9.md)
+src/cbct/               dicom, volume, isosurface, registration, screws: CBCT y microtornillos (ver docs/ETAPA8.md)
 src/export/            Exportación para impresión: geometry, printModel, printSession, stl, zip, font (ver docs/ETAPA5.md)
 src/about.ts           Datos de "Acerca de" (CONTACT_EMAIL vacío = no se muestra)
 src/style.css          Paleta y estilos (variables CSS --blue, --yellow, --ink...)
@@ -63,7 +65,7 @@ tests/                 Pruebas de análisis, carga de modelos y segmentación (h
 samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6, ETAPA7
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6, ETAPA7, ETAPA8, ETAPA9
 ```
 
 ## Interfaz (cambios pedidos por el autor, diciembre 2026)
@@ -123,7 +125,17 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
 - **Etapa 7 (hecha, primera versión):** herramienta **Cementado** (brackets genéricos por diente, prescripción MBT/Roth, CSV/STL de
   posiciones y **guía de transferencia** por vóxeles + marching cubes). Ver `docs/ETAPA7.md`. **Probada solo con arcadas
   sintéticas**, no en Windows. Se activó el ícono «Cementado» del riel; código en `src/idb/`.
-- **Pendiente:** etapas 8 y 9 en `docs/ROADMAP.md` (lo próximo: CBCT y microtornillos). Siguen pendientes
+- **Mejoras a la Etapa 7:** bracket propio (STL del usuario, `src/idb/customBracket.ts`) y guía que se marca «desactualizada» también al
+  cambiar la segmentación o el bracket.
+- **Etapa 8 (hecha, primera versión):** herramienta **CBCT** (DICOM sin comprimir, cortes, superficie 3D, registro con los modelos por
+  pares de puntos + ICP, microtornillos con análisis del recorrido). Ver `docs/ETAPA8.md`. **Probada solo con un CBCT sintético**, no en
+  Windows. Se activó el ícono «CBCT» y se quitó el cartel «Pronto» del riel (ya no queda nada anunciado). Código en `src/cbct/`.
+- **Mejoras a la Etapa 8:** umbrales del análisis editables (hueso/cortical/aire/denso, guardados en el caso) y DICOM RLE Lossless.
+  El bracket propio de la Etapa 7 ahora se guarda en el `.dory` (`idbCustom`).
+- **Etapa 9 (hecha, primera versión):** botón «Informe (PDF)» (`src/report/`, escritor de PDF propio), atajos de teclado
+  (`src/ui/shortcuts.ts`, ayuda con `?`) y resolución adaptativa con modelos pesados. Ver `docs/ETAPA9.md`.
+- **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, DICOM JPEG/JPEG2000,
+  decimación de modelos pesados, bracket/guía por segmentos. Siguen pendientes
   afinar la segmentación con un escaneo real.
 
 ## Notas de la Etapa 3 (Setup)

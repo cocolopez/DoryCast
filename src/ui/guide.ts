@@ -83,6 +83,16 @@ export const GUIDES: Record<Tool, GuideInfo> = {
     ],
     tip: "Los brackets son genéricos; las alturas y prescripciones son valores de referencia que se pueden ajustar.",
   },
+  cbct: {
+    steps: [
+      "Tocá <b>Abrir carpeta DICOM…</b> y elegí la carpeta del CBCT (DICOM sin comprimir).",
+      "Generá la <b>superficie 3D</b> del hueso (podés cambiar el umbral) y recorré los cortes: clic mueve el cruce, la rueda cambia de corte.",
+      "Para <b>superponer</b> el CBCT a los modelos, marcá 3 o más pares de puntos (primero en el modelo, después el mismo punto en el CBCT) y tocá «Calcular». Después podés afinar con ICP o con los deslizadores.",
+      "Para un <b>microtornillo</b>, elegí la medida, tocá «Colocar» y hacé clic en la entrada sobre el hueso. Ajustá la inclinación y mirá el recorrido en los cortes del eje.",
+      "«Analizar recorrido» mide la cortical, la densidad y avisa si hay aire o una zona muy densa (posible raíz) cerca.",
+    ],
+    tip: "Es una ayuda para planificar: los HU del CBCT no están calibrados. Confirmá siempre en los cortes.",
+  },
   articulador: {
     steps: [
       "Cargá las dos arcadas, ya en oclusión (como salen del escáner con el registro de mordida).",

@@ -1,0 +1,841 @@
+// Panel «CBCT»: carga de DICOM, cortes, superficie 3D, registro con los modelos y microtornillos.
+// La lógica (lector, volumen, registro, tornillos) está en src/cbct/; acá solo hay interfaz y escena.
+
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshPhongMaterial, Raycaster, SphereGeometry, Vector2, Vector3 } from "three";
+import type { MeshBVH } from "three-mesh-bvh";
+import type { Arch } from "../loaders";
+import type { Viewer } from "../viewer";
+import { looksLikeDicom, parseDicom, DicomSlice } from "../cbct/dicom";
+import { DEFAULT_ISO, buildIsosurface } from "../cbct/isosurface";
+import { fitRigid, icp, rmsError } from "../cbct/registration";
+import {
+  DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
+} from "../cbct/screws";
+import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry } from "../cbct/volume";
+import { toBinaryStl } from "../export/stl";
+import { guideHtml, bindGuide } from "./guide";
+
+export interface CbctDeps {
+  host: HTMLElement;
+  viewer: Viewer;
+  status(msg: string): void;
+  rerender(): void;
+  save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
+}
+
+interface Delta { tx: number; ty: number; tz: number; rx: number; ry: number; rz: number }
+const ZERO: Delta = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0 };
+type Mode = "idle" | "pairModel" | "pairCbct" | "screw" | "relocate";
+
+export interface CbctState {
+  base: number[];
+  delta: Delta;
+  screws: ScrewState[];
+  nextId: number;
+  volume?: string;
+  thresholds?: ScrewThresholds;
+}
+
+const fmt = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const PLANES: { id: Plane; label: string }[] = [
+  { id: "sagittal", label: "Sagital" },
+  { id: "coronal", label: "Coronal" },
+  { id: "axial", label: "Axial" },
+];
+const CANVAS_PX = 156;
+
+export class CbctController {
+  active = false;
+  vol: Volume | null = null;
+  volName = "";
+  private anchor = new Group();
+  private reg = new Group();
+  private iso: Mesh | null = null;
+  private isoInfo = "";
+  private isoThreshold = DEFAULT_ISO.threshold;
+  private isoOpacity = 1;
+  private show3d = true;
+  private busy = false;
+  private lastMsg = "";
+  private cursor: V3 = [0, 0, 0];
+  private win = "hueso";
+  private base = new Matrix4();
+  private delta: Delta = { ...ZERO };
+  private pairs: { model: V3; cbct: V3 }[] = [];
+  private pendingModel: V3 | null = null;
+  private regInfo = "";
+  private mode: Mode = "idle";
+  private screws: ScrewState[] = [];
+  private nextId = 1;
+  private selected: number | null = null;
+  private screwMeshes = new Map<number, Mesh>();
+  private markers = new Group();
+  private preset = "1.6x8";
+  private analysis: ScrewAnalysis | null = null;
+  private th: ScrewThresholds = { ...DEFAULT_THRESHOLDS };
+  private downX = 0;
+  private downY = 0;
+  private readonly ray = new Raycaster();
+
+  constructor(private d: CbctDeps) {
+    this.reg.matrixAutoUpdate = false;
+    this.anchor.add(this.reg);
+    this.reg.add(this.markers);
+    d.viewer.group.add(this.anchor);
+    this.anchor.visible = false;
+    d.viewer.beforeRender.push(() => {
+      const a = (["upper", "lower"] as Arch[]).find((x) => d.viewer.has(x));
+      if (a) this.anchor.position.copy(d.viewer.archOffset(a));
+    });
+    const el = d.viewer.renderer.domElement;
+    el.addEventListener("pointerdown", (e) => {
+      this.downX = e.clientX;
+      this.downY = e.clientY;
+    });
+    el.addEventListener("pointerup", (e) => this.onPointerUp(e));
+  }
+
+  // ---------- ciclo de vida ----------
+
+  enter(): void {
+    this.active = true;
+    this.anchor.visible = this.show3d;
+  }
+
+  leave(): void {
+    this.active = false;
+    this.mode = "idle";
+    this.d.viewer.renderer.domElement.style.cursor = "grab";
+    // Fuera de la herramienta se sigue viendo lo ya colocado (tornillos y superficie) mientras esté activada la vista 3D.
+    this.anchor.visible = this.show3d && (this.iso !== null || this.screws.length > 0);
+  }
+
+  /** Se abrió otro modelo: el volumen sigue (es del paciente), pero hay que volver a centrarlo si no había registro. */
+  reset(): void {
+    this.pairs = [];
+    this.pendingModel = null;
+    this.markers.clear();
+  }
+
+  // ---------- estado del caso ----------
+
+  exportState(): CbctState | undefined {
+    if (!this.vol && this.screws.length === 0) return undefined;
+    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th } };
+  }
+
+  importState(s: CbctState | undefined): void {
+    this.screws = [];
+    this.selected = null;
+    for (const m of this.screwMeshes.values()) this.dropMesh(m);
+    this.screwMeshes.clear();
+    this.analysis = null;
+    if (!s) return;
+    this.base.fromArray(s.base);
+    this.delta = { ...ZERO, ...s.delta };
+    this.screws = s.screws.map((x) => ({ ...x }));
+    this.nextId = s.nextId ?? this.screws.length + 1;
+    this.th = { ...DEFAULT_THRESHOLDS, ...(s.thresholds ?? {}) };
+    this.applyReg();
+    for (const sc of this.screws) this.addScrewMesh(sc);
+    this.anchor.visible = this.show3d && this.screws.length > 0;
+  }
+
+  // ---------- carga del volumen ----------
+
+  private async loadFiles(files: File[]): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const slices: DicomSlice[] = [];
+      let skipped = 0, firstError = "";
+      for (let n = 0; n < files.length; n++) {
+        const f = files[n];
+        if (n % 5 === 0) {
+          this.msg(`Leyendo cortes… ${n} de ${files.length}`);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        const buf = await f.arrayBuffer();
+        if (!looksLikeDicom(buf)) { skipped++; continue; }
+        try {
+          slices.push(parseDicom(buf, f.name));
+        } catch (e) {
+          if (!firstError) firstError = (e as Error).message;
+          skipped++;
+        }
+      }
+      if (slices.length < 2) throw new Error(firstError || "no encontré cortes DICOM (se necesitan al menos 2).");
+      this.msg("Armando el volumen…");
+      await new Promise((r) => setTimeout(r, 0));
+      const vol = buildVolume(slices);
+      this.setVolume(vol, files[0]?.webkitRelativePath?.split("/")[0] || files[0]?.name || "CBCT");
+      const notes = [...vol.warnings];
+      if (skipped) notes.push(`${skipped} archivos no se pudieron leer${firstError ? ` (${firstError})` : ""}`);
+      this.msg(`Volumen cargado: ${vol.nx}×${vol.ny}×${vol.nz} vóxeles.${notes.length ? " Avisos: " + notes.join(" · ") : ""}`);
+    } catch (e) {
+      this.msg(`No se pudo cargar el CBCT: ${(e as Error).message}`);
+    } finally {
+      this.busy = false;
+      this.d.rerender();
+    }
+  }
+
+  private setVolume(vol: Volume, name: string): void {
+    this.vol = vol;
+    this.volName = name;
+    this.cursor = [Math.floor(vol.nx / 2), Math.floor(vol.ny / 2), Math.floor(vol.nz / 2)];
+    if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
+    this.isoInfo = "";
+    // Si no había un registro guardado (caso abierto), se centra el volumen sobre los modelos.
+    if (this.base.equals(new Matrix4()) && this.screws.length === 0) this.centerOnModels();
+    this.applyReg();
+    this.analysis = null;
+  }
+
+  private modelCenter(): Vector3 | null {
+    const box = { min: new Vector3(Infinity, Infinity, Infinity), max: new Vector3(-Infinity, -Infinity, -Infinity) };
+    let any = false;
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const g = this.d.viewer.getGeometry(a);
+      if (!g) continue;
+      g.computeBoundingBox();
+      box.min.min(g.boundingBox!.min);
+      box.max.max(g.boundingBox!.max);
+      any = true;
+    }
+    return any ? box.min.add(box.max).multiplyScalar(0.5) : null;
+  }
+
+  private volumeCenter(): Vector3 {
+    const v = this.vol;
+    return v ? new Vector3((v.min[0] + v.max[0]) / 2, (v.min[1] + v.max[1]) / 2, (v.min[2] + v.max[2]) / 2) : new Vector3();
+  }
+
+  /** Punto de partida del registro: el centro del volumen sobre el centro de los modelos (sin girar). */
+  private centerOnModels(): void {
+    const c = this.modelCenter();
+    this.base = new Matrix4();
+    if (c) {
+      const v = this.volumeCenter();
+      this.base.makeTranslation(c.x - v.x, c.y - v.y, c.z - v.z);
+    }
+    this.delta = { ...ZERO };
+  }
+
+  // ---------- registro ----------
+
+  /** Matriz final paciente → modelo: ajuste fino (alrededor del centro del volumen) sobre la base. */
+  regMatrix(): Matrix4 {
+    const c = this.volumeCenter().applyMatrix4(this.base);
+    const d = this.delta;
+    const r = new Matrix4().makeRotationFromEuler({ x: (d.rx * Math.PI) / 180, y: (d.ry * Math.PI) / 180, z: (d.rz * Math.PI) / 180, order: "XYZ" } as never);
+    const m = new Matrix4().makeTranslation(c.x + d.tx, c.y + d.ty, c.z + d.tz).multiply(r).multiply(new Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+    return m.multiply(this.base);
+  }
+
+  private applyReg(): void {
+    this.reg.matrix.copy(this.regMatrix());
+    this.reg.matrixWorldNeedsUpdate = true;
+  }
+
+  /** Reparte la transformación calculada en base + ajuste fino en cero. */
+  private setBase(M: Matrix4): void {
+    this.base = M.clone();
+    this.delta = { ...ZERO };
+    this.applyReg();
+  }
+
+  private pairsPatient(): V3[] { return this.pairs.map((p) => p.cbct); }
+  private pairsModel(): V3[] { return this.pairs.map((p) => p.model); }
+
+  private computeFromPairs(): void {
+    if (this.pairs.length < 3) return this.msg("Hacen falta al menos 3 pares de puntos.");
+    try {
+      const M = fitRigid(this.pairsPatient(), this.pairsModel());
+      this.setBase(M);
+      this.regInfo = `Registro por ${this.pairs.length} pares: error medio ${fmt(rmsError(M, this.pairsPatient(), this.pairsModel()), 2)} mm.`;
+    } catch (e) {
+      this.regInfo = (e as Error).message;
+    }
+    this.d.rerender();
+  }
+
+  private refineIcp(): void {
+    if (!this.iso) return this.msg("Primero generá la superficie 3D (el ICP usa la superficie del CBCT).");
+    const target = (["upper", "lower"] as Arch[]).map((a) => this.d.viewer.getGeometry(a)).filter((g): g is BufferGeometry => !!g);
+    if (!target.length) return this.msg("Cargá al menos un modelo de escaneo.");
+    const pos = this.iso.geometry.getAttribute("position").array as ArrayLike<number>;
+    const pts: V3[] = [];
+    const stride = Math.max(1, Math.floor(pos.length / 3 / 4000));
+    for (let i = 0; i < pos.length / 3; i += stride) pts.push([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]);
+    let best: { rms: number; m: Matrix4; used: number } | null = null;
+    for (const g of target) {
+      const bvh = (g as unknown as { boundsTree: MeshBVH }).boundsTree;
+      if (!bvh) continue;
+      const r = icp(pts, bvh, this.regMatrix(), { maxDist: 2.5, trim: 0.5, iterations: 40 });
+      if (!best || r.rms < best.rms) best = { rms: r.rms, m: r.matrix, used: r.used };
+    }
+    if (!best || !isFinite(best.rms)) return this.msg("El ICP no encontró superficie en común: acercá primero el CBCT a los modelos (pares de puntos o ajuste fino).");
+    this.setBase(best.m);
+    this.regInfo = `ICP: error medio ${fmt(best.rms, 2)} mm con el ${fmt(best.used * 100, 0)} % de los puntos. Revisalo en 3D: solo mejora un registro que ya está cerca.`;
+    this.d.rerender();
+  }
+
+  private markerAt(parent: Group, p: V3, color: string): void {
+    const m = new Mesh(new SphereGeometry(0.6, 12, 8), new MeshPhongMaterial({ color }));
+    m.position.set(p[0], p[1], p[2]);
+    m.renderOrder = 5;
+    (m.material as MeshPhongMaterial).depthTest = false;
+    parent.add(m);
+  }
+
+  private refreshMarkers(): void {
+    for (const c of [...this.markers.children]) { this.markers.remove(c); (c as Mesh).geometry.dispose(); }
+    for (const p of this.pairs) this.markerAt(this.markers, p.cbct, "#0561FD");
+    if (this.pendingModel) { /* el punto del modelo pendiente se muestra en el ancla (coordenadas del modelo) */ }
+  }
+  private modelMarkers = new Group();
+  private refreshModelMarkers(): void {
+    if (!this.modelMarkers.parent) this.anchor.add(this.modelMarkers);
+    for (const c of [...this.modelMarkers.children]) { this.modelMarkers.remove(c); (c as Mesh).geometry.dispose(); }
+    for (const p of this.pairs) this.markerAt(this.modelMarkers, p.model, "#FEC605");
+    if (this.pendingModel) this.markerAt(this.modelMarkers, this.pendingModel, "#FEC605");
+  }
+
+  // ---------- superficie 3D ----------
+
+  private async buildSurface(): Promise<void> {
+    if (!this.vol || this.busy) return;
+    this.busy = true;
+    try {
+      const r = await buildIsosurface(this.vol, { ...DEFAULT_ISO, threshold: this.isoThreshold }, (f) => this.msg(`Generando la superficie… ${Math.round(f * 100)} %`));
+      if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
+      if (!r) {
+        this.isoInfo = "Con ese umbral no hay superficie: probá con uno más bajo.";
+      } else {
+        const g = new BufferGeometry();
+        g.setAttribute("position", new BufferAttribute(Float32Array.from(r.positions), 3));
+        g.setIndex(r.index);
+        g.computeVertexNormals();
+        (g as unknown as { computeBoundsTree(): void }).computeBoundsTree();
+        this.iso = new Mesh(g, new MeshPhongMaterial({ color: "#e9e2cf", shininess: 25, specular: 0x222222, transparent: this.isoOpacity < 1, opacity: this.isoOpacity }));
+        this.reg.add(this.iso);
+        this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles).`;
+        this.show3d = true;
+        this.anchor.visible = true;
+      }
+    } catch (e) {
+      this.isoInfo = `Error: ${(e as Error).message}`;
+    } finally {
+      this.busy = false;
+      this.d.rerender();
+    }
+  }
+
+  // ---------- selección con clic en el visor ----------
+
+  private ndc(e: PointerEvent): Vector2 {
+    const r = this.d.viewer.renderer.domElement.getBoundingClientRect();
+    return new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (!this.active || this.mode === "idle" || e.button !== 0) return;
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) return;
+    const v = this.d.viewer;
+    this.ray.setFromCamera(this.ndc(e), v.camera);
+    (this.ray as unknown as { firstHitOnly: boolean }).firstHitOnly = true;
+    if (this.mode === "pairModel") {
+      const meshes = v.group.children.filter((c): c is Mesh => c instanceof Mesh && (c.name === "upper" || c.name === "lower") && c.visible);
+      const hit = this.ray.intersectObjects(meshes, false)[0];
+      if (!hit) return this.msg("No toqué ningún modelo: hacé clic sobre el escaneo.");
+      const p = v.group.worldToLocal(hit.point.clone()).sub(hit.object.position);
+      this.pendingModel = [p.x, p.y, p.z];
+      this.mode = "pairCbct";
+      this.refreshModelMarkers();
+      this.msg("Ahora hacé clic en el MISMO punto sobre la superficie del CBCT.");
+      this.d.rerender();
+      return;
+    }
+    if (!this.iso) return this.msg("Primero generá la superficie 3D del CBCT.");
+    const hit = this.ray.intersectObject(this.iso, false)[0];
+    if (!hit || !hit.face) return this.msg("No toqué la superficie del CBCT: hacé clic sobre el hueso.");
+    const lp = this.reg.worldToLocal(hit.point.clone());
+    const p: V3 = [lp.x, lp.y, lp.z];
+    if (this.mode === "pairCbct") {
+      this.pairs.push({ model: this.pendingModel!, cbct: p });
+      this.pendingModel = null;
+      this.mode = "idle";
+      this.refreshMarkers();
+      this.refreshModelMarkers();
+      this.msg(`Par ${this.pairs.length} agregado. ${this.pairs.length >= 3 ? "Ya podés calcular el registro." : "Marcá al menos 3 pares, bien repartidos."}`);
+    } else {
+      const n = hit.face.normal;
+      const dir: V3 = [-n.x, -n.y, -n.z];
+      const pr = SCREW_PRESETS.find((x) => x.id === this.preset) ?? SCREW_PRESETS[2];
+      if (this.mode === "relocate" && this.selected !== null) {
+        const s = this.screws.find((x) => x.id === this.selected)!;
+        s.entry = p;
+        s.dir0 = dir;
+        s.tiltA = 0;
+        s.tiltB = 0;
+        this.refreshScrew(s);
+      } else {
+        const s: ScrewState = { id: this.nextId++, name: `T${this.screws.length + 1}`, diameter: pr.diameter, length: pr.length, entry: p, dir0: dir, tiltA: 0, tiltB: 0 };
+        this.screws.push(s);
+        this.addScrewMesh(s);
+        this.selected = s.id;
+      }
+      this.mode = "idle";
+      this.d.viewer.renderer.domElement.style.cursor = "grab";
+      this.moveCursorTo(this.screws.find((x) => x.id === this.selected)!.entry);
+      this.analysis = null;
+      this.msg("Tornillo colocado. Ajustá la inclinación y mirá el recorrido en los cortes.");
+    }
+    this.d.rerender();
+  }
+
+  private setMode(m: Mode, text: string): void {
+    this.mode = m;
+    this.d.viewer.renderer.domElement.style.cursor = m === "idle" ? "grab" : "crosshair";
+    this.msg(text);
+    this.d.rerender();
+  }
+
+  // ---------- tornillos ----------
+
+  private addScrewMesh(s: ScrewState): void {
+    const g = screwGeometry(s);
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(Float32Array.from(g.positions), 3));
+    geo.setIndex(g.index);
+    geo.computeVertexNormals();
+    const m = new Mesh(geo, new MeshPhongMaterial({ color: s.id === this.selected ? "#FEC605" : "#0561FD", shininess: 80, specular: 0x666666 }));
+    m.userData.id = s.id;
+    m.renderOrder = 3;
+    this.reg.add(m);
+    this.screwMeshes.set(s.id, m);
+  }
+
+  private dropMesh(m: Mesh): void {
+    this.reg.remove(m);
+    m.geometry.dispose();
+    (m.material as MeshPhongMaterial).dispose();
+  }
+
+  private refreshScrew(s: ScrewState): void {
+    const old = this.screwMeshes.get(s.id);
+    if (old) this.dropMesh(old);
+    this.addScrewMesh(s);
+  }
+
+  private colorScrews(): void {
+    for (const [id, m] of this.screwMeshes) (m.material as MeshPhongMaterial).color.set(id === this.selected ? "#FEC605" : "#0561FD");
+  }
+
+  private selectedScrew(): ScrewState | null {
+    return this.screws.find((s) => s.id === this.selected) ?? null;
+  }
+
+  private moveCursorTo(p: V3): void {
+    if (!this.vol) return;
+    const q = applyM(this.vol.fromPatient, p);
+    this.cursor = [Math.max(0, Math.min(this.vol.nx - 1, Math.round(q[0]))), Math.max(0, Math.min(this.vol.ny - 1, Math.round(q[1]))), Math.max(0, Math.min(this.vol.nz - 1, Math.round(q[2])))];
+  }
+
+  private runAnalysis(): void {
+    const s = this.selectedScrew();
+    if (!this.vol || !s) { this.analysis = null; return; }
+    this.analysis = analyzeScrew(this.vol, s, this.th);
+  }
+
+  /** Posición de un punto de CBCT en el modelo (para exportar). */
+  private toModel(p: V3): V3 {
+    const v = new Vector3(p[0], p[1], p[2]).applyMatrix4(this.regMatrix());
+    return [v.x, v.y, v.z];
+  }
+
+  // ---------- dibujo de cortes ----------
+
+  private drawAll(): void {
+    if (!this.vol) return;
+    const h = this.d.host;
+    for (const p of PLANES) {
+      const cv = h.querySelector<HTMLCanvasElement>(`#cb-${p.id}`);
+      if (cv) this.drawPlane(cv, p.id);
+    }
+    const s = this.selectedScrew();
+    if (s) {
+      this.drawLong(h.querySelector<HTMLCanvasElement>("#cb-long0"), s, 0);
+      this.drawLong(h.querySelector<HTMLCanvasElement>("#cb-long1"), s, 1);
+    }
+  }
+
+  private drawPlane(cv: HTMLCanvasElement, plane: Plane): void {
+    const v = this.vol!;
+    const g = planeGeometry(v, plane);
+    const idx = plane === "axial" ? this.cursor[2] : plane === "coronal" ? this.cursor[1] : this.cursor[0];
+    const img = mprImage(v, plane, idx, WINDOWS[this.win]);
+    const sc = CANVAS_PX / Math.max(g.w * g.mmX, g.h * g.mmY);
+    const W = Math.max(1, Math.round(g.w * g.mmX * sc)), H = Math.max(1, Math.round(g.h * g.mmY * sc));
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const off = document.createElement("canvas");
+    off.width = img.w;
+    off.height = img.h;
+    off.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.rgba), img.w, img.h), 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, H);
+    const k: [number, number] = [W / g.w, H / g.h];
+    const [cx, cy] = g.pxOf(this.cursor);
+    ctx.strokeStyle = "rgba(254,198,5,.85)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx * k[0] + 0.5, 0);
+    ctx.lineTo(cx * k[0] + 0.5, H);
+    ctx.moveTo(0, cy * k[1] + 0.5);
+    ctx.lineTo(W, cy * k[1] + 0.5);
+    ctx.stroke();
+    const s = this.selectedScrew();
+    if (s) {
+      const a = g.pxOf(applyM(v.fromPatient, s.entry)), b = g.pxOf(applyM(v.fromPatient, screwTip(s)));
+      ctx.strokeStyle = "#0561FD";
+      ctx.lineWidth = Math.max(2, (s.diameter / g.mmX) * k[0]);
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(a[0] * k[0], a[1] * k[1]);
+      ctx.lineTo(b[0] * k[0], b[1] * k[1]);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawLong(cv: HTMLCanvasElement | null, s: ScrewState, which: 0 | 1): void {
+    if (!cv || !this.vol) return;
+    const dir = screwDirection(s);
+    const [pa, pb] = perpendiculars(dir);
+    const u = which === 0 ? pa : pb;
+    const up: V3 = [-dir[0], -dir[1], -dir[2]];
+    const px = CANVAS_PX;
+    const mm = Math.max(0.08, (s.length + 8) / px);
+    const center: V3 = [s.entry[0] + dir[0] * (s.length / 2), s.entry[1] + dir[1] * (s.length / 2), s.entry[2] + dir[2] * (s.length / 2)];
+    cv.width = px;
+    cv.height = px;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const rgba = obliqueImage(this.vol, center, u, up, px, px, mm, WINDOWS[this.win]);
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), px, px), 0, 0);
+    // contorno del tornillo: entrada arriba, punta abajo
+    const y0 = px / 2 - (-s.length / 2 / mm) * -1; // entrada: t=0 → posición a lo largo de `up` = −(t − L/2)
+    void y0;
+    const yEntry = px / 2 - (s.length / 2) / mm, yTip = px / 2 + (s.length / 2) / mm;
+    const r = s.diameter / 2 / mm;
+    ctx.strokeStyle = "#0561FD";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px / 2 - r, yEntry);
+    ctx.lineTo(px / 2 - r, yTip - 1.2 / mm);
+    ctx.lineTo(px / 2, yTip);
+    ctx.lineTo(px / 2 + r, yTip - 1.2 / mm);
+    ctx.lineTo(px / 2 + r, yEntry);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(254,198,5,.9)";
+    ctx.beginPath();
+    ctx.moveTo(px / 2 - r - 4, yEntry);
+    ctx.lineTo(px / 2 + r + 4, yEntry);
+    ctx.stroke();
+    // regla: 5 mm
+    ctx.strokeStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(6, px - 8);
+    ctx.lineTo(6 + 5 / mm, px - 8);
+    ctx.stroke();
+  }
+
+  // ---------- panel ----------
+
+  private msg(text: string): void {
+    this.lastMsg = text;
+    const el = this.d.host.querySelector<HTMLElement>("#cb-msg");
+    if (el) el.textContent = text;
+    this.d.status(text);
+  }
+
+  render(): void {
+    const host = this.d.host;
+    const intro = `<h2>CBCT y microtornillos</h2>
+      <p class="lead">Cargá el CBCT (DICOM), superponelo a los modelos y planificá la posición de los microtornillos.</p>${guideHtml("cbct")}`;
+    const load = `<div class="row" style="flex-wrap:wrap">
+        <button class="btn small primary" id="cb-open">Abrir carpeta DICOM…</button>
+        <button class="btn small" id="cb-files">Abrir archivos…</button>
+        <input type="file" id="cb-dir" hidden multiple webkitdirectory />
+        <input type="file" id="cb-fl" hidden multiple />
+      </div>`;
+    const msg = `<div class="sub" id="cb-msg" style="margin-top:6px">${esc(this.lastMsg)}</div>`;
+    if (!this.vol) {
+      host.innerHTML = `${intro}${load}${msg}
+        <p class="note">Formatos: DICOM de una imagen por archivo, sin comprimir o RLE sin pérdida. Si tu tomógrafo exporta JPEG/JPEG2000 o multiframe, exportalo como «DICOM sin compresión».</p>
+        ${this.screws.length ? `<p class="sub">El caso tiene ${this.screws.length} microtornillo(s) guardado(s); se ven en 3D. Cargá el CBCT para analizarlos.</p><div class="row"><button class="btn small" id="cb-csv">Exportar posiciones (CSV)</button></div>` : ""}`;
+      this.bindLoad();
+      bindGuide(host, "cbct", this.d.rerender);
+      host.querySelector("#cb-csv")?.addEventListener("click", () => void this.exportCsv());
+      return;
+    }
+    const v = this.vol;
+    const sel = this.selectedScrew();
+    host.innerHTML = `${intro}${load}${msg}
+      <p class="sub">${esc(this.volName)} · ${v.nx}×${v.ny}×${v.nz} · vóxel ${fmt(v.sx, 2)}×${fmt(v.sy, 2)}×${fmt(v.sz, 2)} mm</p>
+      <h3>Superficie 3D</h3>
+      <div class="row"><span class="grow sub">Umbral de hueso (HU)</span><input type="number" id="cb-thr" min="-500" max="3000" step="50" value="${this.isoThreshold}" style="width:70px"/></div>
+      <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="cb-op" min="0.2" max="1" step="0.05" value="${this.isoOpacity}"/></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-surf" ${this.busy ? "disabled" : ""}>Generar superficie</button>
+        <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Ver CBCT en 3D</label></div>
+      <div class="sub">${esc(this.isoInfo)}</div>
+      <h3>Cortes</h3>
+      <div class="row"><span class="grow sub">Ventana</span><select id="cb-win">${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}" ${k === this.win ? "selected" : ""}>${w.label}</option>`).join("")}</select></div>
+      <div class="cbgrid">${PLANES.map((p) => `<div><div class="sub">${p.label}</div><canvas id="cb-${p.id}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}
+      </div>
+      ${sel ? `<div class="cbgrid">${[0, 1].map((k) => `<div><div class="sub">Eje del tornillo (${k ? "B" : "A"})</div><canvas id="cb-long${k}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}</div>` : ""}
+      <p class="sub">Clic en un corte mueve el cruce; la rueda cambia de corte.</p>
+      ${this.registrationHtml()}
+      ${this.screwsHtml(sel)}
+      <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. Para microtornillos no se genera guía quirúrgica. DoryCast no tiene respaldo médico.</p>`;
+    this.bindLoad();
+    bindGuide(host, "cbct", this.d.rerender);
+    this.bindMain();
+    this.drawAll();
+  }
+
+  private registrationHtml(): string {
+    const d = this.delta;
+    const slider = (k: keyof Delta, label: string, min: number, max: number, step: number, unit: string): string =>
+      `<div class="row"><span class="sub" style="width:84px">${label}</span><input type="range" data-d="${k}" min="${min}" max="${max}" step="${step}" value="${d[k]}" class="grow"/><span class="sub" style="width:56px;text-align:right" id="cbv-${k}">${fmt(d[k], 1)} ${unit}</span></div>`;
+    return `<h3>Registro con los modelos</h3>
+      <p class="sub">${this.mode === "pairModel" ? "<b>Hacé clic sobre el modelo.</b>" : this.mode === "pairCbct" ? "<b>Ahora el mismo punto sobre la superficie del CBCT.</b>" : "Marcá 3 o más puntos en común (cúspides, bordes incisales)."}</p>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="btn small ${this.mode === "pairModel" || this.mode === "pairCbct" ? "primary" : ""}" id="cb-pair">Marcar par de puntos</button>
+        <button class="btn small" id="cb-fit" ${this.pairs.length < 3 ? "disabled" : ""}>Calcular (${this.pairs.length})</button>
+        <button class="btn small" id="cb-icp">Afinar (ICP)</button>
+        <button class="btn small" id="cb-center">Centrar</button>
+        <button class="btn small" id="cb-clearpairs" ${this.pairs.length ? "" : "disabled"}>Borrar pares</button>
+      </div>
+      <div class="sub">${esc(this.regInfo)}</div>
+      ${slider("tx", "Mover X", -40, 40, 0.1, "mm")}${slider("ty", "Mover Y", -40, 40, 0.1, "mm")}${slider("tz", "Mover Z", -40, 40, 0.1, "mm")}
+      ${slider("rx", "Girar X", -180, 180, 0.5, "°")}${slider("ry", "Girar Y", -180, 180, 0.5, "°")}${slider("rz", "Girar Z", -180, 180, 0.5, "°")}`;
+  }
+
+  private screwsHtml(sel: ScrewState | null): string {
+    const chips = this.screws.map((s) => `<button class="chip ${s.id === this.selected ? "sel" : ""}" data-sid="${s.id}">${esc(s.name)}</button>`).join("");
+    let card = "";
+    if (sel) {
+      const a = this.analysis;
+      const row = (k: "tiltA" | "tiltB", label: string): string => `<div class="row"><span class="sub" style="width:92px">${label}</span><input type="range" data-t="${k}" min="-45" max="45" step="0.5" value="${sel[k]}" class="grow"/><span class="sub" style="width:44px;text-align:right" id="cbt-${k}">${fmt(sel[k], 1)}°</span></div>`;
+      card = `<h3>${esc(sel.name)} · ${fmt(sel.diameter, 1)} × ${fmt(sel.length, 0)} mm</h3>
+        <div class="row"><span class="grow sub">Medida</span><select id="cb-size">${SCREW_PRESETS.map((p) => `<option value="${p.id}" ${p.diameter === sel.diameter && p.length === sel.length ? "selected" : ""}>${fmt(p.diameter, 1)} × ${p.length} mm</option>`).join("")}</select></div>
+        ${row("tiltA", "Inclinación A")}${row("tiltB", "Inclinación B")}
+        <div class="row" style="flex-wrap:wrap"><button class="btn small" id="cb-reloc">Reubicar entrada</button><button class="btn small" id="cb-del">Quitar</button></div>
+        <div id="cb-an">${this.analysisHtml(a)}</div>
+        <details class="sub"><summary>Umbrales del análisis (HU)</summary>
+          ${([["bone", "Hueso desde"], ["cortical", "Cortical desde"], ["air", "Aire hasta"], ["dense", "Muy denso desde"]] as const).map(([k, l]) => `<div class="row"><span class="grow sub">${l}</span><input type="number" data-th="${k}" step="50" min="-1000" max="4000" value="${this.th[k]}" style="width:70px"/></div>`).join("")}
+          <div class="row"><button class="btn small" id="cb-th-reset">Valores típicos</button></div>
+          <p class="sub">Los HU de un CBCT varían entre equipos: ajustalos mirando un hueso conocido en los cortes.</p></details>`;
+    }
+    return `<h3>Microtornillos</h3>
+      <div class="row"><span class="grow sub">Medida nueva</span><select id="cb-preset">${SCREW_PRESETS.map((p) => `<option value="${p.id}" ${p.id === this.preset ? "selected" : ""}>${fmt(p.diameter, 1)} × ${p.length} mm</option>`).join("")}</select>
+        <button class="btn small ${this.mode === "screw" ? "primary" : ""}" id="cb-place">Colocar</button></div>
+      <p class="sub">${this.mode === "screw" || this.mode === "relocate" ? "<b>Hacé clic sobre el hueso en el visor 3D.</b>" : "Colocar: clic en el punto de entrada sobre la superficie 3D."}</p>
+      <div class="chips">${chips}</div>${card}
+      <div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn small" id="cb-csv" ${this.screws.length ? "" : "disabled"}>Exportar posiciones (CSV)</button>
+        <button class="btn small" id="cb-stl" ${this.screws.length ? "" : "disabled"}>Exportar tornillos (STL)</button></div>`;
+  }
+
+  private analysisHtml(a: ScrewAnalysis | null): string {
+    if (!a) return `<p class="sub"><button class="btn small" id="cb-an-go">Analizar recorrido</button></p>`;
+    return `<p class="sub">Cortical en la entrada: <b>${fmt(a.corticalMm)} mm</b> · densidad media: <b>${fmt(a.meanHU, 0)} HU</b><br>
+      Dentro de hueso: ${fmt(a.boneMm)} mm · en aire/cavidad: ${fmt(a.airMm)} mm<br>
+      Zona muy densa más cercana: ${a.denseDistance === null ? "ninguna a menos de 4 mm" : fmt(a.denseDistance) + " mm"}</p>
+      ${a.warnings.map((w) => `<p class="sub"><span class="tag warn">Aviso</span> ${esc(w)}</p>`).join("")}
+      <p class="sub"><button class="btn small" id="cb-an-go">Volver a analizar</button></p>`;
+  }
+
+  private bindLoad(): void {
+    const h = this.d.host;
+    const dir = h.querySelector<HTMLInputElement>("#cb-dir")!, fl = h.querySelector<HTMLInputElement>("#cb-fl")!;
+    h.querySelector("#cb-open")!.addEventListener("click", () => dir.click());
+    h.querySelector("#cb-files")!.addEventListener("click", () => fl.click());
+    for (const inp of [dir, fl]) inp.addEventListener("change", () => { const f = [...(inp.files ?? [])]; if (f.length) void this.loadFiles(f); });
+  }
+
+  private bindMain(): void {
+    const h = this.d.host;
+    const q = <T extends HTMLElement>(s: string): T | null => h.querySelector<T>(s);
+    q<HTMLInputElement>("#cb-thr")!.addEventListener("change", (e) => (this.isoThreshold = Number((e.target as HTMLInputElement).value) || 400));
+    q<HTMLInputElement>("#cb-op")!.addEventListener("input", (e) => {
+      this.isoOpacity = Number((e.target as HTMLInputElement).value);
+      if (this.iso) {
+        const m = this.iso.material as MeshPhongMaterial;
+        m.opacity = this.isoOpacity;
+        m.transparent = this.isoOpacity < 1;
+        m.depthWrite = this.isoOpacity >= 1;
+        m.needsUpdate = true;
+      }
+    });
+    q("#cb-surf")!.addEventListener("click", () => void this.buildSurface());
+    q<HTMLInputElement>("#cb-show")!.addEventListener("change", (e) => {
+      this.show3d = (e.target as HTMLInputElement).checked;
+      this.anchor.visible = this.show3d;
+    });
+    q<HTMLSelectElement>("#cb-win")!.addEventListener("change", (e) => {
+      this.win = (e.target as HTMLSelectElement).value;
+      this.drawAll();
+    });
+    for (const p of PLANES) {
+      const cv = q<HTMLCanvasElement>(`#cb-${p.id}`)!;
+      cv.addEventListener("click", (e) => {
+        if (!this.vol) return;
+        const r = cv.getBoundingClientRect();
+        const g = planeGeometry(this.vol, p.id);
+        const [i, j, k] = g.voxelAt(Math.round(((e.clientX - r.left) / r.width) * g.w - 0.5), Math.round(((e.clientY - r.top) / r.height) * g.h - 0.5), this.cursor);
+        this.cursor = [Math.max(0, Math.min(this.vol.nx - 1, i)), Math.max(0, Math.min(this.vol.ny - 1, j)), Math.max(0, Math.min(this.vol.nz - 1, k))];
+        this.drawAll();
+      });
+      cv.addEventListener("wheel", (e) => {
+        if (!this.vol) return;
+        e.preventDefault();
+        const ax = p.id === "axial" ? 2 : p.id === "coronal" ? 1 : 0;
+        const max = [this.vol.nx, this.vol.ny, this.vol.nz][ax] - 1;
+        this.cursor[ax] = Math.max(0, Math.min(max, this.cursor[ax] + (e.deltaY > 0 ? 1 : -1)));
+        this.drawAll();
+      }, { passive: false });
+    }
+    // registro
+    q("#cb-pair")!.addEventListener("click", () => this.setMode(this.mode === "idle" ? "pairModel" : "idle", this.mode === "idle" ? "Hacé clic sobre el modelo de escaneo (un punto fácil de reconocer)." : "Marcado cancelado."));
+    q("#cb-fit")!.addEventListener("click", () => this.computeFromPairs());
+    q("#cb-icp")!.addEventListener("click", () => this.refineIcp());
+    q("#cb-center")!.addEventListener("click", () => { this.centerOnModels(); this.applyReg(); this.regInfo = "CBCT centrado sobre los modelos (sin giro)."; this.d.rerender(); });
+    q("#cb-clearpairs")!.addEventListener("click", () => { this.pairs = []; this.pendingModel = null; this.refreshMarkers(); this.refreshModelMarkers(); this.d.rerender(); });
+    h.querySelectorAll<HTMLInputElement>("input[data-d]").forEach((inp) =>
+      inp.addEventListener("input", () => {
+        const k = inp.dataset.d as keyof Delta;
+        this.delta[k] = Number(inp.value);
+        const lab = h.querySelector<HTMLElement>(`#cbv-${k}`);
+        if (lab) lab.textContent = `${fmt(this.delta[k], 1)} ${k[0] === "t" ? "mm" : "°"}`;
+        this.applyReg();
+      }),
+    );
+    // tornillos
+    q<HTMLSelectElement>("#cb-preset")!.addEventListener("change", (e) => (this.preset = (e.target as HTMLSelectElement).value));
+    q("#cb-place")!.addEventListener("click", () => {
+      if (!this.iso) return this.msg("Primero generá la superficie 3D: ahí se hace clic para ubicar la entrada.");
+      this.setMode(this.mode === "screw" ? "idle" : "screw", "Hacé clic sobre el hueso en el visor 3D (punto de entrada).");
+    });
+    h.querySelectorAll<HTMLButtonElement>("[data-sid]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this.selected = Number(b.dataset.sid);
+        this.colorScrews();
+        const s = this.selectedScrew()!;
+        this.moveCursorTo(s.entry);
+        this.runAnalysis();
+        this.d.rerender();
+      }),
+    );
+    const s = this.selectedScrew();
+    if (s) {
+      h.querySelectorAll<HTMLInputElement>("input[data-t]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const k = inp.dataset.t as "tiltA" | "tiltB";
+          s[k] = Number(inp.value);
+          const lab = h.querySelector<HTMLElement>(`#cbt-${k}`);
+          if (lab) lab.textContent = `${fmt(s[k], 1)}°`;
+          this.refreshScrew(s);
+          this.colorScrews();
+          this.drawAll();
+        });
+        inp.addEventListener("change", () => { this.runAnalysis(); this.updateAnalysis(); });
+      });
+      q<HTMLSelectElement>("#cb-size")!.addEventListener("change", (e) => {
+        const p = SCREW_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
+        if (!p) return;
+        s.diameter = p.diameter;
+        s.length = p.length;
+        this.refreshScrew(s);
+        this.colorScrews();
+        this.analysis = null;
+        this.d.rerender();
+      });
+      q("#cb-reloc")!.addEventListener("click", () => this.setMode("relocate", "Hacé clic en la nueva entrada sobre la superficie 3D."));
+      q("#cb-del")!.addEventListener("click", () => {
+        const m = this.screwMeshes.get(s.id);
+        if (m) this.dropMesh(m);
+        this.screwMeshes.delete(s.id);
+        this.screws = this.screws.filter((x) => x.id !== s.id);
+        this.selected = this.screws[0]?.id ?? null;
+        this.colorScrews();
+        this.analysis = null;
+        this.d.rerender();
+      });
+      this.bindAnalysisButton();
+      h.querySelectorAll<HTMLInputElement>("input[data-th]").forEach((inp) =>
+        inp.addEventListener("change", () => {
+          const v = Number(inp.value);
+          if (Number.isFinite(v)) this.th[inp.dataset.th as keyof ScrewThresholds] = v;
+          this.runAnalysis();
+          this.updateAnalysis();
+        }),
+      );
+      q("#cb-th-reset")!.addEventListener("click", () => { this.th = { ...DEFAULT_THRESHOLDS }; this.runAnalysis(); this.d.rerender(); });
+    }
+    q("#cb-csv")?.addEventListener("click", () => void this.exportCsv());
+    q("#cb-stl")?.addEventListener("click", () => void this.exportStl());
+  }
+
+  private bindAnalysisButton(): void {
+    this.d.host.querySelector("#cb-an-go")?.addEventListener("click", () => { this.runAnalysis(); this.updateAnalysis(); });
+  }
+
+  private updateAnalysis(): void {
+    const el = this.d.host.querySelector<HTMLElement>("#cb-an");
+    if (el) el.innerHTML = this.analysisHtml(this.analysis);
+    this.bindAnalysisButton();
+  }
+
+  /** Tornillos con su análisis (si hay CBCT cargado) para el informe. */
+  reportData(): { name: string; size: string; entry: V3; tiltA: number; tiltB: number; analysis?: ScrewAnalysis }[] {
+    return this.screws.map((s) => ({
+      name: s.name,
+      size: `${fmt(s.diameter, 1)} × ${fmt(s.length, 0)} mm`,
+      entry: this.toModel(s.entry),
+      tiltA: s.tiltA,
+      tiltB: s.tiltB,
+      analysis: this.vol ? analyzeScrew(this.vol, s, this.th) : undefined,
+    }));
+  }
+
+  // ---------- exportación ----------
+
+  private async exportCsv(): Promise<void> {
+    const lines = ["Nombre;Diámetro (mm);Largo (mm);Entrada X;Entrada Y;Entrada Z;Punta X;Punta Y;Punta Z;Inclinación A (°);Inclinación B (°)", "# Coordenadas en el sistema de los modelos (ya aplicado el registro con el CBCT)"];
+    for (const s of this.screws) {
+      const e = this.toModel(s.entry), t = this.toModel(screwTip(s));
+      lines.push([s.name, s.diameter, s.length, ...e.map((x) => x.toFixed(2)), ...t.map((x) => x.toFixed(2)), s.tiltA, s.tiltB].join(";").replace(/\./g, ","));
+    }
+    const res = await this.d.save("microtornillos.csv", new TextEncoder().encode("\uFEFF" + lines.join("\r\n") + "\r\n"), "Tabla CSV", ".csv", "text/csv");
+    this.msg(res === "cancelled" ? "Guardado cancelado." : "Posiciones guardadas.");
+  }
+
+  private async exportStl(): Promise<void> {
+    const m = this.regMatrix();
+    const meshes = this.screws.map((s) => {
+      const g = screwGeometry(s);
+      const v = new Vector3();
+      const pos: number[] = [];
+      for (let i = 0; i < g.positions.length; i += 3) { v.set(g.positions[i], g.positions[i + 1], g.positions[i + 2]).applyMatrix4(m); pos.push(v.x, v.y, v.z); }
+      return { positions: pos, index: g.index };
+    });
+    const res = await this.d.save("microtornillos.stl", toBinaryStl(meshes, "DoryCast microtornillos"), "Modelo STL", ".stl", "model/stl");
+    this.msg(res === "cancelled" ? "Guardado cancelado." : `${meshes.length} microtornillo(s) guardados (coordenadas de los modelos).`);
+  }
+}
