@@ -40,6 +40,14 @@ Todo bajo `body.android` / `isAndroid()`; el escritorio no cambia.
   Sin nada abierto avisa «Tocá Atrás otra vez para salir» y sale al segundo toque (2,5 s).
 - **Pendiente:** probar todo en un teléfono real (la mira y el Atrás se probaron solo con emulación y pruebas unitarias).
 
+## Error «The requested file could not be read…» al abrir archivos
+
+Es el `NotReadableError` del WebView: el selector de Android entrega el archivo como `content://` y a veces no deja leerlo
+(archivos de Drive/WhatsApp/«Recientes», o permiso temporal perdido). `src/ui/readFile.ts` (`readFileBytes`) prueba
+`arrayBuffer()`, `FileReader` y `Response`, reintenta y, si no hay caso, explica que hay que copiar los archivos a
+**Descargas** y elegirlos desde ahí. Lo usan modelos, casos `.dory`, CBCT y bracket propio. En el CBCT un archivo ilegible ya
+no aborta todo: se cuenta como salteado y se muestra su error si no alcanzan los cortes.
+
 ## Guardar archivos en Android
 
 El WebView no descarga archivos creados en memoria y el selector de archivos de Tauri escribe 0 bytes con `content://`.

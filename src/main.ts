@@ -47,6 +47,7 @@ import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from ".
 import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
 import { createBackHandler } from "./ui/backButton";
+import { readFileBytes } from "./ui/readFile";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import { showWelcome, welcomeDone } from "./ui/welcome";
 import { mountViewCube } from "./ui/viewCube";
@@ -748,7 +749,7 @@ function showShortcuts(): void {
 async function openFile(file: File, forced?: Arch): Promise<void> {
   try {
     status(`Abriendo ${file.name}…`);
-    const buf = await file.arrayBuffer();
+    const buf = await readFileBytes(file);
     if (file.name.toLowerCase().endsWith(CASE_EXTENSION)) {
       await openCase(new Uint8Array(buf));
       return;

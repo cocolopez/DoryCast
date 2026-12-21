@@ -11,6 +11,7 @@ import { toBinaryStl } from "../export/stl";
 import { DEFAULT_TRAY, TrayOptions, TrayResult, buildTray } from "../idb/tray";
 import { guideHtml, bindGuide } from "./guide";
 import { toothName } from "./tools";
+import { readFileBytes } from "./readFile";
 
 export interface IdbDeps {
   host: HTMLElement;
@@ -356,7 +357,7 @@ export class IdbController {
     cbFile.addEventListener("change", async () => {
       const f = cbFile.files?.[0];
       if (!f) return;
-      const mesh = parseStlMesh(await f.arrayBuffer());
+      const mesh = parseStlMesh(await readFileBytes(f));
       if (!mesh) return this.out("No pude leer ese STL (¿está vacío o dañado?).");
       this.customSrc = { name: f.name.replace(/\.stl$/i, ""), mesh, o: { rx: 0, ry: 0, rz: 0 } };
       this.applyCustom(s);

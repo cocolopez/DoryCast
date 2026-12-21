@@ -18,6 +18,7 @@ import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refine
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 import { clickSlop, isAndroid } from "./chrome";
+import { readFileBytes } from "./readFile";
 
 export interface CbctDeps {
   host: HTMLElement;
@@ -174,9 +175,9 @@ export class CbctController {
           this.msg(`Leyendo cortes… ${n} de ${files.length}`);
           await new Promise((r) => setTimeout(r, 0));
         }
-        const buf = await f.arrayBuffer();
-        if (!looksLikeDicom(buf)) { skipped++; continue; }
         try {
+          const buf = await readFileBytes(f);
+          if (!looksLikeDicom(buf)) { skipped++; continue; }
           slices.push(...parseDicomFrames(buf, f.name));
         } catch (e) {
           if (!firstError) firstError = (e as Error).message;
