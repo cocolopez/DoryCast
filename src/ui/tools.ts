@@ -1,6 +1,6 @@
 // Herramientas de DoryCast y los íconos de la interfaz (trazo simple, minimalista).
 
-export type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "setup" | "articulador" | "cementado";
+export type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "setup" | "articulador" | "cementado" | "cbct";
 
 export const ICONS: Record<string, string> = {
   modelos: "M12 3 3 8v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8",
@@ -13,6 +13,7 @@ export const ICONS: Record<string, string> = {
     "M7 4c-2 0-3 2-3 4 0 3 2 4 2 8 0 2 1 4 2 4s1-3 2-3 2 3 3 3 2-2 2-4c0-4 3-5 3-8 0-2-1-4-3-4-2 0-3 1-5 1S9 4 7 4z",
   setup: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3",
   cementado: "M4 8h16v8H4z M9 8v8 M15 8v8",
+  cbct: "M4 7V4h3 M17 4h3v3 M20 17v3h-3 M7 20H4v-3 M12 8v8 M8 12h8",
   tornillo: "M12 3v14 M9 6h6 M9 9h6 M9 12h6 M12 17l-2 4h4z",
   articulador: "M4 9c4-4 12-4 16 0 M4 15c4 4 12 4 16 0",
   // Controles de la ventana y del visor
@@ -41,11 +42,11 @@ export const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "setup", label: "Setup", icon: "setup" },
   { id: "articulador", label: "Articulador", icon: "articulador" },
   { id: "cementado", label: "Cementado", icon: "cementado" },
+  { id: "cbct", label: "CBCT", icon: "cbct" },
 ];
 
-export const SOON = [
-  { label: "Micro-tornillos", icon: "tornillo" },
-];
+/** Herramientas anunciadas que todavía no existen (hoy no queda ninguna). */
+export const SOON: { label: string; icon: string }[] = [];
 
 export const toolLabel = (t: Tool): string => TOOLS.find((x) => x.id === t)!.label;
 

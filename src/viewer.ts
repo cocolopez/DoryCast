@@ -94,6 +94,9 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
+    // Modelos pesados: mientras se gira o se hace zoom se baja la resolución de dibujo y al soltar se restaura (más fluidez en GPU modestas).
+    this.controls.addEventListener("start", () => this.setInteracting(true));
+    this.controls.addEventListener("end", () => this.setInteracting(false));
 
     this.scene.add(new AmbientLight(0xffffff, 0.75));
     const key = new DirectionalLight(0xffffff, 1.1);
@@ -129,6 +132,24 @@ export class Viewer {
   }
 
   // ---------- modelos ----------
+
+  /** Triángulos de todos los modelos cargados. */
+  totalTriangles(): number {
+    let n = 0;
+    for (const m of Object.values(this.meshes)) if (m) n += (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3;
+    return n;
+  }
+
+  /** Por encima de este número de triángulos se baja la resolución mientras se interactúa. */
+  static readonly HEAVY_TRIANGLES = 600_000;
+  private restoreTimer = 0;
+
+  private setInteracting(on: boolean): void {
+    const full = Math.min(window.devicePixelRatio, 2);
+    window.clearTimeout(this.restoreTimer);
+    if (on && full > 1 && this.totalTriangles() > Viewer.HEAVY_TRIANGLES) this.renderer.setPixelRatio(1);
+    else if (!on) this.restoreTimer = window.setTimeout(() => this.renderer.setPixelRatio(full), 250);
+  }
 
   setModel(arch: Arch, geometry: BufferGeometry, hasColors: boolean): void {
     this.removeModel(arch);
@@ -467,6 +488,47 @@ export class Viewer {
     for (const f of this.beforeRender) f();
     this.renderer.render(this.scene, this.camera);
   };
+
+  /** Varias capturas, una por vista; "actual" usa la cámara tal como está. Al terminar restaura la cámara. */
+  captureViews(views: (ViewName | "actual")[], maxW = 800): { label: string; jpeg: Uint8Array; w: number; h: number }[] {
+    const pos = this.camera.position.clone(), target = this.controls.target.clone(), up = this.camera.up.clone();
+    const LABEL: Record<string, string> = { actual: "Vista actual", frontal: "Frontal", derecha: "Derecha", izquierda: "Izquierda", oclusalSup: "Oclusal superior", oclusalInf: "Oclusal inferior", posterior: "Posterior" };
+    const out: { label: string; jpeg: Uint8Array; w: number; h: number }[] = [];
+    try {
+      for (const v of views) {
+        if (v !== "actual") this.setView(v);
+        const sh = this.snapshot(maxW);
+        if (sh) out.push({ label: LABEL[v] ?? v, ...sh });
+      }
+    } finally {
+      this.camera.position.copy(pos);
+      this.camera.up.copy(up);
+      this.controls.target.copy(target);
+      this.controls.update();
+    }
+    return out;
+  }
+
+  /** Captura del visor como JPEG (para el informe). Se reduce a `maxW` px de ancho. */
+  snapshot(maxW = 1000): { jpeg: Uint8Array; w: number; h: number } | null {
+    this.controls.update();
+    this.applyPoses();
+    for (const f of this.beforeRender) f();
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    const k = Math.min(1, maxW / src.width);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(src.width * k));
+    c.height = Math.max(1, Math.round(src.height * k));
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", 0.88);
+    const bin = atob(url.slice(url.indexOf(",") + 1));
+    return { jpeg: Uint8Array.from(bin, (ch) => ch.charCodeAt(0)), w: c.width, h: c.height };
+  }
 
   dispose(): void {
     cancelAnimationFrame(this.frame);

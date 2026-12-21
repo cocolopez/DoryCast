@@ -367,3 +367,12 @@ body.picking .bubble { opacity: .55; }
 .mv-grid { display: grid; gap: 6px; margin-top: 8px; }
 .mv-n { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
 .mv-n input { width: 70px; }
+
+/* CBCT: cuadrícula de cortes */
+.cbgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 6px 0; }
+.cbcv { width: 100%; height: auto; max-width: 156px; background: #000; border-radius: 6px; display: block; image-rendering: auto; cursor: crosshair; }
+
+/* Ayuda de atajos */
+.shortcuts { border-collapse: collapse; font-size: 13px; text-align: left; }
+.shortcuts td { padding: 4px 10px 4px 0; vertical-align: top; }
+kbd { background: var(--bg-soft, #eef3ff); border: 1px solid var(--line, #cdd7ee); border-radius: 5px; padding: 1px 6px; font: 12px ui-monospace, monospace; white-space: nowrap; }

@@ -7,6 +7,7 @@
 
 import { saveFile } from "./ui/saveFile";
 import { ArticulatorController } from "./ui/articulatorPanel";
+import { CbctController } from "./ui/cbctPanel";
 import { IdbController } from "./ui/idbPanel";
 import "./style.css";
 import { Color } from "three";
@@ -47,6 +48,11 @@ import * as chrome from "./ui/chrome";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
+import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
+import { buildCaseReport } from "./report/caseReport";
+import type { ReportData } from "./report/caseReport";
+import { computeFrames, stageCountFor } from "./analysis/setup";
+import type { RootInput } from "./cbct/roots";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
@@ -125,6 +131,7 @@ $("#app").innerHTML = `
     <button class="btn" id="open-lower">Abrir inferior</button>
     <button class="btn" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
     <button class="btn" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
+    <button class="btn" id="report" title="Informe del caso en PDF (Ctrl+P)">Informe (PDF)</button>
     <div class="spacer" data-tauri-drag-region></div>
     <div class="menu-wrap">
       <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
@@ -147,7 +154,7 @@ $("#app").innerHTML = `
   <div class="body" id="body">
     <nav class="rail" id="rail">
       ${TOOLS.map((t) => `<button data-tool="${t.id}" title="${t.label}">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
-      <div class="sep">Pronto</div>
+      ${SOON.length ? `<div class="sep">Pronto</div>` : ""}
       ${SOON.map((t) => `<button disabled title="${t.label} (próxima etapa)">${icon(t.icon)}<span>${t.label}</span></button>`).join("")}
     </nav>
     <aside class="panel" id="panel"><div id="panel-body"></div></aside>
@@ -220,6 +227,7 @@ function selectTool(tool: Tool): void {
   const wasSetup = state.tool === "setup";
   const wasArt = state.tool === "articulador";
   const wasIdb = state.tool === "cementado";
+  const wasCbct = state.tool === "cbct";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
   if (wasArt && tool !== "articulador") articulator.leave();
@@ -227,6 +235,8 @@ function selectTool(tool: Tool): void {
   if (wasIdb && tool !== "cementado") idb.leave();
   if (tool === "articulador") articulator.enter();
   if (tool === "cementado") idb.enter();
+  if (wasCbct && tool !== "cbct") cbct.leave();
+  if (tool === "cbct") cbct.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -348,6 +358,28 @@ const idb = new IdbController({
   save: saveFile,
 });
 
+const cbct = new CbctController({
+  host: hosts.cbct,
+  viewer,
+  roots: () => {
+    const out: RootInput[] = [];
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const seg = state.seg[a];
+      if (!seg || seg.metrics.length === 0) continue;
+      const order = orderOf(a);
+      const present = order.filter((f) => seg.metrics.some((m) => m.fdi === f));
+      const frames = computeFrames(present.map((f) => ({ fdi: f, centroid: seg.metrics.find((m) => m.fdi === f)!.centroid })), seg.up);
+      for (const m of seg.metrics) {
+        const fr = frames.get(m.fdi);
+        if (fr) out.push({ fdi: m.fdi, pivot: m.centroid, apical: [-fr.v[0], -fr.v[1], -fr.v[2]], width: m.width });
+      }
+    }
+    return out;
+  },
+  status,
+  rerender: renderPanel,
+  save: saveFile,
+});
 
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
@@ -452,6 +484,24 @@ $("#pick-done").addEventListener("click", () => {
   if (pick && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
 });
 window.addEventListener("keydown", (e) => {
+  const el = e.target as HTMLElement | null;
+  const act = resolveShortcut({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target: el?.tagName, editable: !!el?.isContentEditable });
+  if (act && !e.repeat) {
+    if (act.kind === "tool") {
+      const t = TOOLS[act.index];
+      if (t) selectTool(t.id);
+    } else if (act.kind === "view") viewer.setView(act.view);
+    else if (act.kind === "show") setShow(state.show === "both" ? "upper" : state.show === "upper" ? "lower" : "both");
+    else if (act.kind === "theme") toggleTheme();
+    else if (act.kind === "report") {
+      e.preventDefault();
+      void saveReport();
+    } else if (act.kind === "help") {
+      e.preventDefault();
+      showShortcuts();
+    }
+    return;
+  }
   if (e.key === "Escape") {
     cancelPick();
     setup?.cancel();
@@ -477,6 +527,171 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- informe en PDF ----------
+
+function collectReport(): ReportData {
+  const name = (["upper", "lower"] as Arch[]).map((a) => state.models[a]?.name).find(Boolean) ?? "Caso sin nombre";
+  const archName = (a: Arch): string => (a === "upper" ? "Superior" : "Inferior");
+  const data: ReportData = {
+    title: name.replace(/\.[^.]+$/, ""),
+    date: new Date().toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    models: (["upper", "lower"] as Arch[]).filter((a) => state.models[a]).map((a) => ({ arch: archName(a), name: state.models[a]!.name, triangles: state.models[a]!.triangles })),
+  };
+  const widths = (["upper", "lower"] as Arch[])
+    .map((a) => ({ arch: archName(a), rows: orderOf(a).filter((t) => state.widths[t] !== undefined).map((t) => ({ fdi: t, width: state.widths[t]! })) }))
+    .filter((w) => w.rows.length);
+  if (widths.length) data.widths = widths;
+  const b = computeBolton(state.widths);
+  if (b.anterior || b.overall) data.bolton = b;
+  if (state.occlusion) data.occlusion = state.occlusion;
+  if (state.spee !== null) data.spee = state.spee;
+  const arcs = (["upper", "lower"] as Arch[]).filter((a) => state.arcLength[a] !== undefined).map((a) => ({ arch: archName(a), mm: state.arcLength[a]! }));
+  if (arcs.length) data.arcLength = arcs;
+  const sv = setup?.exportState();
+  if (sv) {
+    const out: NonNullable<ReportData["setup"]> = [];
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const st = sv.arches[a];
+      if (!st) continue;
+      const moves = Object.entries(st.moves)
+        .filter(([, m]) => Object.values(m).some((v) => Math.abs(v) > 1e-6))
+        .map(([f, m]) => ({ fdi: Number(f), mesial: m.mesial, buccal: m.buccal, extrusion: m.extrusion, rotation: m.rotation, angulation: m.angulation, torque: m.torque }))
+        .sort((x, y) => x.fdi - y.fdi);
+      if (moves.length || st.features.length) out.push({ arch: archName(a), stages: st.stageOverride ?? stageCountFor(st.moves, sv.limits), features: st.features.length, moves });
+    }
+    if (out.length) data.setup = out;
+  }
+  const br = idb.reportData();
+  if (br.length) data.brackets = br;
+  const sc = cbct.reportData();
+  if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
+  return data;
+}
+
+const REPORT_VIEWS: [ViewName | "actual", string][] = [
+  ["actual", "Vista actual"], ["frontal", "Frontal"], ["derecha", "Derecha"], ["izquierda", "Izquierda"], ["oclusalSup", "Oclusal superior"], ["oclusalInf", "Oclusal inferior"],
+];
+const PRO_KEY = "dorycast.profesional";
+const LOGO_KEY = "dorycast.logo";
+
+/** Convierte una imagen (PNG/JPG/etc., dataURL) a JPEG con fondo blanco, de hasta 400 px de ancho. */
+function logoToJpeg(src: string): Promise<{ dataUrl: string; w: number; h: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 400 / img.width, 200 / img.height);
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      resolve({ dataUrl: c.toDataURL("image/jpeg", 0.9), w: c.width, h: c.height });
+    };
+    img.onerror = () => reject(new Error("no se pudo leer la imagen"));
+    img.src = src;
+  });
+}
+const dataUrlToBytes = (u: string): Uint8Array => Uint8Array.from(atob(u.split(",")[1]), (ch) => ch.charCodeAt(0));
+
+/** Pide los datos del informe (paciente, profesional, observaciones y vistas). El paciente no se guarda en ningún lado. */
+function askReportOptions(): Promise<{ patient: NonNullable<ReportData["patient"]>; views: (ViewName | "actual")[]; logo: ReportData["logo"] } | null> {
+  return new Promise((resolve) => {
+    let pro = "";
+    let logo: { dataUrl: string; w: number; h: number } | null = null;
+    try {
+      pro = localStorage.getItem(PRO_KEY) ?? "";
+      const l = localStorage.getItem(LOGO_KEY);
+      if (l) logo = JSON.parse(l);
+    } catch { /* sin almacenamiento */ }
+    const modal = document.createElement("div");
+    modal.className = "modal";
+    modal.innerHTML = `<div class="box" style="text-align:left;max-width:420px"><h3 style="margin-top:0">Informe del caso</h3>
+      <label class="sub">Paciente (opcional)</label><input type="text" id="rp-name" style="width:100%"/>
+      <label class="sub">Documento / historia clínica (opcional)</label><input type="text" id="rp-id" style="width:100%"/>
+      <label class="sub">Profesional / consultorio (se recuerda)</label><input type="text" id="rp-pro" style="width:100%" value="${esc(pro)}"/>
+      <label class="sub">Observaciones</label><textarea id="rp-notes" rows="3" style="width:100%"></textarea>
+      <div class="sub" style="margin-top:6px">Logo del consultorio (opcional, se recuerda)</div>
+      <div class="row"><input type="file" id="rp-logo" accept="image/*" style="max-width:230px"/> <img id="rp-logo-img" alt="" style="max-height:28px;display:none"/> <button class="btn small" id="rp-logo-del" style="display:none">Quitar</button></div>
+      <div class="sub" style="margin-top:6px">Vistas del visor 3D a incluir</div>
+      <div id="rp-views">${REPORT_VIEWS.map(([v, l], i) => `<label class="chk" style="display:inline-block;margin-right:10px"><input type="checkbox" value="${v}" ${i === 0 ? "checked" : ""}/> ${l}</label>`).join("")}</div>
+      <p class="sub">Los datos del paciente van solo en el PDF: DoryCast no los guarda.</p>
+      <div style="text-align:right;margin-top:8px"><button class="btn" id="rp-cancel">Cancelar</button> <button class="btn primary" id="rp-ok">Generar PDF</button></div></div>`;
+    const done = (r: Awaited<ReturnType<typeof askReportOptions>>): void => { modal.remove(); resolve(r); };
+    const showLogo = (): void => {
+      const im = modal.querySelector<HTMLImageElement>("#rp-logo-img")!;
+      im.style.display = logo ? "" : "none";
+      if (logo) im.src = logo.dataUrl;
+      modal.querySelector<HTMLElement>("#rp-logo-del")!.style.display = logo ? "" : "none";
+    };
+    showLogo();
+    modal.querySelector("#rp-logo")!.addEventListener("change", async (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      try {
+        const url = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error("no se pudo leer el archivo")); r.readAsDataURL(f); });
+        logo = await logoToJpeg(url);
+        try { localStorage.setItem(LOGO_KEY, JSON.stringify(logo)); } catch { /* sin almacenamiento */ }
+      } catch (err) { status(`Logo: ${(err as Error).message}`); }
+      showLogo();
+    });
+    modal.querySelector("#rp-logo-del")!.addEventListener("click", () => {
+      logo = null;
+      try { localStorage.removeItem(LOGO_KEY); } catch { /* sin almacenamiento */ }
+      showLogo();
+    });
+    modal.addEventListener("click", (e) => { if (e.target === modal || (e.target as HTMLElement).id === "rp-cancel") done(null); });
+    modal.querySelector("#rp-ok")!.addEventListener("click", () => {
+      const v = (id: string): string => (modal.querySelector<HTMLInputElement>(id)!.value ?? "").trim();
+      const views = [...modal.querySelectorAll<HTMLInputElement>("#rp-views input:checked")].map((c) => c.value as ViewName | "actual");
+      try { localStorage.setItem(PRO_KEY, v("#rp-pro")); } catch { /* sin almacenamiento */ }
+      done({ patient: { name: v("#rp-name"), id: v("#rp-id"), professional: v("#rp-pro"), notes: v("#rp-notes") }, views: views.length ? views : ["actual"], logo: logo ? { jpeg: dataUrlToBytes(logo.dataUrl), w: logo.w, h: logo.h } : undefined });
+    });
+    document.body.appendChild(modal);
+    modal.querySelector<HTMLInputElement>("#rp-name")!.focus();
+  });
+}
+
+async function saveReport(): Promise<void> {
+  if (!(["upper", "lower"] as Arch[]).some((a) => state.models[a])) {
+    status("No hay nada para informar: abrí un modelo primero.");
+    return;
+  }
+  if (document.querySelector("#rp-ok")) return;
+  const opt = await askReportOptions();
+  if (!opt) return;
+  try {
+    status("Armando el informe…");
+    const data = collectReport();
+    data.patient = opt.patient;
+    data.logo = opt.logo;
+    data.screenshots = viewer.captureViews(opt.views);
+    const bytes = buildCaseReport(data);
+    const base = (opt.patient.name || data.title).replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "caso";
+    const res = await saveFile(`Informe ${base}.pdf`, bytes, "Documento PDF", ".pdf", "application/pdf");
+    status(res === "cancelled" ? "Informe cancelado." : "Informe guardado.");
+  } catch (e) {
+    status(`No se pudo armar el informe: ${(e as Error).message}`);
+  }
+}
+
+// ---------- ayuda de atajos ----------
+
+function showShortcuts(): void {
+  if (document.querySelector("#shortcuts-modal")) return;
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.id = "shortcuts-modal";
+  modal.innerHTML = `<div class="box"><h3 style="margin-top:0">Atajos de teclado</h3>
+    <table class="shortcuts">${SHORTCUT_HELP.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table>
+    <button class="btn primary" id="close-shortcuts" style="margin-top:10px">Cerrar</button></div>`;
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal || (e.target as HTMLElement).id === "close-shortcuts") modal.remove();
+  });
+  document.body.appendChild(modal);
+}
+
 // ---------- carga de modelos ----------
 
 async function openFile(file: File, forced?: Arch): Promise<void> {
@@ -501,6 +716,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     viewer.setModel(arch, model.geometry, model.hasColors);
     articulator.reset();
     idb.reset();
+    cbct.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -550,6 +766,8 @@ interface CaseData {
   widths: Widths;
   setup: ReturnType<SetupController["exportState"]>;
   idb?: ReturnType<IdbController["exportState"]>;
+  cbct?: ReturnType<CbctController["exportState"]>;
+  idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
 async function saveCase(): Promise<void> {
@@ -568,6 +786,8 @@ async function saveCase(): Promise<void> {
       widths: state.widths,
       setup: setup!.exportState(),
       idb: idb.exportState(),
+      cbct: cbct.exportState(),
+      idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
     for (const a of arches) {
@@ -630,7 +850,9 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   if (segmented) state.segArch = segmented;
   if (data.widths) state.widths = { ...state.widths, ...data.widths };
   setup?.importState(data.setup);
+  idb.importCustom(data.idbCustom);
   idb.importState(data.idb);
+  cbct.importState(data.cbct);
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -638,6 +860,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
 }
 
 $("#save-case").addEventListener("click", () => void saveCase());
+$("#report").addEventListener("click", () => void saveReport());
 $("#open-case").addEventListener("click", () => {
   caseInput.click();
 });
@@ -719,6 +942,9 @@ function renderPanel(): void {
       break;
     case "cementado":
       idb.render();
+      break;
+    case "cbct":
+      cbct.render();
       break;
   }
   if (scroller) scroller.scrollTop = scrollTops[state.tool] ?? 0;
@@ -1367,6 +1593,7 @@ $("#about").addEventListener("click", () => {
   modal.innerHTML = `<div class="box"><img class="lockup" src="./logo-completo.png" alt="DoryCast"/>
     <p>Versión ${APP_VERSION}</p>
     <p><b>Creado por ${esc(AUTHOR)}</b>${CONTACT_EMAIL ? `<br/>${esc(CONTACT_EMAIL)}` : ""}</p>
+    <p style="font-size:12px">Atajos de teclado: tocá <b>?</b> o F1.</p>
     <p style="font-size:12px"><b>${DISCLAIMER_TITLE}.</b> ${DISCLAIMER_TEXT}</p>
     <button class="btn primary" id="close-about">Cerrar</button></div>`;
   modal.addEventListener("click", (e) => {

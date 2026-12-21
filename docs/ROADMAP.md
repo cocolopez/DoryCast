@@ -12,8 +12,8 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 5 | **Exportación para impresión 3D**: modelos con base/zocalado, ahuecado, etiquetado, STL por etapa | ✅ (ver `ETAPA5.md`) |
 | 6 | **Articulador virtual**: movimientos mandibulares y mapa de contactos oclusales | ✅ (ver `ETAPA6.md`) |
 | 7 | **Cementado indirecto**: posicionamiento virtual de brackets (librería de marcas) y guías de transferencia imprimibles | ✅ primera versión (brackets genéricos) |
-| 8 | **CBCT** (DICOM): superposición con los modelos, raíces, planificación de microtornillos/TADs y guías quirúrgicas | ⏳ |
-| 9 | Pulido: ~~guardar/abrir caso (`.dory`)~~ (hecho en la Etapa 3), informe en PDF, atajos, rendimiento con modelos pesados | ⏳ |
+| 8 | **CBCT** (DICOM): superposición con los modelos, planificación de microtornillos/TADs (sin segmentar raíces ni guía quirúrgica) | ✅ primera versión (ver `ETAPA8.md`) |
+| 9 | Pulido: ~~guardar/abrir caso (`.dory`)~~ (hecho en la Etapa 3), informe en PDF, atajos, rendimiento con modelos pesados | ✅ primera versión (ver `ETAPA9.md`) |
 
 ## Mapa del pedido original
 

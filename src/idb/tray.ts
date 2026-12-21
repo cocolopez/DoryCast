@@ -31,9 +31,39 @@ export interface TrayOptions {
   coverage: "vestibular" | "completa";
   /** Holgura del bolsillo de cada bracket (mm). */
   pocket: number;
+  /** "unica": una sola bandeja; "tres": anterior (3-3) y posterior derecho e izquierdo por separado (piezas independientes). */
+  segments: "unica" | "tres";
+  /** Agrega una asa de agarre (cilindro redondeado) por pieza, sobre el borde oclusal/incisal. */
+  handles?: boolean;
+  /** Largo del asa (mm); por defecto 10. */
+  handleLength?: number;
+  /** Abre una ventana circular sobre cada bracket (para ver y curar el adhesivo y sacar excesos). */
+  windows?: boolean;
 }
 
-export const DEFAULT_TRAY: TrayOptions = { thickness: 1.2, clearance: 0.1, voxel: 0.3, coverage: "vestibular", pocket: 0.1 };
+/** Radio de las asas (mm) y largo (mm). */
+export const HANDLE_RADIUS = 2.2, HANDLE_LENGTH = 10;
+/** Radio de las ventanas sobre los brackets (mm). */
+export const WINDOW_RADIUS = 1.3;
+
+/** Diente donde va el asa de una pieza: el incisivo central si hay dientes anteriores; si no, el del medio. */
+export function handleTooth(teeth: number[]): number | null {
+  if (!teeth.length) return null;
+  const ant = teeth.filter((f) => f % 10 <= 3).sort((a, b) => (a % 10) - (b % 10) || a - b);
+  if (ant.length) return ant[0];
+  const sorted = [...teeth].sort((a, b) => (a % 10) - (b % 10) || a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+interface Capsule { a: Vec3; b: Vec3; r: number }
+const distSeg = (p: Vec3, c: Capsule): number => {
+  const ab: Vec3 = [c.b[0] - c.a[0], c.b[1] - c.a[1], c.b[2] - c.a[2]];
+  const ap: Vec3 = [p[0] - c.a[0], p[1] - c.a[1], p[2] - c.a[2]];
+  const t = Math.max(0, Math.min(1, dot(ap, ab) / dot(ab, ab)));
+  return Math.hypot(ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]);
+};
+
+export const DEFAULT_TRAY: TrayOptions = { thickness: 1.2, clearance: 0.1, voxel: 0.3, coverage: "vestibular", pocket: 0.1, segments: "unica", handles: false, windows: false };
 
 export interface TrayStats {
   triangles: number;
@@ -42,6 +72,8 @@ export interface TrayStats {
   openEdges: number;
   voxel: number;
   seconds: number;
+  /** Piezas independientes (1 si es una sola bandeja). */
+  pieces?: number;
 }
 
 export interface TrayResult {
@@ -105,11 +137,60 @@ function signed(bvh: MeshBVH, pos: ArrayLike<number>, idx: ArrayLike<number>, in
   return { d: side < 0 ? -hit.distance : hit.distance, face: f, point: hit.point };
 }
 
+/** Dientes de cada segmento: anterior (tipos 1–3) y posteriores derecho (cuadrantes 1 y 4) e izquierdo (2 y 3). */
+export function traySegments(teeth: number[]): number[][] {
+  const ant = teeth.filter((f) => f % 10 <= 3);
+  const right = teeth.filter((f) => f % 10 > 3 && [1, 4].includes(Math.floor(f / 10)));
+  const left = teeth.filter((f) => f % 10 > 3 && [2, 3].includes(Math.floor(f / 10)));
+  return [ant, right, left].filter((g) => g.length > 0);
+}
+
 export async function buildTray(
   arch: IdbArch,
-  brackets: BracketMesh[],
+  brackets: { fdi: number; mesh: BracketMesh }[],
   opt: TrayOptions = DEFAULT_TRAY,
   onProgress?: (fraction: number, message: string) => void,
+): Promise<TrayResult | null> {
+  if (opt.segments !== "tres") return buildTrayCore(arch, brackets.map((b) => b.mesh), opt, onProgress, undefined, brackets.map((b) => b.fdi));
+  const t0 = performance.now();
+  const groups = traySegments([...arch.frames.keys()]);
+  const parts: TrayResult[] = [];
+  for (let g = 0; g < groups.length; g++) {
+    const set = new Set(groups[g]);
+    const sel = brackets.filter((b) => set.has(b.fdi));
+    const r = await buildTrayCore(arch, sel.map((b) => b.mesh), opt, (f, m) => onProgress?.((g + f) / groups.length, `${m} (segmento ${g + 1} de ${groups.length})`), set, sel.map((b) => b.fdi));
+    if (r) parts.push(r);
+  }
+  if (!parts.length) return null;
+  const positions: number[] = [], index: number[] = [];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const r of parts) {
+    const off = positions.length / 3;
+    for (const v of r.positions) positions.push(v);
+    for (const t of r.index) index.push(t + off);
+  }
+  for (let i = 0; i < positions.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], positions[i + k]); hi[k] = Math.max(hi[k], positions[i + k]); }
+  return {
+    positions, index,
+    stats: {
+      triangles: index.length / 3,
+      volume: parts.reduce((a, r) => a + r.stats.volume, 0),
+      size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]],
+      openEdges: parts.reduce((a, r) => a + r.stats.openEdges, 0),
+      voxel: parts[0].stats.voxel,
+      seconds: (performance.now() - t0) / 1000,
+      pieces: parts.length,
+    },
+  };
+}
+
+async function buildTrayCore(
+  arch: IdbArch,
+  brackets: BracketMesh[],
+  opt: TrayOptions,
+  onProgress?: (fraction: number, message: string) => void,
+  onlyTeeth?: Set<number>,
+  fdis: number[] = [],
 ): Promise<TrayResult | null> {
   const t0 = performance.now();
   const T = opt.thickness, c = opt.clearance, pk = opt.pocket;
@@ -119,7 +200,7 @@ export async function buildTray(
   for (const f of arch.frames.keys()) tips.set(f, toothTip(arch, f) ?? -Infinity);
   const accept = (label: number, p: Vec3): boolean => {
     const fr = arch.frames.get(label);
-    if (!fr) return false;
+    if (!fr || (onlyTeeth && !onlyTeeth.has(label))) return false;
     if (opt.coverage === "completa") return true;
     return dot(sub(p, fr.pivot), fr.b) > -0.5 || dot(p, fr.v) > (tips.get(label) ?? 0) - 2.5;
   };
@@ -139,6 +220,35 @@ export async function buildTray(
   if (seeds.length === 0) return null;
   for (const b of brackets) for (let i = 0; i < b.positions.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.positions[i + k]); hi[k] = Math.max(hi[k], b.positions[i + k]); }
 
+  // ---- asas y ventanas ----
+  const handleCaps: { cap: Capsule; tip: number; v: Vec3 }[] = [];
+  if (opt.handles) {
+    const ft = handleTooth(onlyTeeth ? [...onlyTeeth].filter((f) => arch.frames.has(f)) : [...arch.frames.keys()]);
+    const fr = ft !== null ? arch.frames.get(ft) : undefined;
+    const tip = ft !== null ? tips.get(ft) : undefined;
+    if (fr && tip !== undefined && Number.isFinite(tip)) {
+      const o = dot(fr.pivot, fr.v);
+      const a: Vec3 = [0, 1, 2].map((k) => fr.pivot[k] + fr.v[k] * (tip - o + 0.7) + fr.b[k] * 1.0) as Vec3;
+      const d: Vec3 = [0, 1, 2].map((k) => 0.6 * fr.v[k] + 0.8 * fr.b[k]) as Vec3;
+      const n = Math.hypot(d[0], d[1], d[2]);
+      const len = Math.min(25, Math.max(4, opt.handleLength ?? HANDLE_LENGTH));
+      const b: Vec3 = [0, 1, 2].map((k) => a[k] + (d[k] / n) * len) as Vec3;
+      handleCaps.push({ cap: { a, b, r: HANDLE_RADIUS }, tip, v: fr.v });
+      for (const q of [a, b]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k] - HANDLE_RADIUS); hi[k] = Math.max(hi[k], q[k] + HANDLE_RADIUS); }
+    }
+  }
+  const windowCaps: Capsule[] = [];
+  if (opt.windows) {
+    brackets.forEach((br, i) => {
+      const fr = arch.frames.get(fdis[i]);
+      if (!fr || br.positions.length < 3) return;
+      const c: Vec3 = [0, 0, 0];
+      const nb = br.positions.length / 3;
+      for (let q = 0; q < br.positions.length; q += 3) for (let k = 0; k < 3; k++) c[k] += br.positions[q + k] / nb;
+      windowCaps.push({ a: c, b: [0, 1, 2].map((k) => c[k] + fr.b[k] * (T + pk + 6)) as Vec3, r: WINDOW_RADIUS });
+    });
+  }
+
   let h = opt.voxel;
   const padMm = T + c + 1.5;
   const dimsFor = (hh: number): [number, number, number] => [0, 1, 2].map((k) => Math.ceil((hi[k] - lo[k] + 2 * padMm) / hh) + 3) as [number, number, number];
@@ -154,6 +264,14 @@ export async function buildTray(
   const mask = new Uint8Array(nx * ny * nz);
   for (const i of seeds) mask[at(cell(pos[3 * i], 0), cell(pos[3 * i + 1], 1), cell(pos[3 * i + 2], 2))] = 1;
   for (const b of brackets) for (let i = 0; i < b.positions.length; i += 3) mask[at(cell(b.positions[i], 0), cell(b.positions[i + 1], 1), cell(b.positions[i + 2], 2))] = 1;
+  for (const { cap } of handleCaps) {
+    // marca todas las celdas a menos de r + 2h del eje del asa
+    const m0 = [0, 1, 2].map((k) => Math.max(0, cell(Math.min(cap.a[k], cap.b[k]) - cap.r - 2 * h, k)));
+    const m1 = [0, 1, 2].map((k) => Math.min([nx, ny, nz][k] - 1, cell(Math.max(cap.a[k], cap.b[k]) + cap.r + 2 * h, k)));
+    for (let kk = m0[2]; kk <= m1[2]; kk++) for (let jj = m0[1]; jj <= m1[1]; jj++) for (let ii = m0[0]; ii <= m1[0]; ii++) {
+      if (distSeg([org[0] + (ii + 0.5) * h, org[1] + (jj + 0.5) * h, org[2] + (kk + 0.5) * h], cap) <= cap.r + 2 * h) mask[at(ii, jj, kk)] = 1;
+    }
+  }
   const R = Math.ceil((T + c + pk + 0.4) / h);
   dilateAxis(mask, nx, ny, nz, 0, R);
   dilateAxis(mask, nx, ny, nz, 1, R);
@@ -196,6 +314,14 @@ export async function buildTray(
           const f2 = Math.min(T + pk - rb.d, sdT - c);
           f = Math.min(Math.max(f1, f2), rb.d - pk);
         }
+      }
+      if (handleCaps.length || windowCaps.length) {
+        const pp: Vec3 = [p.x, p.y, p.z];
+        for (const hc of handleCaps) {
+          const g = hc.cap.r - distSeg(pp, hc.cap);
+          if (g > f) f = Math.max(f, Math.min(g, sdT - c, dot(pp, hc.v) - (hc.tip - 0.2)));
+        }
+        for (const w of windowCaps) f = Math.min(f, distSeg(pp, w) - w.r);
       }
       field[q] = f;
     }

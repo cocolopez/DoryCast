@@ -73,3 +73,15 @@ dependencias, corre las pruebas, compila con `npm run tauri build` y publica el 
 
 `brackets.ts` (geometría y prescripciones), `placement.ts` (colocación sobre la corona con BVH), `session.ts` (estado y mallas en
 el visor) y `tray.ts` (guía: campo de distancia en vóxeles + marching cubes, una sola pieza). Detalle en [`ETAPA7.md`](ETAPA7.md).
+
+## CBCT y microtornillos (`src/cbct/`, `src/ui/cbctPanel.ts`)
+
+`dicom.ts` (lector), `volume.ts` (volumen HU, matrices voxel↔paciente, cortes), `isosurface.ts` (marching cubes), `registration.ts`
+(Horn + ICP) y `screws.ts` (geometría y análisis). En la escena, el CBCT y los tornillos cuelgan de un grupo con la matriz de
+registro paciente→modelo, dentro del grupo de los modelos. Detalle en [`ETAPA8.md`](ETAPA8.md).
+
+## Informe y atajos (`src/report/`, `src/ui/shortcuts.ts`)
+
+`pdf.ts` es un escritor de PDF mínimo; `caseReport.ts` maqueta el informe a partir de un objeto `ReportData` (puro, con pruebas);
+`collectReport()` en `main.ts` junta los datos de cada módulo y `viewer.snapshot()` aporta la captura. Los atajos se resuelven con
+la función pura `resolveShortcut`. Detalle en [`ETAPA9.md`](ETAPA9.md).

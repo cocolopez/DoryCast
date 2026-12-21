@@ -22,8 +22,9 @@ _Creado por Andrés Londero._
 | Guardar y abrir el caso (`.dory`), gizmo 3D para arrastrar dientes, choques con la arcada contraria | ✅ |
 | Exportación para impresión (base, ahuecado, etiquetado) | ✅ Etapa 5 (primera versión; probada solo con arcada sintética, ver `docs/ETAPA5.md`) |
 | Articulador virtual y mapa de contactos | ✅ Etapa 6 (primera versión; valores promedio, probada solo con arcadas sintéticas, ver `docs/ETAPA6.md`) |
-| Cementado indirecto (brackets, guía de transferencia) | ✅ Etapa 7 (primera versión; brackets genéricos, probada solo con arcadas sintéticas, ver `docs/ETAPA7.md`) |
-| CBCT y microtornillos | ⏳ Etapa 8 |
+| Cementado indirecto (brackets, guía de transferencia) | ✅ Etapa 7 (primera versión; brackets genéricos o tu propio STL, probada solo con arcadas sintéticas, ver `docs/ETAPA7.md`) |
+| CBCT (DICOM) y microtornillos | ✅ Etapa 8 (primera versión; probada solo con un CBCT sintético, ver `docs/ETAPA8.md`) |
+| Informe en PDF, atajos de teclado, resolución adaptativa con modelos pesados | ✅ Etapa 9 (primera versión, ver `docs/ETAPA9.md`) |
 
 Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -59,3 +60,7 @@ lo utiliza; el autor no se responsabiliza por decisiones clínicas ni por daños
 No se vende: el autor lo comparte para que lo use quien quiera.
 
 El texto se muestra en el programa (aviso al primer inicio y en "Acerca de") y vive en `src/about.ts`.
+
+## Componentes de terceros
+
+- `@cornerstonejs/codec-openjpeg` (OpenJPEG compilado a WebAssembly, licencia MIT/BSD): lectura de DICOM con JPEG 2000. Se carga solo al abrir un CBCT.
