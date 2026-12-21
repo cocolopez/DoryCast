@@ -1,12 +1,101 @@
-# DoryCast
+<p align="center">
+  <img src="assets/logo-completo.png" alt="DoryCast — 3D Orthodontic Diagnostics" width="280">
+</p>
 
-Planificación de ortodoncia 3D para Windows, liviana y con una interfaz minimalista.
-Trabaja con modelos **.STL / .PLY** (escáner intraoral o escaneo de yesos). Todo se procesa en la
-computadora; los modelos del paciente no se envían a ningún lado.
+<p align="center">
+  Planificación de ortodoncia 3D para <b>Windows y Android</b>, liviana y con una interfaz minimalista.<br>
+  Trabaja con modelos <b>.STL / .PLY</b> (escáner intraoral o escaneo de yesos) y con CBCT en <b>DICOM</b>.
+</p>
+
+<p align="center">
+  <img alt="Plataforma" src="https://img.shields.io/badge/plataforma-Windows%2010%2F11%20%C2%B7%20Android-0561FD">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-03205E">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-three.js-FEC605">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-0.1.0-B0B0B0">
+</p>
+
+<p align="center">
+  <img src="assets/capturas/pc-segmentacion.png" alt="Segmentación de dientes con colores y números FDI (Windows)" width="880">
+</p>
+
+> **Privacidad:** todo se procesa en tu equipo o teléfono. Los modelos del paciente no se envían a ningún lado.
 
 _Creado por Andrés Londero._
 
-## Estado (Etapas 1 a 9)
+---
+
+## Qué hace
+
+- **Carga de modelos** STL/PLY (arrastrar y soltar en Windows, selector de archivos en Android), con vistas estándar y corrección de la orientación del caso.
+- **Segmentación de dientes** semiautomática: un clic por diente, colores y numeración FDI, con **retoque manual con pincel o lazo**.
+- **Anchos mesiodistales automáticos** que alimentan el análisis de Bolton y el espacio disponible.
+- **Análisis de Bolton**, **espacio** disponible / necesario, **resalte y sobremordida**, **forma de arcada** y **curva de Spee**.
+- **Setup de alineadores**: 6 movimientos por diente con gizmo 3D, etapas, IPR, ataches, bite ramps y detección de choques con la arcada contraria.
+- **Exportación para impresión** (base, ahuecado, etiquetado), **articulador virtual** con mapa de contactos y **cementado indirecto** (brackets y guía de transferencia).
+- **CBCT (DICOM)** con microtornillos y raíces estimadas; informe en **PDF** con datos del paciente y capturas.
+- **Casos guardables** (`.dory`) para seguir el trabajo después.
+- **Interfaz cómoda**: modo claro y oscuro, herramientas en burbuja flotante, barra fija o cajón, cubo de vistas y guías «Cómo se hace» que se pueden ocultar.
+
+## Dos plataformas, un solo proyecto
+
+DoryCast es **un único código** (Tauri 2 + TypeScript) que se compila como instalador de Windows y como APK de Android. Lo
+específico del teléfono (hoja de herramientas, mira para marcar puntos con el dedo, gestos de dos dedos, botón Atrás,
+guardado en *Descargas/DoryCast*) vive bajo `body.android` / `isAndroid()` y **no cambia el escritorio**. Detalle en
+[`docs/ANDROID.md`](docs/ANDROID.md).
+
+|  | Windows | Android |
+|---|:---:|:---:|
+| Instalador / paquete | `DoryCast_0.1.0_x64-setup.exe` | `DoryCast.apk` (firmado) |
+| Cómo se maneja | mouse y teclado | dedos: un dedo marca o pinta, dos dedos mueven la cámara |
+| Herramientas | burbuja, barra fija o cajón | burbuja (cuadrícula con nombres) y hoja inferior/lateral |
+| Guardar archivos | diálogo de Windows | carpeta *Descargas/DoryCast* |
+
+## Capturas
+
+> Las capturas usan la arcada sintética de ejemplo (`samples/`), no un escaneo real.
+
+### Windows
+
+| Configuración inicial | Burbuja de herramientas |
+|:---:|:---:|
+| <img src="assets/capturas/pc-config-inicial.png" alt="Configuración inicial" width="440"> | <img src="assets/capturas/pc-burbuja.png" alt="Burbuja de herramientas" width="440"> |
+
+| Segmentación y anchos | Modo oscuro |
+|:---:|:---:|
+| <img src="assets/capturas/pc-segmentacion-panel.png" alt="Segmentación" width="440"> | <img src="assets/capturas/pc-modo-oscuro.png" alt="Modo oscuro" width="440"> |
+
+| Cubo de vistas |
+|:---:|
+| <img src="assets/capturas/pc-cubo.png" alt="Cubo de vistas" width="440"> |
+
+### Android
+
+| Configuración inicial | Menú de herramientas | Segmentar | Marcando puntos |
+|:---:|:---:|:---:|:---:|
+| <img src="assets/capturas/android-config-inicial.png" alt="Configuración inicial en Android" width="200"> | <img src="assets/capturas/android-burbuja.png" alt="Menú de herramientas en Android" width="200"> | <img src="assets/capturas/android-herramienta.png" alt="Hoja de la herramienta" width="200"> | <img src="assets/capturas/android-marcando.png" alt="Marcando puntos con la mira" width="200"> |
+
+<p align="center">
+  <img src="assets/capturas/android-horizontal.png" alt="Segmentación en Android, en horizontal" width="700"><br>
+  <sub>Android en horizontal: la hoja de la herramienta queda a la derecha.</sub>
+</p>
+
+> Las capturas de Android son del programa corriendo en un navegador con pantalla y agente de Android emulados, no de un teléfono real.
+
+## Interfaz
+
+- **Configuración inicial:** la primera vez (después del aviso legal) se elige el **tema** (automático, claro u oscuro) y el
+  **tipo de herramientas** (burbuja flotante, barra fija o cajón). Se ve el resultado en vivo y se puede repetir desde el
+  menú de disposición → *Configuración inicial…*. La **burbuja** es la disposición predeterminada; quien ya había elegido
+  otra la conserva.
+- **Segmentación manual:** en *Retoque manual* se elige **Pincel** o **Lazo**. Con el lazo se marcan puntos (o se dibuja a
+  mano alzada) y se cierra el contorno con *Enter*, doble clic o un clic sobre el primer punto; se pinta con el diente
+  elegido todo lo que queda adentro y es visible. *Backspace* quita el último punto, *Esc* descarta, *Ctrl+Z* deshace. En
+  Android los botones «Pintar lo marcado», «Quitar punto» y «Descartar» reemplazan a esas teclas.
+- **Cubo de vistas:** arriba a la derecha del visor. Clic en el centro de una cara = vista frontal, posterior, derecha,
+  izquierda, oclusal superior o inferior; en una arista o esquina = vista oblicua. Las flechas giran 45° y la casita vuelve
+  a la vista frontal. El cubo gira junto con la cámara.
+
+## Estado
 
 | Función | Estado |
 |---|---|
@@ -31,42 +120,48 @@ _Creado por Andrés Londero._
 
 Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-## Interfaz
+## Tecnología
 
-- **Configuración inicial:** la primera vez (después del aviso legal) se elige el **tema** (automático, claro u
-  oscuro) y el **tipo de herramientas** (burbuja flotante, barra fija o cajón). Se ve el resultado en vivo y se
-  puede repetir desde el menú de disposición → *Configuración inicial…*. La **burbuja** es la disposición
-  predeterminada; quien ya había elegido otra la conserva.
-- **Segmentación manual:** en *Retoque manual* se elige la herramienta **Pincel** o **Lazo**. Con el lazo se
-  marcan puntos con clics (o se dibuja a mano alzada) y se cierra el contorno con *Enter*, doble clic o un clic
-  sobre el primer punto; entonces se pinta con el diente elegido todo lo que queda adentro y es visible.
-  *Backspace* quita el último punto, *Esc* descarta, *Ctrl+Z* deshace lo pintado.
-- **Cubo de vistas:** arriba a la derecha del visor. Clic en el centro de una cara = vista frontal, posterior,
-  derecha, izquierda, oclusal superior o inferior; en una arista o esquina = vista oblicua. Las flechas giran
-  45° y la casita vuelve a la vista frontal. El cubo gira junto con la cámara.
+- **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
+- **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
+- **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
+- **[Vitest](https://vitest.dev/)** para las pruebas (246 pruebas).
 
-## Compilar en GitHub (instalador para Windows)
+## Compilar en GitHub (Windows y Android)
 
 1. Crear un repositorio y subir **`dc.zip`** a la raíz (rama `main`).
-2. El workflow **Compilar DoryCast** descomprime el zip, sube los archivos al repo, borra `dc.zip`,
-   corre las pruebas y compila.
-3. Descargar el instalador `DoryCast_0.1.0_x64-setup.exe` desde **Actions → la ejecución → Artifacts →
-   DoryCast-instalador**.
+2. El workflow **Compilar DoryCast** descomprime el zip, sube los archivos al repo y borra `dc.zip`; después los jobs
+   **windows** y **android** corren las pruebas y compilan en paralelo.
+3. Descargar desde **Actions → la ejecución → Artifacts**:
+   - **DoryCast-instalador**: `DoryCast_0.1.0_x64-setup.exe` (Windows 10/11).
+   - **DoryCast-apk**: `DoryCast.apk`, firmado (Android; hay que permitir instalar apps de orígenes desconocidos).
 
 También se puede lanzar a mano desde Actions → *Compilar DoryCast* → *Run workflow*.
 
 ## Desarrollo local
 
-Requisitos: Node 20+, Rust estable y WebView2 (ya viene en Windows 10/11).
+Requisitos: Node 20+, Rust estable y WebView2 (ya viene en Windows 10/11). Para Android, además, el SDK y el NDK (ver `docs/ANDROID.md`).
 
-```
+```bash
 npm install
 npm test
 npm run tauri dev      # app de escritorio
-npm run tauri build    # instalador
+npm run tauri build    # instalador de Windows
 ```
 
+Para probar solo el frontend en el navegador: `npm run dev` (puerto 1420).
+
 Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`docs/`](docs/).
+
+## Documentación
+
+| Documento | Contenido |
+|---|---|
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Etapas planificadas |
+| [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) | Cómo está organizado el código |
+| [`docs/ANDROID.md`](docs/ANDROID.md) | Versión Android: diferencias, uso táctil, guardado de archivos |
+| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA9.md`](docs/ETAPA9.md) | Detalle de cada etapa |
+| [`docs/PRUEBAS_REALES.md`](docs/PRUEBAS_REALES.md) | Lista para probar con casos reales |
 
 ## Aviso
 

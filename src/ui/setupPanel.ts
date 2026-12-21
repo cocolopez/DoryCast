@@ -13,6 +13,10 @@ import { DEFAULT_RULES, DEFAULT_SIZE, FEATURE_LABEL, suggestAttachments } from "
 import type { FeatureType, SuggestionRules } from "../analysis/features";
 import { bindGuide, guideHtml } from "./guide";
 import { toothName } from "./tools";
+import { clickSlop } from "./chrome";
+
+/** Desplazamientos (px) alrededor del toque donde se busca una manija del gizmo si justo en el punto no hay ninguna. */
+const TOUCH_PROBES: [number, number][] = [[0, -14], [0, 14], [-14, 0], [14, 0], [-22, -22], [22, -22], [-22, 22], [22, 22]];
 import { bindExport, exportHtml } from "./exportTab";
 import type { ExportDeps } from "./exportTab";
 
@@ -185,10 +189,10 @@ export class SetupController {
 
   // ---------- clic sobre el visor ----------
 
-  private setRay(e: PointerEvent): void {
+  private setRay(e: PointerEvent, dx = 0, dy = 0): void {
     const v = this.d.viewer;
     const rect = v.renderer.domElement.getBoundingClientRect();
-    this.ray.setFromCamera(new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), v.camera);
+    this.ray.setFromCamera(new Vector2(((e.clientX + dx - rect.left) / rect.width) * 2 - 1, -((e.clientY + dy - rect.top) / rect.height) * 2 + 1), v.camera);
   }
 
   private onGizmoDown(e: PointerEvent): void {
@@ -196,7 +200,16 @@ export class SetupController {
     const s = this.cur;
     if (!s || s.selected === null || !s.gizmo.visible) return;
     this.setRay(e);
-    const h = s.gizmo.pick(this.ray);
+    let h = s.gizmo.pick(this.ray);
+    // Con el dedo las flechas finas son difíciles de tocar: se prueba también un poco alrededor del toque.
+    if (!h && e.pointerType === "touch") {
+      for (const [dx, dy] of TOUCH_PROBES) {
+        this.setRay(e, dx, dy);
+        h = s.gizmo.pick(this.ray);
+        if (h) break;
+      }
+      this.setRay(e); // el arrastre se calcula desde el punto exacto del toque
+    }
     if (!h || !s.gizmo.begin(h, this.ray.ray, s.getMove(s.selected)[h.key])) return;
     e.stopPropagation();
     e.preventDefault();
@@ -242,7 +255,7 @@ export class SetupController {
       return;
     }
     if (!this.active || e.button !== 0) return;
-    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) return;
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > clickSlop(e)) return;
     this.setRay(e);
     let best: { arch: Arch; fdi: number; point: [number, number, number]; normal: [number, number, number]; distance: number } | null = null;
     for (const a of ["upper", "lower"] as Arch[]) {

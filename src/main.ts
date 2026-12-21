@@ -46,6 +46,8 @@ import {
 import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from "./ui/theme";
 import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
+import { createBackHandler } from "./ui/backButton";
+import { readFileBytes } from "./ui/readFile";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import { showWelcome, welcomeDone } from "./ui/welcome";
 import { mountViewCube } from "./ui/viewCube";
@@ -125,6 +127,8 @@ const icon = (name: string): string => svg(name);
 // ---------- estructura base ----------
 
 if (chrome.isTauri()) document.body.classList.add("tauri");
+// Android: misma interfaz, sin controles de ventana ni F11, con la barra adaptada al ancho del teléfono.
+if (chrome.isAndroid()) document.body.classList.add("android");
 
 $("#app").innerHTML = `
   <div id="fs-zone"></div>
@@ -164,7 +168,7 @@ $("#app").innerHTML = `
     <button class="drawer-handle" id="drawer-handle">›</button>
     <main class="stage" id="stage">
       <div id="viewport"></div>
-      <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>Arrastrá un archivo .STL o .PLY, o usá los botones de arriba</span></div>
+      <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>${chrome.isAndroid() ? "Tocá ☰ arriba y elegí «Abrir superior» o «Abrir inferior»" : "Arrastrá un archivo .STL o .PLY, o usá los botones de arriba"}</span></div>
       <div class="archswitch" id="archswitch"><span>Arcadas</span>
         <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button></div>
       <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
@@ -429,7 +433,9 @@ function updatePickBar(): void {
   if (pick.labels) $("#pick-text").textContent = `Marque: ${pick.labels[n]} (${n + 1}/${pick.labels.length})`;
   else $("#pick-text").textContent = `${pick.openLabel} · ${n} punto${n === 1 ? "" : "s"}`;
   const hint = pick.labels ? pick.hints?.[n] : pick.hint;
-  $("#pick-hint").textContent = hint && guideVisible(state.tool) ? hint : "";
+  // En el teléfono la mira aparece arriba del dedo: se explica siempre, porque no es obvio.
+  const touchHint = chrome.isAndroid() ? "Apoyá el dedo, llevá la mira al punto y soltá · dos dedos mueven la cámara" : "";
+  $("#pick-hint").textContent = touchHint || (hint && guideVisible(state.tool) ? hint : "");
   const done = $<HTMLButtonElement>("#pick-done");
   done.hidden = !!pick.labels;
   done.disabled = n < (pick.minPoints ?? 2);
@@ -530,6 +536,48 @@ window.addEventListener("keydown", (e) => {
     undoBrush();
   }
 });
+
+// ---------- Android: menú ☰ y toques ----------
+
+if (chrome.isAndroid()) {
+  // En el teléfono los botones de archivo van detrás de un botón ☰ para dejar lugar al visor.
+  const more = document.createElement("button");
+  more.className = "tbtn";
+  more.id = "btn-more";
+  more.title = "Menú: abrir, guardar, informe";
+  more.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+  const bar = document.querySelector<HTMLElement>(".titlebar")!;
+  bar.insertBefore(more, bar.querySelector(".winctl"));
+  more.addEventListener("click", () => document.body.classList.toggle("tb-open"));
+  // Al elegir una acción del menú se cierra solo.
+  bar.querySelectorAll<HTMLElement>(":scope > .btn").forEach((b) => b.addEventListener("click", () => document.body.classList.remove("tb-open")));
+  // Botón «Atrás»: MainActivity.kt llama a window.__dcBack(); si devuelve false, Android cierra la app.
+  const click = (el: Element | null): boolean => {
+    if (!el) return false;
+    (el as HTMLElement).click();
+    return true;
+  };
+  (window as unknown as { __dcBack: () => boolean }).__dcBack = createBackHandler(
+    [
+      () => click(document.querySelector(".modal")), // diálogos (informe, atajos, acerca de)
+      () => {
+        if (!document.body.classList.contains("tb-open")) return false;
+        document.body.classList.remove("tb-open");
+        return true;
+      },
+      () => layoutMenu.classList.contains("open") && (layoutMenu.classList.remove("open"), true),
+      () => click(document.querySelector(".radial.open") && document.querySelector(".bubble")), // menú de herramientas
+      () => !!pick && (cancelPick(), true), // selección de puntos
+      () => state.brush.arch !== null && (stopBrush(), true), // pincel
+      () => click(document.querySelector(".fwin:not(.hidden) .fwin-close")), // hoja de la herramienta
+    ],
+    () => status("Tocá Atrás otra vez para salir."),
+  );
+  // Pulsación larga sobre el visor: sin menú contextual del sistema.
+  document.addEventListener("contextmenu", (e) => {
+    if ((e.target as HTMLElement).tagName === "CANVAS") e.preventDefault();
+  });
+}
 
 // ---------- informe en PDF ----------
 
@@ -701,7 +749,7 @@ function showShortcuts(): void {
 async function openFile(file: File, forced?: Arch): Promise<void> {
   try {
     status(`Abriendo ${file.name}…`);
-    const buf = await file.arrayBuffer();
+    const buf = await readFileBytes(file);
     if (file.name.toLowerCase().endsWith(CASE_EXTENSION)) {
       await openCase(new Uint8Array(buf));
       return;
@@ -736,6 +784,24 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
 
 let pendingArch: Arch | undefined;
 const fileInput = $<HTMLInputElement>("#file");
+// Android no conoce las extensiones .stl/.ply y con "accept" dejaría los archivos sin poder elegir:
+// allí se muestra el selector sin filtro y openFile() valida la extensión.
+if (chrome.isAndroid()) {
+  // Android no conoce .stl/.ply/.dory (con "accept" los archivos quedarían sin poder elegirse) y su WebView
+  // no tiene selector de carpetas: antes de abrir cualquier selector se quitan "accept" y "webkitdirectory"
+  // (la carpeta del CBCT se elige entonces marcando varios archivos). Cada lector valida el archivo.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement && t.type === "file") {
+        t.removeAttribute("accept");
+        t.removeAttribute("webkitdirectory");
+      }
+    },
+    true,
+  );
+}
 fileInput.addEventListener("change", () => {
   const f = fileInput.files?.[0];
   if (f) void openFile(f, pendingArch);
@@ -1217,6 +1283,17 @@ function startBrush(arch: Arch): void {
       }
       viewer.refreshColors(arch);
     },
+    onCancel: () => {
+      // Se apoyó un segundo dedo: era un gesto de cámara, se deshace lo que ya se había pintado.
+      const s = state.seg[arch];
+      if (s && strokeBackup && strokeChanged) {
+        s.labels.set(strokeBackup);
+        recolorAll(arch);
+        viewer.refreshColors(arch);
+      }
+      strokeBackup = null;
+      strokeChanged = false;
+    },
     onEnd: () => {
       const s = state.seg[arch];
       if (s && strokeBackup && strokeChanged) {
@@ -1239,10 +1316,18 @@ function applyBrushMode(arch: Arch): void {
       onSelect: (vertices) => paintLasso(arch, vertices),
       onChange: (n) => syncLassoButtons(n),
     });
-    status("Lazo: marcá varios puntos con clics (o dibujá a mano alzada) · Enter, doble clic o clic en el primer punto cierran y pintan · Esc cancela.");
+    status(
+      chrome.isAndroid()
+        ? "Lazo: tocá varios puntos o dibujá con el dedo · «Cerrar y pintar» pinta lo encerrado · «Cancelar» lo descarta."
+        : "Lazo: marcá varios puntos con clics (o dibujá a mano alzada) · Enter, doble clic o clic en el primer punto cierran y pintan · Esc cancela.",
+    );
   } else {
     viewer.setLasso(false);
-    status("Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.");
+    status(
+      chrome.isAndroid()
+        ? "Retoque manual: un dedo pinta · dos dedos rotan y acercan · «Deshacer» borra la última pincelada."
+        : "Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.",
+    );
   }
 }
 
@@ -1335,7 +1420,7 @@ function brushHtml(arch: Arch): string {
       <button class="btn ${active ? "on" : "primary"}" id="brush-toggle">${active ? "Terminar retoque" : "Activar pincel"}</button>
       <button class="btn" id="brush-undo" ${active && seg.history.size > 0 ? "" : "disabled"}>Deshacer</button>
     </div>
-    ${active ? `<p class="sub">${b.mode === "lazo" ? "Lazo activo" : "Pincel activo"} · Ctrl+Z deshace la última acción.</p>` : ""}`;
+    ${active ? `<p class="sub">${chrome.isAndroid() ? (b.mode === "lazo" ? "Lazo activo · tocá puntos o dibujá con el dedo." : "Pincel activo · un dedo pinta, dos dedos rotan y acercan.") : (b.mode === "lazo" ? "Lazo activo" : "Pincel activo") + " · Ctrl+Z deshace la última acción."}</p>` : ""}`;
 }
 
 function bindBrush(panel: HTMLElement, arch: Arch): void {

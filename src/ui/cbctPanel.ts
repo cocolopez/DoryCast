@@ -17,6 +17,8 @@ import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage
 import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
+import { clickSlop, isAndroid } from "./chrome";
+import { readFileBytes } from "./readFile";
 
 export interface CbctDeps {
   host: HTMLElement;
@@ -173,9 +175,9 @@ export class CbctController {
           this.msg(`Leyendo cortes… ${n} de ${files.length}`);
           await new Promise((r) => setTimeout(r, 0));
         }
-        const buf = await f.arrayBuffer();
-        if (!looksLikeDicom(buf)) { skipped++; continue; }
         try {
+          const buf = await readFileBytes(f);
+          if (!looksLikeDicom(buf)) { skipped++; continue; }
           slices.push(...parseDicomFrames(buf, f.name));
         } catch (e) {
           if (!firstError) firstError = (e as Error).message;
@@ -365,7 +367,7 @@ export class CbctController {
 
   private onPointerUp(e: PointerEvent): void {
     if (!this.active || this.mode === "idle" || e.button !== 0) return;
-    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) return;
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > clickSlop(e)) return;
     const v = this.d.viewer;
     this.ray.setFromCamera(this.ndc(e), v.camera);
     (this.ray as unknown as { firstHitOnly: boolean }).firstHitOnly = true;
@@ -660,7 +662,7 @@ export class CbctController {
       <div class="cbgrid">${PLANES.map((p) => `<div><div class="sub">${p.label}</div><canvas id="cb-${p.id}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}
       </div>
       ${sel ? `<div class="cbgrid">${[0, 1].map((k) => `<div><div class="sub">Eje del tornillo (${k ? "B" : "A"})</div><canvas id="cb-long${k}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}</div>` : ""}
-      <p class="sub">Clic en un corte mueve el cruce; la rueda cambia de corte.</p>
+      <p class="sub">${isAndroid() ? "Tocá un corte para mover el cruce; arrastrá hacia arriba o abajo para cambiar de corte." : "Clic en un corte mueve el cruce; la rueda cambia de corte."}</p>
       ${this.registrationHtml()}
       <h3>Raíces estimadas</h3>
       <div class="row" style="flex-wrap:wrap">
@@ -765,13 +767,38 @@ export class CbctController {
     for (const p of PLANES) {
       const cv = q<HTMLCanvasElement>(`#cb-${p.id}`)!;
       cv.addEventListener("click", (e) => {
-        if (!this.vol) return;
+        if (!this.vol || swiped) return;
         const r = cv.getBoundingClientRect();
         const g = planeGeometry(this.vol, p.id);
         const [i, j, k] = g.voxelAt(Math.round(((e.clientX - r.left) / r.width) * g.w - 0.5), Math.round(((e.clientY - r.top) / r.height) * g.h - 0.5), this.cursor);
         this.cursor = [Math.max(0, Math.min(this.vol.nx - 1, i)), Math.max(0, Math.min(this.vol.ny - 1, j)), Math.max(0, Math.min(this.vol.nz - 1, k))];
         this.drawAll();
       });
+      // Con el dedo no hay rueda: arrastrar hacia arriba/abajo sobre el corte cambia de corte.
+      let swipe: { y: number; step: number } | null = null;
+      let swiped = false;
+      cv.addEventListener("pointerdown", (e) => {
+        swiped = false;
+        swipe = e.pointerType === "touch" ? { y: e.clientY, step: 0 } : null;
+      });
+      cv.addEventListener("pointermove", (e) => {
+        if (!swipe || !this.vol) return;
+        const steps = Math.trunc((e.clientY - swipe.y) / 10);
+        if (!swiped && Math.abs(e.clientY - swipe.y) < 12) return;
+        swiped = true;
+        if (steps === swipe.step) return;
+        const ax = p.id === "axial" ? 2 : p.id === "coronal" ? 1 : 0;
+        const max = [this.vol.nx, this.vol.ny, this.vol.nz][ax] - 1;
+        this.cursor[ax] = Math.max(0, Math.min(max, this.cursor[ax] + (steps - swipe.step)));
+        swipe.step = steps;
+        this.drawAll();
+      });
+      const endSwipe = (): void => {
+        swipe = null;
+        setTimeout(() => (swiped = false), 0);
+      };
+      cv.addEventListener("pointerup", endSwipe);
+      cv.addEventListener("pointercancel", endSwipe);
       cv.addEventListener("wheel", (e) => {
         if (!this.vol) return;
         e.preventDefault();

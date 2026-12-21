@@ -15,5 +15,10 @@
     "core:window:allow-is-fullscreen",
     "core:window:allow-is-maximized",
     "core:window:allow-set-theme"
+  ],
+  "platforms": [
+    "windows",
+    "linux",
+    "macOS"
   ]
 }

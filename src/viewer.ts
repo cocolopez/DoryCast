@@ -31,7 +31,9 @@ import {
   WebGLRenderer,
   Euler,
   MOUSE,
+  TOUCH,
 } from "three";
+import { clickSlop } from "./ui/chrome";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
 import type { Arch } from "./loaders";
@@ -45,11 +47,21 @@ import type { Vec3 } from "./analysis/vec";
 (Mesh.prototype as any).raycast = acceleratedRaycast;
 
 /** Manejadores del pincel de segmentación manual. */
+/** Distancia (px) entre el dedo y la mira de marcado: lo bastante grande para que el dedo no tape el punto. */
+export const RETICLE_OFFSET = 70;
+
+/** Altura de la mira para un dedo en `y`; si arriba no hay lugar (borde del visor) la mira baja. */
+export function reticleY(y: number, canvasTop: number): number {
+  return y - RETICLE_OFFSET < canvasTop + 8 ? y + RETICLE_OFFSET : y - RETICLE_OFFSET;
+}
+
 export interface BrushHandlers {
   /** Un toque del pincel: punto en coordenadas del modelo y normal de la superficie tocada. */
   onStroke(point: Vec3, normal: Vec3): void;
   /** Se soltó el botón: terminó la pincelada. */
   onEnd(): void;
+  /** La pincelada se anuló (por ejemplo, se apoyó un segundo dedo para rotar): hay que deshacer lo pintado. */
+  onCancel?(): void;
 }
 
 /** Manejadores del lazo de segmentación manual. */
@@ -90,6 +102,11 @@ export class Viewer {
   private brushArch: Arch | null = null;
   private brushHandlers: BrushHandlers | null = null;
   private brushing = false;
+  /** Dedos apoyados sobre el visor (id de cada puntero táctil). */
+  private readonly touchIds = new Set<number>();
+  /** Marcado de puntos con el dedo: la mira aparece arriba del dedo y el punto se marca al soltar. */
+  private precision: { id: number; x: number; y: number } | null = null;
+  private reticle: HTMLDivElement | null = null;
   private readonly brushCursor: Mesh;
   private lassoOn = false;
   private lassoHandlers: LassoHandlers | null = null;
@@ -127,6 +144,7 @@ export class Viewer {
 
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
     this.renderer.domElement.addEventListener("pointerup", this.onPointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.onPointerCancel);
     this.renderer.domElement.addEventListener("pointermove", this.onPointerMove);
     this.renderer.domElement.addEventListener("pointerleave", () => {
       this.brushCursor.visible = false;
@@ -412,11 +430,24 @@ export class Viewer {
     this.pickEnabled = enabled;
     this.pickCallback = cb;
     this.renderer.domElement.style.cursor = enabled ? "crosshair" : "grab";
+    this.updateTouchMode();
+    if (!enabled) {
+      this.precision = null;
+      this.hideReticle();
+    }
   }
 
   private downPos = new Vector2();
   private onPointerDown = (e: PointerEvent): void => {
     this.downPos.set(e.clientX, e.clientY);
+    if (e.pointerType === "touch") {
+      this.touchIds.add(e.pointerId);
+      if (this.touchIds.size > 1) {
+        // Segundo dedo: es un gesto de cámara (rotar/acercar), no una pincelada ni un punto.
+        this.cancelTouchActions();
+        return;
+      }
+    }
     if (this.brushArch && this.lassoOn && e.button === 0) {
       const p = this.lassoPoint(e);
       this.lassoPress = { x: p[0], y: p[1], drag: false, fresh: this.lassoPts.length === 0 };
@@ -430,9 +461,16 @@ export class Viewer {
         this.renderer.domElement.setPointerCapture(e.pointerId);
         this.brushHandlers?.onStroke(hit.point, hit.normal);
       }
+      return;
+    }
+    if (e.pointerType === "touch" && this.pickEnabled && this.pickCallback) {
+      this.precision = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      this.showReticle(e.clientX, e.clientY);
     }
   };
   private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === "touch") this.touchIds.delete(e.pointerId);
     if (this.lassoPress) {
       const pr = this.lassoPress;
       this.lassoPress = null;
@@ -456,14 +494,41 @@ export class Viewer {
       this.brushHandlers?.onEnd();
       return;
     }
+    if (this.precision && this.precision.id === e.pointerId) {
+      const [x, y] = this.reticlePos(e.clientX, e.clientY);
+      this.hideReticle();
+      this.precision = null;
+      this.pickAt(x, y);
+      return;
+    }
     if (!this.pickEnabled || !this.pickCallback || e.button !== 0) return;
     // Si el puntero se movió, fue una rotación de cámara y no un clic.
-    if (this.downPos.distanceTo(new Vector2(e.clientX, e.clientY)) > 4) return;
+    if (this.downPos.distanceTo(new Vector2(e.clientX, e.clientY)) > clickSlop(e)) return;
+    this.pickAt(e.clientX, e.clientY);
+  };
+  private onPointerCancel = (e: PointerEvent): void => {
+    this.touchIds.delete(e.pointerId);
+    this.cancelTouchActions();
+  };
+
+  /** Anula una pincelada o un marcado en curso hecho con un dedo. */
+  private cancelTouchActions(): void {
+    if (this.brushing) {
+      this.brushing = false;
+      this.brushHandlers?.onCancel?.();
+    }
+    if (this.precision) {
+      this.precision = null;
+      this.hideReticle();
+    }
+    this.lassoPress = null; // el segundo dedo es cámara: el trazo del lazo en curso se abandona (los puntos ya puestos se conservan)
+  }
+
+  /** Marca el punto del modelo que está bajo (x, y) de la pantalla, si hay. */
+  private pickAt(clientX: number, clientY: number): void {
+    if (!this.pickCallback) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1,
-    );
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     (this.raycaster as any).firstHitOnly = true;
     const targets = Object.values(this.meshes).filter((m) => m!.visible) as Mesh[];
@@ -474,7 +539,39 @@ export class Viewer {
     const mesh = hit.object as Mesh;
     const modelPoint = local.sub(mesh.position); // coordenadas originales del archivo
     this.pickCallback([modelPoint.x, modelPoint.y, modelPoint.z]);
-  };
+  }
+
+  // ---------- mira para marcar con el dedo ----------
+
+  /** Dónde cae la mira respecto del dedo: unos píxeles más arriba (o más abajo si el dedo está pegado al borde de arriba). */
+  private reticlePos(x: number, y: number): [number, number] {
+    const top = this.renderer.domElement.getBoundingClientRect().top;
+    return [x, reticleY(y, top)];
+  }
+
+  private showReticle(x: number, y: number): void {
+    if (!this.reticle) {
+      this.reticle = document.createElement("div");
+      this.reticle.className = "reticle";
+      document.body.appendChild(this.reticle);
+    }
+    const [rx, ry] = this.reticlePos(x, y);
+    this.reticle.style.transform = `translate(${rx}px, ${ry}px)`;
+    this.reticle.style.setProperty("--fx", `${x}px`);
+    this.reticle.style.setProperty("--fy", `${y}px`);
+    this.reticle.classList.add("on");
+  }
+
+  private hideReticle(): void {
+    this.reticle?.classList.remove("on");
+  }
+
+  /** Con el dedo, mientras se marcan puntos un dedo maneja la mira y dos dedos mueven la cámara. */
+  private updateTouchMode(): void {
+    this.controls.touches = this.brushArch || this.pickEnabled
+      ? { ONE: -1 as unknown as TOUCH, TWO: TOUCH.DOLLY_ROTATE }
+      : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
+  }
 
   // ---------- pincel (segmentación manual) ----------
 
@@ -491,6 +588,7 @@ export class Viewer {
     this.controls.mouseButtons = arch
       ? { LEFT: -1 as unknown as MOUSE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
       : { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+    this.updateTouchMode(); // con el dedo: un dedo pinta (no rota) y dos dedos rotan y acercan
     this.renderer.domElement.style.cursor = arch ? (this.lassoOn ? "crosshair" : "none") : "grab";
   }
 
@@ -625,12 +723,13 @@ export class Viewer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.precision && this.precision.id === e.pointerId) this.showReticle(e.clientX, e.clientY);
     if (this.brushArch && this.lassoOn) {
       const p = this.lassoPoint(e);
       this.lassoHover = p;
       const pr = this.lassoPress;
       if (pr) {
-        if (!pr.drag && Math.hypot(p[0] - pr.x, p[1] - pr.y) > 4) {
+        if (!pr.drag && Math.hypot(p[0] - pr.x, p[1] - pr.y) > clickSlop(e)) {
           pr.drag = true;
           if (this.lassoPts.length === 0) this.lassoPts.push([pr.x, pr.y]);
         }

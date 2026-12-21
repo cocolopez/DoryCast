@@ -1,10 +1,14 @@
 // DoryCast - capa nativa.
 //
-// En la Etapa 1 toda la lógica (visor 3D y análisis) vive en el frontend
-// (TypeScript + three.js). La capa de Rust solo abre la ventana con WebView2,
-// lo que mantiene el ejecutable muy liviano. Las etapas siguientes sumarán
-// aquí los comandos pesados (segmentación, colisiones, exportación, CBCT).
+// Toda la lógica (visor 3D y análisis) vive en el frontend (TypeScript + three.js). La capa de
+// Rust solo abre la ventana (WebView2 en Windows, WebView del sistema en Android), lo que mantiene
+// el programa muy liviano.
+//
+// Esta misma librería se usa en las dos plataformas:
+//  - Windows: `main.rs` llama a `run()`.
+//  - Android: Tauri carga la librería (`cdylib`) y llama a `run()` por el punto de entrada móvil.
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .run(tauri::generate_context!())

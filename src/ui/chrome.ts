@@ -5,6 +5,12 @@
 
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Android (la app empaquetada con Tauri móvil). Allí no hay ventana de escritorio que manejar. */
+export const isAndroid = (): boolean => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+/** Distancia (px) que puede moverse un toque/clic y seguir contando como "clic": el dedo tiembla más que el mouse. */
+export const clickSlop = (e: { pointerType?: string }): number => (e.pointerType === "touch" ? 12 : 4);
+
 type AppWindow = {
   minimize(): Promise<void>;
   toggleMaximize(): Promise<void>;
@@ -20,7 +26,8 @@ let cached: Promise<AppWindow | null> | null = null;
 
 /** Ventana actual de Tauri (null en el navegador). La API se carga solo cuando hace falta. */
 function appWindow(): Promise<AppWindow | null> {
-  if (!isTauri()) return Promise.resolve(null);
+  // En Android la app ocupa siempre toda la pantalla: no hay minimizar/maximizar ni tema de ventana.
+  if (!isTauri() || isAndroid()) return Promise.resolve(null);
   cached ??= import("@tauri-apps/api/window").then((m) => m.getCurrentWindow() as unknown as AppWindow).catch(() => null);
   return cached;
 }

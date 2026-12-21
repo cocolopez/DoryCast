@@ -370,6 +370,112 @@ body.picking .bubble { opacity: .55; }
 .shortcuts td { padding: 4px 10px 4px 0; vertical-align: top; }
 kbd { background: var(--bg-soft, #eef3ff); border: 1px solid var(--line, #cdd7ee); border-radius: 5px; padding: 1px 6px; font: 12px ui-monospace, monospace; white-space: nowrap; }
 
+/* ---------- Android (solo se aplica con body.android; el escritorio no cambia) ---------- */
+body.android { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body.android #app {
+  height: 100dvh; grid-template-rows: auto 1fr 28px;
+  /* Los márgenes de la barra de estado/navegación los pone MainActivity.kt. */
+}
+/* Sin controles de ventana ni pantalla completa (la app ya ocupa toda la pantalla). */
+body.android .winctl, body.android #btn-fs { display: none; }
+/* La barra de arriba pasa a varias filas si no entra en el ancho del teléfono. */
+body.android .titlebar { flex-wrap: wrap; min-height: var(--titlebar-h); padding: 4px 6px 4px 10px; row-gap: 4px; }
+body.android .titlebar .spacer { flex: 1 1 8px; min-height: 0; }
+body.android .titlebar .btn { padding: 6px 10px; }
+body.android .tbtn { width: 40px; height: 36px; }
+/* Botones más cómodos para el dedo. */
+body.android .menu button { padding: 12px 12px; }
+body.android .fwin-close { width: 40px; height: 32px; }
+body.android .views button, body.android .archswitch button { min-height: 34px; }
+
+/* ---------- Android: pantalla chica y táctil (todo bajo body.android; el escritorio no cambia) ---------- */
+body.android { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+body.android input, body.android textarea, body.android select { user-select: text; -webkit-user-select: text; }
+
+/* Barra de arriba: una sola fila (logo · disposición · guía · tema · ☰). Los botones de archivo salen con ☰. */
+body.android .brand > span { display: none; }
+body.android .titlebar { flex-wrap: wrap; align-items: center; }
+body.android .titlebar > .btn { display: none; }
+body.android.tb-open .titlebar > .btn { display: block; flex: 1 1 42%; order: 20; min-height: 42px; }
+body.android #btn-more { order: 10; }
+body.android .titlebar .menu-wrap, body.android .titlebar .tbtn { order: 10; }
+body.android .titlebar .spacer { order: 5; }
+body.android .titlebar .brand { order: 1; }
+body.android .titlebar { padding: 2px 6px 2px 10px; }
+
+/* Herramienta: en vez de una ventana flotante, una hoja que sube desde abajo (vertical) o entra por la derecha (horizontal). */
+body.android[data-layout="burbuja"] .fwin {
+  left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; max-width: none; min-width: 0;
+  height: 46%; max-height: none; border-radius: 16px 16px 0 0; resize: none;
+}
+body.android .fwin-head { cursor: default; padding: 4px 6px 4px 16px; }
+body.android .fwin-close { width: 48px; height: 38px; }
+body.android .fwin-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* El visor se achica para que la hoja no tape el modelo. */
+body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 46%; }
+body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: calc(46% + 8px); }
+body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 0; }
+body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: 10px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  body.android[data-layout="burbuja"] .fwin {
+    left: auto !important; right: 0; top: 0 !important; bottom: 0; width: min(50%, 420px); height: auto; border-radius: 16px 0 0 16px;
+  }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 0; right: min(50%, 420px); }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: 10px; left: calc((100% - min(50%, 420px)) / 2); }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .archswitch { right: calc(min(50%, 420px) + 8px); }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { right: 0; }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { left: 50%; }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .archswitch { right: 8px; }
+}
+
+/* Menú de herramientas: sin mouse no hay "pasar por encima" y 11 botones en círculo se pisan en una pantalla chica,
+   así que en el teléfono se muestra como una cuadrícula con nombre, centrada en el visor. */
+body.android .radial-items {
+  left: 50% !important; top: 50% !important; width: min(92%, 420px); height: auto; transform: translate(-50%, -50%);
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 8px; padding: 12px;
+  background: var(--float); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
+  max-height: calc(100% - 16px); overflow-y: auto;
+}
+body.android .ritem {
+  position: static; width: auto; height: 62px; margin: 0; border-radius: 12px; transform: none !important; opacity: 1 !important;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; transition: none;
+}
+body.android .rlabel {
+  position: static; transform: none; opacity: 1; background: none; color: inherit; font-size: 11px; padding: 0; pointer-events: none;
+}
+body.android .ritem.active .rlabel { color: #fff; }
+body.android .radial:not(.open) .radial-items { display: none; }
+body.android .bubble { width: 60px; height: 60px; margin: -30px 0 0 -30px; }
+
+/* Barras sobre el visor ajustadas al ancho del teléfono. */
+body.android .archswitch { top: 8px; right: 8px; }
+body.android .archswitch > span { display: none; }
+body.android .archswitch button { padding: 7px 11px; }
+body.android .views { max-width: calc(100% - 12px); overflow-x: auto; bottom: 10px; padding: 3px; scrollbar-width: none; }
+body.android .views::-webkit-scrollbar { display: none; }
+body.android .views button { padding: 9px 12px; white-space: nowrap; }
+body.android .pickbar { left: 8px; top: 8px; max-width: calc(100% - 16px); flex-wrap: wrap; padding: 8px 12px; row-gap: 6px; }
+body.android .pickbar .btn { min-height: 38px; padding: 6px 14px; }
+body.android.picking .archswitch { display: none; }
+body.android .empty-hint { padding: 0 24px; }
+
+/* Dedos: blancos más grandes. */
+body.android .btn { min-height: 38px; }
+body.android .btn.small { min-height: 34px; }
+body.android .chip { min-height: 34px; }
+body.android input[type="range"] { height: 32px; }
+body.android input[type="number"], body.android select { min-height: 36px; }
+body.android .cbcv { touch-action: none; }
+
+/* Mira para marcar puntos con el dedo (aparece arriba del dedo, ver Viewer.showReticle). */
+.reticle {
+  position: fixed; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; pointer-events: none; z-index: 60;
+  border: 2px solid var(--yellow); box-shadow: 0 0 0 1px rgba(3, 32, 94, 0.7), 0 2px 8px rgba(0, 0, 0, 0.35); opacity: 0; will-change: transform;
+  background:
+    linear-gradient(var(--navy), var(--navy)) center / 2px 14px no-repeat,
+    linear-gradient(var(--navy), var(--navy)) center / 14px 2px no-repeat;
+}
+.reticle.on { opacity: 1; }
 /* ---- configuración inicial ---- */
 .modal .box.wide { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
 .welcome h3 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); text-align: left; }
@@ -413,3 +519,15 @@ kbd { background: var(--bg-soft, #eef3ff); border: 1px solid var(--line, #cdd7ee
 .vc-arrow:hover, .vc-home:hover { color: var(--blue); border-color: var(--blue-light); }
 .vc-up { left: 42px; top: 0; } .vc-down { left: 42px; bottom: 0; } .vc-left { left: 0; top: 42px; } .vc-right { right: 0; top: 42px; }
 .vc-home { right: 0; top: 0; font-size: 12px; }
+
+/* Cubo de vistas en el teléfono: más grande para el dedo y fuera de la hoja de herramienta (horizontal). */
+body.android .viewcube { top: 58px; right: 8px; width: 120px; height: 120px; }
+body.android .vc-arrow, body.android .vc-home { width: 34px; height: 34px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .viewcube { right: calc(min(50%, 420px) + 8px); }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .viewcube { right: 8px; }
+}
+
+/* Configuración inicial en el teléfono: las tres disposiciones en una columna (en fila se cortan). */
+body.android .welcome .opts + h3 + .opts { grid-template-columns: 1fr; }
+body.android .welcome .opt { min-height: 56px; }

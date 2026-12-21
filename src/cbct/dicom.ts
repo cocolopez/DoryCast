@@ -240,6 +240,7 @@ function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolea
   if (bits !== 16 && !(bits === 8 && !frags)) fail(`${bits} bits por píxel no soportado (se esperan 16, o 8 sin comprimir).`);
   if (!rows || !cols) fail("faltan las dimensiones de la imagen.");
   let raw: ArrayBuffer;
+  let rawOff = 0;
   if (frags) {
     // un frame por «bloque» de fragmentos: con un solo frame se juntan todos; con varios, debe haber uno por frame
     const per: Uint8Array[] = frames === 1 ? [joinParts(frags)] : frags;
@@ -260,7 +261,9 @@ function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolea
     raw = all.buffer as ArrayBuffer;
   } else {
     if (pixelLen < rows * cols * 2 * frames || pixelPos + rows * cols * 2 * frames > u.length) fail("faltan píxeles (archivo cortado).");
-    raw = buf.slice(pixelPos, pixelPos + rows * cols * 2 * frames);
+    // Sin copia intermedia: cada corte se copia directo del archivo (en un CBCT de cientos de MB evita duplicar la memoria).
+    raw = buf;
+    rawOff = pixelPos;
   }
   const signed = pixRep === 1;
   const ps = tags["00280030"] ? nums(tags["00280030"]) : [1, 1];
@@ -291,7 +294,7 @@ function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolea
   const out: DicomSlice[] = [];
   const n = rows * cols;
   for (let f = 0; f < frames; f++) {
-    const part = frames === 1 ? raw : raw.slice(f * n * 2, (f + 1) * n * 2);
+    const part = frames === 1 && rawOff === 0 ? raw : raw.slice(rawOff + f * n * 2, rawOff + (f + 1) * n * 2);
     const pos = frames === 1 ? ipp : frameIpp.length === frames ? frameIpp[f] : null;
     out.push({
       ...base,
