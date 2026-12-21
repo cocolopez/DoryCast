@@ -15,6 +15,7 @@ import android.util.Base64
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
@@ -22,8 +23,23 @@ import java.io.FileOutputStream
 import java.io.OutputStream
 
 class MainActivity : TauriActivity() {
+  private var web: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Botón «Atrás»: la página decide si cierra algo propio (ventana, menú, selección...). Si no, se sale.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val w = web
+        if (w == null) {
+          exitApp(this)
+          return
+        }
+        w.evaluateJavascript("(window.__dcBack ? window.__dcBack() : false)") { r ->
+          if (r != "true") exitApp(this)
+        }
+      }
+    })
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
       val b = insets.getInsets(
@@ -34,7 +50,14 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun exitApp(cb: OnBackPressedCallback) {
+    cb.isEnabled = false
+    onBackPressedDispatcher.onBackPressed()
+    cb.isEnabled = true
+  }
+
   override fun onWebViewCreate(webView: WebView) {
+    web = webView
     webView.addJavascriptInterface(FileSaver(), "AndroidBridge")
   }
 

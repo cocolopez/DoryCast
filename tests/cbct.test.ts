@@ -55,7 +55,7 @@ describe("lector DICOM", () => {
     expect(() => parseDicom(ab(multiframeBytes(sl)), "m.dcm")).toThrow(/multiframe/);
   });
   it("rechaza lo comprimido, lo cortado y lo que no es DICOM con mensajes claros", () => {
-    expect(() => parseDicom(ab(dicomBytes(s, { syntax: "1.2.840.10008.1.2.4.50" })), "c.dcm")).toThrow(/comprimido/);
+    expect(() => parseDicom(ab(dicomBytes(s, { syntax: "1.2.840.10008.1.2.4.100" })), "c.dcm")).toThrow(/compresión/);
     expect(() => parseDicom(ab(dicomBytes(s).slice(0, 400)), "t.dcm")).toThrow(/faltan|cortado/);
     expect(looksLikeDicom(new ArrayBuffer(200))).toBe(false);
   });

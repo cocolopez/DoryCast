@@ -83,4 +83,10 @@ describe("informe del caso", () => {
     expect((s.match(/Ancho \\\(mm\\\)/g) ?? []).length).toBeGreaterThan(2);
     checkStructure(b);
   });
+  it("con logo del consultorio: agrega la imagen en la primera página y el PDF sigue siendo válido", () => {
+    const sin = buildCaseReport(base);
+    const con = buildCaseReport({ ...base, logo: { jpeg: JPEG, w: 200, h: 80 } });
+    expect(checkStructure(con)).toBeGreaterThan(checkStructure(sin));
+    expect((latin1(con).match(/\/Subtype \/Image/g) ?? []).length).toBe((latin1(sin).match(/\/Subtype \/Image/g) ?? []).length + 1);
+  });
 });

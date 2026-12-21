@@ -2,6 +2,7 @@
 // o todas juntas; la elección se recuerda. Con la guía visible, la barra de selección de puntos
 // también muestra una indicación más detallada de cada paso.
 
+import { isAndroid } from "./chrome";
 import { loadPref, savePref } from "./prefs";
 import { toolLabel } from "./tools";
 import type { Tool } from "./tools";
@@ -137,17 +138,27 @@ export function setAllGuides(visible: boolean): void {
 export const allGuidesHidden = (): boolean => Object.keys(GUIDES).every((t) => hidden.has(t as Tool));
 
 /** Bloque HTML de la guía (o el enlace «Ver guía» si está oculta). */
+/** Textos pensados para mouse y teclado, dichos para el dedo (solo en Android). */
+const TOUCH_TEXT: [string, string][] = [
+  ["Botón izquierdo del mouse: rotar · rueda: acercar · botón derecho: mover la vista.", "Un dedo: rotar · dos dedos: acercar y mover la vista."],
+  [" También podés arrastrar el archivo y soltarlo sobre el visor.", ""],
+  ["Si te equivocás, Esc cancela y empezás de nuevo.", "Si te equivocás, tocá Cancelar y empezás de nuevo."],
+  ["Antes de hacer clic, rotá y acercá el modelo para ver bien el punto.", "Antes de marcar, rotá y acercá el modelo con dos dedos para ver bien el punto. Al marcar, la mira aparece arriba del dedo para que no lo tape."],
+  ["clic mueve el cruce, la rueda cambia de corte", "tocar mueve el cruce, arrastrar hacia arriba o abajo cambia de corte"],
+];
+export const forDevice = (html: string): string => (isAndroid() ? TOUCH_TEXT.reduce((t, [a, b]) => t.split(a).join(b), html) : html);
+
 export function guideHtml(tool: Tool): string {
   const g = GUIDES[tool];
   if (!guideVisible(tool)) {
     return `<button class="guide-show" data-guide-show="${tool}" title="Mostrar la guía de ${toolLabel(tool)}">? Ver guía</button>`;
   }
-  return `<section class="guide">
+  return forDevice(`<section class="guide">
     <div class="guide-head"><b>Cómo se hace</b>
       <button class="guide-hide" data-guide-hide="${tool}" title="Ocultar esta guía (se puede volver a mostrar)">Ya lo sé · ocultar</button></div>
     <ol>${g.steps.map((s) => `<li>${s}</li>`).join("")}</ol>
     ${g.tip ? `<p class="guide-tip">${g.tip}</p>` : ""}
-  </section>`;
+  </section>`);
 }
 
 /** Texto extra que solo aparece mientras la guía de la herramienta está visible. */

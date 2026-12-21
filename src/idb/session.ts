@@ -5,6 +5,7 @@ import { BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, Matrix4
 import type { Arch } from "../loaders";
 import { BracketMesh, bracketDims, bracketGeometry, prescriptionById, standardHeight } from "./brackets";
 import type { CustomBracket } from "./customBracket";
+import type { TrayOptions } from "./tray";
 import { adhesivePad, BracketParams, IdbArch, PlacedBracket, bracketMatrix, placeBracket } from "./placement";
 
 export const IDB_COLORS = { bracket: "#0561FD", selected: "#FEC605" };
@@ -18,6 +19,8 @@ export interface IdbState {
   adhesive: number;
   /** Base adhesiva adaptada a la corona (por defecto sí). */
   pad?: boolean;
+  /** Opciones de la guía de transferencia (espesor, piezas, asa, ventanas…). */
+  tray?: TrayOptions;
   teeth: Record<number, BracketState>;
 }
 

@@ -31,6 +31,8 @@ export interface ReportData {
   screenshots?: { label: string; jpeg: Uint8Array; w: number; h: number }[];
   /** Datos que escribe el usuario al generar el informe (no se guardan en el caso). */
   patient?: { name?: string; id?: string; professional?: string; notes?: string };
+  /** Logo del consultorio (JPEG), opcional: va en el encabezado de la primera página. */
+  logo?: { jpeg: Uint8Array; w: number; h: number };
 }
 
 const BLUE: RGB = [5, 97, 253], NAVY: RGB = [3, 32, 94], GRAY: RGB = [110, 120, 135], LIGHT: RGB = [236, 241, 250], YELLOW: RGB = [254, 198, 5];
@@ -120,8 +122,15 @@ export function buildCaseReport(d: ReportData): Uint8Array {
   doc.title = `Informe DoryCast - ${d.title}`;
   const L = new Layout(doc, d);
   const p = L.page;
-  p.text(M, L.y + 14, "Dory", { size: 24, bold: true, color: BLUE });
-  p.text(M + textWidth("Dory", 24, true), L.y + 14, "Cast", { size: 24, bold: true, color: NAVY });
+  let hx = M;
+  if (d.logo && d.logo.w > 0 && d.logo.h > 0) {
+    const k = Math.min(38 / d.logo.h, 140 / d.logo.w);
+    const lw = d.logo.w * k, lh = d.logo.h * k;
+    p.image(d.logo.jpeg, d.logo.w, d.logo.h, M, L.y - 4, lw, lh);
+    hx = M + lw + 16;
+  }
+  p.text(hx, L.y + 14, "Dory", { size: 24, bold: true, color: BLUE });
+  p.text(hx + textWidth("Dory", 24, true), L.y + 14, "Cast", { size: 24, bold: true, color: NAVY });
   p.text(A4[0] - M, L.y + 8, "Informe del caso", { size: 12, bold: true, color: NAVY, align: "right" });
   p.text(A4[0] - M, L.y + 22, d.date, { size: 9, color: GRAY, align: "right" });
   L.y += 44;

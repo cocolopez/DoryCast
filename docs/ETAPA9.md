@@ -45,6 +45,6 @@ un renderizador por software).
 ## Límites conocidos
 
 - El informe usa fuentes estándar del PDF (sin acentos raros ni símbolos fuera de Windows-1252: se reemplazan, p. ej. ≥ por >=).
-- El informe ahora pide **datos del paciente** (nombre, documento, profesional [se recuerda], observaciones; no se guardan salvo el profesional) y permite elegir **varias vistas** (actual, frontal, derecha, izquierda, oclusal sup./inf.). Sigue sin haber logo del consultorio.
+- El informe ahora pide **datos del paciente** (nombre, documento, profesional [se recuerda], observaciones; no se guardan salvo el profesional) y permite elegir **varias vistas** (actual, frontal, derecha, izquierda, oclusal sup./inf.). Desde esta versión el informe admite el **logo del consultorio** (se elige en la ventana del informe, se convierte a JPEG de hasta 400×200 px y se recuerda en el navegador, clave `dorycast.logo`; se puede quitar).
 - Los atajos de letra no se pueden cambiar; la 11.ª herramienta usa la tecla «-».
 - Carga de STL binarios acelerada (`parseBinaryStlFast`, soldadura de vértices por hash): en Node con una esfera sintética ≈1 M de vértices pasó de 3649 ms a 633 ms (mismo resultado); el BVH tarda ~1 s por millón de vértices. No se decima y PLY/STL ASCII usan el camino anterior; la segmentación no se aceleró. Medido solo con datos sintéticos, en Node (no en WebView2).

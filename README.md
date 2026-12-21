@@ -6,7 +6,7 @@ computadora; los modelos del paciente no se envían a ningún lado.
 
 _Creado por Andrés Londero._
 
-## Estado (Etapas 1 a 4)
+## Estado (Etapas 1 a 9)
 
 | Función | Estado |
 |---|---|
@@ -25,8 +25,25 @@ _Creado por Andrés Londero._
 | Cementado indirecto (brackets, guía de transferencia) | ✅ Etapa 7 (primera versión; brackets genéricos o tu propio STL, probada solo con arcadas sintéticas, ver `docs/ETAPA7.md`) |
 | CBCT (DICOM) y microtornillos | ✅ Etapa 8 (primera versión; probada solo con un CBCT sintético, ver `docs/ETAPA8.md`) |
 | Informe en PDF, atajos de teclado, resolución adaptativa con modelos pesados | ✅ Etapa 9 (primera versión, ver `docs/ETAPA9.md`) |
+| Pantalla de configuración inicial (tema y tipo de barra), burbuja como disposición predeterminada | ✅ |
+| Segmentación manual con pincel o **lazo** (varios puntos o a mano alzada; pinta lo de adentro) | ✅ |
+| **Cubo de vistas** (como Fusion 360): caras, aristas y esquinas clicables, flechas de giro y casita | ✅ |
 
 Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Interfaz
+
+- **Configuración inicial:** la primera vez (después del aviso legal) se elige el **tema** (automático, claro u
+  oscuro) y el **tipo de herramientas** (burbuja flotante, barra fija o cajón). Se ve el resultado en vivo y se
+  puede repetir desde el menú de disposición → *Configuración inicial…*. La **burbuja** es la disposición
+  predeterminada; quien ya había elegido otra la conserva.
+- **Segmentación manual:** en *Retoque manual* se elige la herramienta **Pincel** o **Lazo**. Con el lazo se
+  marcan puntos con clics (o se dibuja a mano alzada) y se cierra el contorno con *Enter*, doble clic o un clic
+  sobre el primer punto; entonces se pinta con el diente elegido todo lo que queda adentro y es visible.
+  *Backspace* quita el último punto, *Esc* descarta, *Ctrl+Z* deshace lo pintado.
+- **Cubo de vistas:** arriba a la derecha del visor. Clic en el centro de una cara = vista frontal, posterior,
+  derecha, izquierda, oclusal superior o inferior; en una arista o esquina = vista oblicua. Las flechas giran
+  45° y la casita vuelve a la vista frontal. El cubo gira junto con la cámara.
 
 ## Compilar en GitHub (instalador para Windows)
 
@@ -60,6 +77,11 @@ lo utiliza; el autor no se responsabiliza por decisiones clínicas ni por daños
 No se vende: el autor lo comparte para que lo use quien quiera.
 
 El texto se muestra en el programa (aviso al primer inicio y en "Acerca de") y vive en `src/about.ts`.
+
+## Componentes de terceros
+
+- `@cornerstonejs/codec-charls` (CharLS en WebAssembly, BSD-3): lectura de DICOM con JPEG-LS. Se carga solo al abrir un CBCT.
+- `@cornerstonejs/codec-openjpeg` (OpenJPEG compilado a WebAssembly, licencia MIT/BSD): lectura de DICOM con JPEG 2000. Se carga solo al abrir un CBCT.
 
 
 ## Android

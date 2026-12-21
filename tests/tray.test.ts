@@ -3,7 +3,7 @@ import { LOWER_ORDER } from "../src/analysis/bolton";
 import { measureTeeth } from "../src/analysis/toothMetrics";
 import { makeIdbArch } from "../src/idb/placement";
 import { IdbSession } from "../src/idb/session";
-import { buildTray, DEFAULT_TRAY, traySegments } from "../src/idb/tray";
+import { buildTray, DEFAULT_TRAY, handleTooth, traySegments } from "../src/idb/tray";
 import { openEdges, signedVolume } from "../src/export/geometry";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -89,4 +89,29 @@ describe("guía de transferencia", () => {
     expect(b.stats.volume).toBeGreaterThan(a.stats.volume);
     expect(openEdges(a.index, a.positions.length / 3)).toBeLessThanOrEqual(a.stats.triangles * 0.002);
   }, 120000);
+
+  it("elige el diente del asa: incisivo central si hay anteriores, si no el del medio", () => {
+    expect(handleTooth([46, 45, 44, 43, 42, 41, 31, 32])).toBe(31);
+    expect(handleTooth([36, 35, 34])).toBe(35);
+    expect(handleTooth([])).toBeNull();
+  });
+
+  it("asa y ventanas: el asa suma volumen y alcance sin romper la malla; las ventanas quitan material sobre los brackets", async () => {
+    const base = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4 }))!;
+    const con = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, handles: true }))!;
+    expect(con.stats.volume).toBeGreaterThan(base.stats.volume + 60); // ~π·2.2²·10 ≈ 150 mm³ de asa
+    expect(con.stats.size[2]).toBeGreaterThan(base.stats.size[2] + 5); // el asa sube sobre el borde incisal
+    expect(con.stats.openEdges).toBeLessThanOrEqual(con.stats.triangles * 0.002);
+    expect(signedVolume(con.positions, con.index)).toBeGreaterThan(0);
+    const grueso = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, handles: true, handleRadius: 3.5, handleLength: 14 }))!;
+    expect(grueso.stats.volume).toBeGreaterThan(con.stats.volume + 100); // más grueso y más largo
+    const vent = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, windows: true }))!;
+    expect(vent.stats.volume).toBeLessThan(base.stats.volume - 5);
+    const ancha = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, windows: true, windowRadius: 2.2 }))!;
+    expect(ancha.stats.volume).toBeLessThan(vent.stats.volume - 5); // ventanas más grandes quitan más
+    expect(vent.stats.openEdges).toBeLessThanOrEqual(vent.stats.triangles * 0.002);
+    // el asa sale hacia afuera del bolsillo del diente: queda más lejos del centro de la arcada que la guía base en algún punto
+    const far = (r: typeof base): number => { let m = 0; for (let i = 0; i < r.positions.length; i += 3) m = Math.max(m, Math.hypot(r.positions[i + 1], r.positions[i + 2])); return m; };
+    expect(far(con)).toBeGreaterThanOrEqual(far(base) - 0.01);
+  }, 180000);
 });

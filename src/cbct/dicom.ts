@@ -1,9 +1,13 @@
 // Lector mínimo de DICOM para CBCT/TC: una imagen por archivo, sin comprimir (Little Endian implícito o explícito).
 //
 // No es un lector general de DICOM: lee solo las etiquetas necesarias para armar el volumen y rechaza con un mensaje claro lo que
-// no soporta (JPEG con pérdida/JPEG2000, Big Endian, multiframe, color, 8 bits). Sí lee RLE Lossless y JPEG Lossless (sin pérdida), que usan algunos equipos.
+// no soporta (Big Endian, multiframe, color, 8 bits). Sí lee RLE Lossless y JPEG Lossless (sin pérdida), que usan algunos equipos.
 
 import { decodeJpegLossless } from "./jpegLossless";
+import { decodeJpegDct } from "./jpegDct";
+import { decodeJ2k } from "./j2k";
+import { decodeJls } from "./jls";
+import { bigEndianToLittle, isBigEndianDicom } from "./dicomBE";
 
 export interface DicomSlice {
   rows: number;
@@ -29,6 +33,10 @@ const SYNTAX_IMPLICIT = "1.2.840.10008.1.2";
 const SYNTAX_EXPLICIT = "1.2.840.10008.1.2.1";
 const SYNTAX_RLE = "1.2.840.10008.1.2.5";
 const JPEG_LOSSLESS = new Set(["1.2.840.10008.1.2.4.57", "1.2.840.10008.1.2.4.70"]);
+const JPEG_DCT = new Set(["1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51"]);
+const JPEG2000 = new Set(["1.2.840.10008.1.2.4.90", "1.2.840.10008.1.2.4.91"]);
+const JPEG_LS = new Set(["1.2.840.10008.1.2.4.80", "1.2.840.10008.1.2.4.81"]);
+const ENCAPSULATED = new Set([...JPEG_LOSSLESS, ...JPEG_DCT, ...JPEG2000, ...JPEG_LS]);
 
 const readStr = (buf: Uint8Array, pos: number, len: number): string => {
   let s = "";
@@ -47,8 +55,8 @@ export function looksLikeDicom(buf: ArrayBuffer): boolean {
   return (g === 0x0008 || g === 0x0002) && dv.getUint16(2, true) < 0x0100;
 }
 
-/** Junta los fragmentos de los píxeles encapsulados (se salta la tabla de offsets, que es el primer ítem). */
-function collectFragments(u: Uint8Array, dv: DataView, start: number): Uint8Array {
+/** Lista los fragmentos de los píxeles encapsulados (se salta la tabla de offsets, que es el primer ítem). */
+function collectFragments(u: Uint8Array, dv: DataView, start: number): Uint8Array[] {
   const parts: Uint8Array[] = [];
   let p = start, first = true;
   while (p + 8 <= u.length) {
@@ -59,11 +67,16 @@ function collectFragments(u: Uint8Array, dv: DataView, start: number): Uint8Arra
     first = false;
     p += 8 + len;
   }
+  return parts;
+}
+
+const joinParts = (parts: Uint8Array[]): Uint8Array => {
+  if (parts.length === 1) return parts[0];
   const out = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
   let o = 0;
   for (const b of parts) { out.set(b, o); o += b.length; }
   return out;
-}
+};
 
 /** RLE Lossless (PackBits por segmento) de una imagen de 16 bits: segmento 0 = byte alto, segmento 1 = byte bajo. */
 export function decodeRle16(d: Uint8Array, n: number): ArrayBuffer {
@@ -121,7 +134,16 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
   return parseDicomInner(buf, fileName, false)[0];
 }
 
-function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
+function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
+  let buf = buf0;
+  if (isBigEndianDicom(new Uint8Array(buf0))) {
+    try {
+      const le = bigEndianToLittle(new Uint8Array(buf0));
+      buf = le.buffer.slice(le.byteOffset, le.byteOffset + le.byteLength) as ArrayBuffer;
+    } catch (e) {
+      throw new Error(`${fileName}: ${(e as Error).message}`);
+    }
+  }
   const u = new Uint8Array(buf);
   const dv = new DataView(buf);
   const fail = (msg: string): never => {
@@ -132,7 +154,7 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
   let explicit = true;
   let metaEnd = -1;
   const tags: Record<string, string> = {};
-  let rleData: Uint8Array | null = null;
+  let frags: Uint8Array[] | null = null;
   const shared: [number, number][] = [];
   const perFrame: [number, number][] = [];
   let rows = 0, cols = 0, bits = 0, pixRep = 0, spp = 1, frames = 1, pixelPos = -1, pixelLen = 0;
@@ -173,9 +195,8 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
     // Terminó el encabezado «meta» (grupo 0002): desde acá manda la sintaxis de transferencia.
     if (g !== 0x0002 && metaEnd < 0) {
       metaEnd = pos;
-      if (syntax && syntax !== SYNTAX_IMPLICIT && syntax !== SYNTAX_EXPLICIT && syntax !== SYNTAX_RLE && !JPEG_LOSSLESS.has(syntax)) {
-        if (syntax === "1.2.840.10008.1.2.2") fail("DICOM Big Endian no soportado.");
-        fail("el DICOM está comprimido (JPEG/JPEG2000/RLE) y DoryCast aún no lo lee; exportalo sin compresión desde el software del tomógrafo.");
+      if (syntax && syntax !== SYNTAX_IMPLICIT && syntax !== SYNTAX_EXPLICIT && syntax !== SYNTAX_RLE && !ENCAPSULATED.has(syntax)) {
+        fail(`el DICOM usa una compresión que DoryCast no lee (${syntax}); exportalo sin compresión, en RLE, JPEG Lossless, JPEG 2000 o JPEG-LS.`);
       }
       explicit = syntax !== SYNTAX_IMPLICIT;
     }
@@ -191,8 +212,8 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
     if (g === 0x7fe0 && e === 0x0010) {
       pixelPos = start;
       pixelLen = len;
-      if (len === 0xffffffff && syntax !== SYNTAX_RLE && !JPEG_LOSSLESS.has(syntax)) fail("los píxeles están encapsulados (formato comprimido), no soportado todavía.");
-      if (len === 0xffffffff) rleData = collectFragments(u, dv, start);
+      if (len === 0xffffffff && syntax !== SYNTAX_RLE && !ENCAPSULATED.has(syntax)) fail("los píxeles están encapsulados (formato comprimido), no soportado todavía.");
+      if (len === 0xffffffff) frags = collectFragments(u, dv, start);
       break;
     }
     if (g === 0x5200 && (e === 0x9229 || e === 0x9230)) {
@@ -216,24 +237,27 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
   frames = Number(tags["00280008"] ?? 1) || 1;
   if (frames > 1 && !allowMulti) fail("DICOM multiframe (varias imágenes en un archivo).");
   if (spp !== 1) fail("imagen en color, no soportada.");
-  if (bits !== 16) fail(`${bits} bits por píxel no soportado (se esperan 16).`);
+  if (bits !== 16 && !(bits === 8 && !frags)) fail(`${bits} bits por píxel no soportado (se esperan 16, o 8 sin comprimir).`);
   if (!rows || !cols) fail("faltan las dimensiones de la imagen.");
   let raw: ArrayBuffer;
-  if (rleData && frames > 1) fail("multiframe con RLE no soportado; exportalo sin compresión.");
-  if (rleData && JPEG_LOSSLESS.has(syntax)) {
+  if (frags) {
+    // un frame por «bloque» de fragmentos: con un solo frame se juntan todos; con varios, debe haber uno por frame
+    const per: Uint8Array[] = frames === 1 ? [joinParts(frags)] : frags;
+    if (per.length !== frames) fail(`no puedo separar los ${frames} frames comprimidos (hay ${per.length} fragmentos).`);
+    const n0 = rows * cols;
+    const all = new Uint16Array(n0 * frames);
     try {
-      const j = decodeJpegLossless(rleData);
-      if (j.width !== cols || j.height !== rows) throw new Error("el JPEG no coincide con las dimensiones de la imagen.");
-      raw = j.data.buffer.slice(j.data.byteOffset, j.data.byteOffset + j.data.byteLength) as ArrayBuffer;
+      per.forEach((f, i) => all.set(decodeFrame(syntax, f, rows, cols), i * n0));
     } catch (e) {
       return fail((e as Error).message);
     }
-  } else if (rleData) {
-    try {
-      raw = decodeRle16(rleData, rows * cols);
-    } catch (e) {
-      return fail((e as Error).message);
-    }
+    raw = all.buffer as ArrayBuffer;
+  } else if (bits === 8) {
+    const n8 = rows * cols * frames;
+    if (pixelLen < n8 || pixelPos + n8 > u.length) fail("faltan píxeles (archivo cortado).");
+    const all = new Uint16Array(n8);
+    for (let i = 0; i < n8; i++) all[i] = pixRep === 1 ? ((u[pixelPos + i] << 24) >> 24) & 0xffff : u[pixelPos + i];
+    raw = all.buffer as ArrayBuffer;
   } else {
     if (pixelLen < rows * cols * 2 * frames || pixelPos + rows * cols * 2 * frames > u.length) fail("faltan píxeles (archivo cortado).");
     raw = buf.slice(pixelPos, pixelPos + rows * cols * 2 * frames);
@@ -277,4 +301,17 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
     });
   }
   return out;
+}
+
+/** Decodifica un frame comprimido y devuelve rows×cols valores de 16 bits (patrón de bits crudo, con o sin signo). */
+function decodeFrame(syntax: string, f: Uint8Array, rows: number, cols: number): Uint16Array {
+  const chk = (w: number, h: number): void => {
+    if (w !== cols || h !== rows) throw new Error("la imagen comprimida no coincide con las dimensiones del DICOM.");
+  };
+  if (syntax === SYNTAX_RLE) return new Uint16Array(decodeRle16(f, rows * cols));
+  if (JPEG_LOSSLESS.has(syntax)) { const j = decodeJpegLossless(f); chk(j.width, j.height); return j.data; }
+  if (JPEG_DCT.has(syntax)) { const j = decodeJpegDct(f); chk(j.width, j.height); return j.data; }
+  if (JPEG2000.has(syntax)) { const j = decodeJ2k(f); chk(j.width, j.height); return j.data; }
+  if (JPEG_LS.has(syntax)) { const j = decodeJls(f); chk(j.width, j.height); return j.data; }
+  throw new Error("formato comprimido no soportado.");
 }

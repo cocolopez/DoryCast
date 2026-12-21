@@ -87,7 +87,7 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ET
 ## Android
 
 También se compila como APK (mismo código, job `android` del workflow). Ver `docs/ANDROID.md`. Todo ajuste
-de interfaz para teléfono va bajo `body.android` en `style.css` para no tocar el escritorio. Todo guardado de archivos
+de interfaz para teléfono (hoja inferior, menú ☰, cuadrícula de herramientas, gestos de dedo) va bajo `body.android` en `style.css` para no tocar el escritorio. Todo guardado de archivos
 pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` → Descargas/DoryCast).
 
 ## Convenciones
@@ -134,8 +134,8 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
   El bracket propio de la Etapa 7 ahora se guarda en el `.dory` (`idbCustom`).
 - **Etapa 9 (hecha, primera versión):** botón «Informe (PDF)» (`src/report/`, escritor de PDF propio), atajos de teclado
   (`src/ui/shortcuts.ts`, ayuda con `?`) y resolución adaptativa con modelos pesados. Ver `docs/ETAPA9.md`.
-- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe sin comprimir y JPEG Lossless (`src/cbct/jpegLossless.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL. Ver los «Límites conocidos» de ETAPA7/8/9. 207 tests.
-- **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, DICOM JPEG/JPEG2000,
+- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe (también comprimido), JPEG Lossless, JPEG con pérdida, JPEG 2000, JPEG-LS, Big Endian y 8 bits (`src/cbct/jpegLossless.ts`, `jpegDct.ts`, `j2k.ts`, `jls.ts`, `dicomBE.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL, raíces afinadas con el CBCT (`refineRoots`, casillas en el panel CBCT), logo del consultorio en el informe, asas y ventanas en la guía (`handleTooth`, opciones `handles`/`windows` en `src/idb/tray.ts`). Ver los «Límites conocidos» de ETAPA7/8/9. 236 tests.
+- **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, 
   decimación de modelos pesados, bracket/guía por segmentos. Siguen pendientes
   afinar la segmentación con un escaneo real.
 
@@ -165,3 +165,4 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
 - No hay `Cargo.lock` (se genera en la primera compilación; conviene subirlo al repo después).
 - Los umbrales de forma de arcada (`ARCH_FORM_THRESHOLDS`) son orientativos.
 - Mail de contacto pendiente en `src/about.ts`.
+- **Interfaz (posterior):** disposición predeterminada = burbuja (`DEFAULT_LAYOUT` en `src/ui/layout.ts`); pantalla de configuración inicial `src/ui/welcome.ts` (pref `configInicial`, menú «Configuración inicial…»); lazo en el retoque manual (`src/analysis/lasso.ts` pura + lógica de proyección/oclusión en `viewer.ts`: `setLasso`, `lassoSelect`; solo pinta vértices visibles); cubo de vistas `src/ui/viewCube.ts` (CSS 3D) que reemplazó la barra inferior de vistas (`viewer.setViewDirection`, `orbitBy`). Límites: el cubo no se arrastra para orbitar; el lazo no pinta zonas ocultas. Probado solo con datos sintéticos. 236 tests.

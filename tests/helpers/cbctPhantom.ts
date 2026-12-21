@@ -6,6 +6,8 @@ export interface PhantomOpts {
   spacing?: number;
   /** Cavidad de aire (tipo seno) bajo la superficie. */
   cavity?: boolean;
+  /** Si se da, reemplaza al fantoma estándar: HU en cada punto (mm del paciente). */
+  fn?: (x: number, y: number, z: number) => number;
 }
 
 /**
@@ -14,6 +16,7 @@ export interface PhantomOpts {
  * hace de raíz. Con `cavity`, una caja de aire entre z = −12 y −6 en |x|,|y| < 3 mm.
  */
 export function phantomHU(x: number, y: number, z: number, o: PhantomOpts = {}): number {
+  if (o.fn) return o.fn(x, y, z);
   if (z > 0) return -1000;
   if (Math.hypot(x - 8, y) < 2) return 1700;
   if (z > -1) return 1200;
@@ -41,7 +44,7 @@ const enc = (s: string): number[] => [...s].map((c) => c.charCodeAt(0));
 const evenStr = (s: string, pad = " "): number[] => (s.length % 2 ? enc(s + pad) : enc(s));
 
 /** Escribe un DICOM de un corte (Little Endian explícito o implícito). */
-export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: string; withSequence?: boolean; rle?: boolean; jpeg?: { sel?: number; restart?: number } } = {}): Uint8Array {
+export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: string; withSequence?: boolean; rle?: boolean; jpeg?: { sel?: number; restart?: number }; jpegRaw?: { syntax: string; bytes: Uint8Array } } = {}): Uint8Array {
   const out: number[] = [];
   const u16 = (v: number): number[] => [v & 255, (v >> 8) & 255];
   const u32 = (v: number): number[] => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
@@ -54,7 +57,7 @@ export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: st
     } else out.push(...u32(data.length));
     out.push(...data);
   };
-  const syntax = opt.syntax ?? (opt.jpeg ? "1.2.840.10008.1.2.4.70" : opt.rle ? "1.2.840.10008.1.2.5" : opt.implicit ? "1.2.840.10008.1.2" : "1.2.840.10008.1.2.1");
+  const syntax = opt.syntax ?? (opt.jpegRaw ? opt.jpegRaw.syntax : opt.jpeg ? "1.2.840.10008.1.2.4.70" : opt.rle ? "1.2.840.10008.1.2.5" : opt.implicit ? "1.2.840.10008.1.2" : "1.2.840.10008.1.2.1");
   for (let i = 0; i < 128; i++) out.push(0);
   out.push(...enc("DICM"));
   el(0x0002, 0x0010, "UI", evenStr(syntax, "\0"), true);
@@ -86,9 +89,9 @@ export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: st
   el(0x0028, 0x1053, "DS", evenStr(String(s.slope)), ex);
   const px: number[] = [];
   for (const v of s.pixels) px.push(v & 255, (v >> 8) & 255);
-  if (opt.jpeg) {
+  if (opt.jpeg || opt.jpegRaw) {
     const raw = Uint16Array.from(s.pixels, (v) => v & 0xffff);
-    const frag = Array.from(jpegLosslessEncode(raw, s.cols, s.rows, opt.jpeg.sel ?? 1, opt.jpeg.restart ?? 0));
+    const frag = opt.jpegRaw ? Array.from(opt.jpegRaw.bytes) : Array.from(jpegLosslessEncode(raw, s.cols, s.rows, opt.jpeg!.sel ?? 1, opt.jpeg!.restart ?? 0));
     if (frag.length % 2) frag.push(0);
     out.push(...u16(0x7fe0), ...u16(0x0010), ...enc("OB"), 0, 0, ...u32(0xffffffff));
     out.push(...u16(0xfffe), ...u16(0xe000), ...u32(0));
@@ -126,7 +129,7 @@ export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: st
 }
 
 /** DICOM multiframe sin comprimir (explícito LE): un archivo con todos los cortes; posiciones por frame en la secuencia 5200,9230. */
-export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean } = {}): Uint8Array {
+export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean; syntax?: string; frames?: Uint8Array[]; bits8?: boolean } = {}): Uint8Array {
   const out: number[] = [];
   const u16 = (v: number): number[] => [v & 255, (v >> 8) & 255];
   const u32 = (v: number): number[] => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
@@ -139,13 +142,13 @@ export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean 
   const s0 = slices[0];
   for (let i = 0; i < 128; i++) out.push(0);
   out.push(...enc("DICM"));
-  el(0x0002, 0x0010, "UI", evenStr("1.2.840.10008.1.2.1", "\0"));
+  el(0x0002, 0x0010, "UI", evenStr(opt.syntax ?? "1.2.840.10008.1.2.1", "\0"));
   el(0x0020, 0x000e, "UI", evenStr(s0.series, "\0"));
   el(0x0028, 0x0002, "US", u16(1));
   el(0x0028, 0x0008, "IS", evenStr(String(slices.length)));
   el(0x0028, 0x0010, "US", u16(s0.rows));
   el(0x0028, 0x0011, "US", u16(s0.cols));
-  el(0x0028, 0x0100, "US", u16(16));
+  el(0x0028, 0x0100, "US", u16(opt.bits8 ? 8 : 16));
   el(0x0028, 0x0103, "US", u16(s0.signed ? 1 : 0));
   el(0x0028, 0x1052, "DS", evenStr(String(s0.intercept)));
   el(0x0028, 0x1053, "DS", evenStr(String(s0.slope)));
@@ -172,9 +175,80 @@ export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean 
       for (const s of slices) item(() => el(0x0020, 0x0032, "DS", evenStr((s.position ?? [0, 0, 0]).join("\\"))));
     });
   }
+  if (opt.frames) {
+    out.push(...u16(0x7fe0), ...u16(0x0010), ...enc("OB"), 0, 0, ...u32(0xffffffff));
+    out.push(...u16(0xfffe), ...u16(0xe000), ...u32(0)); // tabla de offsets vacía
+    for (const f of opt.frames) {
+      const b = Array.from(f);
+      if (b.length % 2) b.push(0);
+      out.push(...u16(0xfffe), ...u16(0xe000), ...u32(b.length), ...b);
+    }
+    out.push(...u16(0xfffe), ...u16(0xe0dd), ...u32(0));
+    return Uint8Array.from(out);
+  }
   const px: number[] = [];
-  for (const s of slices) for (const v of s.pixels) px.push(v & 255, (v >> 8) & 255);
-  el(0x7fe0, 0x0010, "OW", px);
+  for (const s of slices) for (const v of s.pixels) { if (opt.bits8) px.push(v & 255); else px.push(v & 255, (v >> 8) & 255); }
+  el(0x7fe0, 0x0010, opt.bits8 ? "OB" : "OW", px);
+  return Uint8Array.from(out);
+}
+
+/** Codificador JPEG secuencial (DCT) mínimo, 1 componente, 8 o 12 bits, cuantización plana `q`. Huffman: DC 5 bits (cat. 0..15), AC 8 bits (símbolos 0..127) o 9 bits (128..255). */
+export function jpegDctEncode(px: ArrayLike<number>, w: number, h: number, bitsP = 12, q = 1, restart = 0): Uint8Array {
+  const zz = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63];
+  const out: number[] = [0xff, 0xd8];
+  const be = (v: number): number[] => [(v >> 8) & 255, v & 255];
+  const seg = (m: number, body: number[]): void => { out.push(0xff, m, ...be(body.length + 2), ...body); };
+  seg(0xdb, [0, ...zz.map(() => q)]);
+  seg(bitsP === 8 ? 0xc0 : 0xc1, [bitsP, ...be(h), ...be(w), 1, 1, 0x11, 0]);
+  const dcCounts = new Array(16).fill(0); dcCounts[4] = 16;
+  seg(0xc4, [0x00, ...dcCounts, ...Array.from({ length: 16 }, (_, i) => i)]);
+  const acCounts = new Array(16).fill(0); acCounts[7] = 128; acCounts[8] = 128;
+  seg(0xc4, [0x10, ...acCounts, ...Array.from({ length: 256 }, (_, i) => i)]);
+  if (restart) seg(0xdd, be(restart));
+  seg(0xda, [1, 1, 0x00, 0, 63, 0]);
+  let acc = 0, n = 0;
+  const put = (v: number, bits: number): void => {
+    for (let i = bits - 1; i >= 0; i--) {
+      acc = (acc << 1) | ((v >> i) & 1); n++;
+      if (n === 8) { out.push(acc); if (acc === 0xff) out.push(0); acc = 0; n = 0; }
+    }
+  };
+  const flush = (): void => { while (n !== 0) put(1, 1); };
+  const putAc = (sy: number): void => (sy < 128 ? put(sy, 8) : put(256 + sy - 128, 9));
+  const cat = (v: number): number => (v === 0 ? 0 : 32 - Math.clz32(Math.abs(v)));
+  const putVal = (v: number, c: number): void => { if (c) put(v < 0 ? v + (1 << c) - 1 : v, c); };
+  const shift = 1 << (bitsP - 1);
+  const bw = Math.ceil(w / 8), bh = Math.ceil(h / 8);
+  let pred = 0, since = 0, rst = 0;
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    if (restart && since === restart) { flush(); out.push(0xff, 0xd0 + (rst++ & 7)); since = 0; pred = 0; }
+    since++;
+    const blk: number[] = [];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const xx = Math.min(bx * 8 + x, w - 1), yy = Math.min(by * 8 + y, h - 1);
+      blk.push(px[yy * w + xx] - shift);
+    }
+    const F: number[] = new Array(64);
+    for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) {
+      let sum = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) sum += blk[y * 8 + x] * Math.cos(((2 * x + 1) * u * Math.PI) / 16) * Math.cos(((2 * y + 1) * v * Math.PI) / 16);
+      F[v * 8 + u] = Math.round((0.25 * (u ? 1 : Math.SQRT1_2) * (v ? 1 : Math.SQRT1_2) * sum) / q);
+    }
+    const dcd = F[0] - pred; pred = F[0];
+    const c0 = cat(dcd); put(c0, 5); putVal(dcd, c0);
+    let run = 0;
+    for (let k = 1; k < 64; k++) {
+      const v = F[zz[k]];
+      if (v === 0) { run++; continue; }
+      while (run > 15) { putAc(0xf0); run -= 16; }
+      const c = cat(v);
+      putAc((run << 4) | c); putVal(v, c);
+      run = 0;
+    }
+    if (run) putAc(0x00);
+  }
+  flush();
+  out.push(0xff, 0xd9);
   return Uint8Array.from(out);
 }
 
@@ -220,5 +294,47 @@ export function jpegLosslessEncode(px: ArrayLike<number>, w: number, h: number, 
   }
   flush();
   out.push(0xff, 0xd9);
+  return Uint8Array.from(out);
+}
+
+
+/** DICOM Explicit VR Big Endian armado a mano (independiente del lector): un corte de 16 bits con una secuencia de ejemplo. */
+export function bigEndianBytes(s: DicomSlice): Uint8Array {
+  const out: number[] = [];
+  const le16 = (v: number): number[] => [v & 255, (v >> 8) & 255];
+  const be16 = (v: number): number[] => [(v >> 8) & 255, v & 255];
+  const be32 = (v: number): number[] => [(v >>> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+  const str = (t: string): number[] => Array.from(t, (c) => c.charCodeAt(0));
+  for (let i = 0; i < 128; i++) out.push(0);
+  out.push(...str("DICM"));
+  const uid = str("1.2.840.10008.1.2.2\0");
+  out.push(...le16(2), ...le16(0x10), ...str("UI"), ...le16(uid.length), ...uid);
+  const ev = (g: number, e: number, vr: string, data: number[]): void => {
+    out.push(...be16(g), ...be16(e), ...str(vr));
+    if (["OB", "OW", "SQ", "UN", "UT"].includes(vr)) out.push(0, 0, ...be32(data.length)); else out.push(...be16(data.length));
+    out.push(...data);
+  };
+  const pad = (t: string, c = " "): number[] => str(t.length % 2 ? t + c : t);
+  ev(0x0008, 0x0016, "UI", pad("1.2.840.10008.5.1.4.1.1.2", "\0"));
+  // secuencia con longitud indefinida y un ítem con un US (para probar la recursión)
+  out.push(...be16(0x0008), ...be16(0x1140), ...str("SQ"), 0, 0, ...be32(0xffffffff));
+  out.push(...be16(0xfffe), ...be16(0xe000), ...be32(0xffffffff));
+  ev(0x0028, 0x0010, "US", be16(7));
+  out.push(...be16(0xfffe), ...be16(0xe00d), ...be32(0), ...be16(0xfffe), ...be16(0xe0dd), ...be32(0));
+  ev(0x0020, 0x000e, "UI", pad(s.series || "1.2.3", "\0"));
+  ev(0x0020, 0x0013, "IS", pad(String(s.instance)));
+  if (s.position) ev(0x0020, 0x0032, "DS", pad(s.position.join("\\")));
+  ev(0x0020, 0x0037, "DS", pad((s.orientation ?? [1, 0, 0, 0, 1, 0]).join("\\")));
+  ev(0x0028, 0x0002, "US", be16(1));
+  ev(0x0028, 0x0010, "US", be16(s.rows));
+  ev(0x0028, 0x0011, "US", be16(s.cols));
+  ev(0x0028, 0x0030, "DS", pad(`${s.spacing[0]}\\${s.spacing[1]}`));
+  ev(0x0028, 0x0100, "US", be16(16));
+  ev(0x0028, 0x0103, "US", be16(s.signed ? 1 : 0));
+  ev(0x0028, 0x1052, "DS", pad(String(s.intercept)));
+  ev(0x0028, 0x1053, "DS", pad(String(s.slope)));
+  const px: number[] = [];
+  for (const v of s.pixels) px.push(...be16(v & 0xffff));
+  ev(0x7fe0, 0x0010, "OW", px);
   return Uint8Array.from(out);
 }

@@ -78,6 +78,7 @@ export class IdbController {
         const saved = this.pending[a];
         if (saved) {
           s.importState(saved);
+          if (saved.tray) this.trayOpt = { ...DEFAULT_TRAY, ...saved.tray };
           delete this.pending[a];
         }
       } else s.rebind(idb);
@@ -109,7 +110,7 @@ export class IdbController {
 
   exportState(): Partial<Record<Arch, IdbState>> {
     const out: Partial<Record<Arch, IdbState>> = {};
-    for (const a of this.have()) out[a] = this.sessions[a]!.exportState();
+    for (const a of this.have()) out[a] = { ...this.sessions[a]!.exportState(), tray: { ...this.trayOpt } };
     for (const a of ["upper", "lower"] as Arch[]) if (!out[a] && this.pending[a]) out[a] = this.pending[a];
     return out;
   }
@@ -228,6 +229,12 @@ export class IdbController {
         <select id="tr-cov"><option value="vestibular" ${o.coverage === "vestibular" ? "selected" : ""}>Vestibular y oclusal</option><option value="completa" ${o.coverage === "completa" ? "selected" : ""}>Completa</option></select></div>
       <div class="row"><span class="grow sub">Piezas</span>
         <select id="tr-seg"><option value="unica" ${o.segments === "unica" ? "selected" : ""}>Una sola bandeja</option><option value="tres" ${o.segments === "tres" ? "selected" : ""}>Tres segmentos (3-3 y posteriores)</option></select></div>
+      <div class="row" style="flex-wrap:wrap">
+        <label class="chk"><input type="checkbox" id="tr-handles" ${o.handles ? "checked" : ""}/> Asa de agarre</label>
+        <span class="sub">largo (mm)</span><input type="number" id="tr-hlen" min="4" max="25" step="1" value="${o.handleLength ?? 10}" style="width:56px"/>
+        <span class="sub">radio (mm)</span><input type="number" id="tr-hrad" min="1" max="4" step="0.1" value="${o.handleRadius ?? 2.2}" style="width:56px"/>
+        <label class="chk"><input type="checkbox" id="tr-windows" ${o.windows ? "checked" : ""}/> Ventanas sobre los brackets</label>
+        <span class="sub">radio (mm)</span><input type="number" id="tr-wrad" min="0.6" max="2.5" step="0.1" value="${o.windowRadius ?? 1.3}" style="width:56px"/></div>
       <div class="row"><span class="grow sub">Calidad</span>
         <select id="tr-q"><option value="0.4" ${o.voxel === 0.4 ? "selected" : ""}>Rápida (0,4 mm)</option><option value="0.3" ${o.voxel === 0.3 ? "selected" : ""}>Normal (0,3 mm)</option><option value="0.25" ${o.voxel === 0.25 ? "selected" : ""}>Fina (0,25 mm)</option></select></div>
       <div class="row" style="flex-wrap:wrap">
@@ -335,6 +342,11 @@ export class IdbController {
     h.querySelector("#tr-cl")!.addEventListener("change", () => (this.trayOpt.clearance = Math.min(0.5, Math.max(0, num("#tr-cl") || 0))));
     h.querySelector("#tr-cov")!.addEventListener("change", (e) => (this.trayOpt.coverage = (e.target as HTMLSelectElement).value as TrayOptions["coverage"]));
     h.querySelector("#tr-seg")!.addEventListener("change", (e) => (this.trayOpt.segments = (e.target as HTMLSelectElement).value as TrayOptions["segments"]));
+    h.querySelector("#tr-handles")!.addEventListener("change", (e) => (this.trayOpt.handles = (e.target as HTMLInputElement).checked));
+    h.querySelector("#tr-hlen")!.addEventListener("change", () => (this.trayOpt.handleLength = Math.min(25, Math.max(4, num("#tr-hlen") || 10))));
+    h.querySelector("#tr-hrad")!.addEventListener("change", () => (this.trayOpt.handleRadius = Math.min(4, Math.max(1, num("#tr-hrad") || 2.2))));
+    h.querySelector("#tr-wrad")!.addEventListener("change", () => (this.trayOpt.windowRadius = Math.min(2.5, Math.max(0.6, num("#tr-wrad") || 1.3))));
+    h.querySelector("#tr-windows")!.addEventListener("change", (e) => (this.trayOpt.windows = (e.target as HTMLInputElement).checked));
     h.querySelector("#tr-q")!.addEventListener("change", (e) => (this.trayOpt.voxel = Number((e.target as HTMLSelectElement).value)));
     h.querySelector("#tr-go")!.addEventListener("click", () => void this.generateTray(s));
     h.querySelector("#tr-stl")!.addEventListener("click", () => void this.exportTray(s));

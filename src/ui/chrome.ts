@@ -8,6 +8,9 @@ export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_
 /** Android (la app empaquetada con Tauri móvil). Allí no hay ventana de escritorio que manejar. */
 export const isAndroid = (): boolean => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
+/** Distancia (px) que puede moverse un toque/clic y seguir contando como "clic": el dedo tiembla más que el mouse. */
+export const clickSlop = (e: { pointerType?: string }): number => (e.pointerType === "touch" ? 12 : 4);
+
 type AppWindow = {
   minimize(): Promise<void>;
   toggleMaximize(): Promise<void>;

@@ -10,6 +10,36 @@ Misma app (Tauri 2 + TypeScript) compilada también como APK. El código es el m
 - `src/style.css` (final del archivo): reglas `body.android` (barra en varias filas, sin controles de ventana ni
   pantalla completa, botones más grandes, márgenes seguros). **El escritorio no cambia.**
 
+## Uso táctil y pantalla chica (revisión)
+
+Todo bajo `body.android` / `isAndroid()`; el escritorio no cambia.
+
+- **Barra de arriba:** una sola fila; los botones de archivo (abrir, guardar, informe, acerca de) salen con **☰**.
+- **Herramientas:** la ventana flotante pasa a ser una **hoja** (abajo en vertical, a la derecha en horizontal) y el visor se
+  achica para no quedar tapado. El menú circular pasa a ser una **cuadrícula con nombres** (11 botones en círculo se pisan).
+- **Pincel de segmentación:** un dedo pinta, dos dedos rotan y acercan (`controls.touches` en `viewer.setBrush`). Antes el
+  mismo dedo pintaba y rotaba a la vez.
+- **Clics:** el dedo puede moverse 12 px y seguir contando como toque (`clickSlop`, 4 px con mouse). Gizmo del Setup: si el toque
+  no cae justo sobre una flecha o aro, se busca alrededor (`TOUCH_PROBES`).
+- **CBCT:** sin rueda, arrastrar hacia arriba/abajo sobre un corte cambia de corte (tocar mueve el cruce).
+- **Textos:** las guías y mensajes que hablan de mouse/teclado (rueda, botón derecho, Ctrl+Z, Esc) se dicen con dedos
+  (`forDevice` en `guide.ts`).
+- **Otros:** sin zoom de página con doble toque, sin menú de pulsación larga sobre el visor, blancos táctiles más grandes.
+- **Marcar puntos con el dedo:** al apoyar el dedo aparece una **mira** 70 px más arriba (`Viewer.showReticle`, baja si el dedo
+  está pegado al borde); se mueve con el dedo y el punto se marca **al soltar**. Mientras se marcan puntos o se usa el pincel,
+  un dedo maneja la mira/pincel y **dos dedos** rotan y acercan (`Viewer.updateTouchMode`).
+- **Lazo del retoque:** con el dedo se toca para poner puntos o se dibuja a mano alzada (tolerancia de 12 px antes de contar
+  como trazo); «Pintar lo marcado», «Quitar punto» y «Descartar» reemplazan a Enter, Retroceso y Esc.
+- **Cubo de vistas:** reemplazó a la barra de vistas; en Android es más grande y, en horizontal, se corre para no quedar bajo la hoja.
+- **Configuración inicial:** en el teléfono las tres disposiciones van en una columna (en fila se cortaban). Android arranca con
+  la burbuja, que es la predeterminada.
+- **Segundo dedo = gesto de cámara:** si se apoya otro dedo, se cancela el punto en curso y se **deshace la pincelada**
+  (`BrushHandlers.onCancel`), así rotar con dos dedos no deja manchas.
+- **Botón Atrás:** `MainActivity.kt` le pregunta a la página (`window.__dcBack`, `src/ui/backButton.ts`). Cierra en orden:
+  diálogo → menú ☰ → menú de disposición → menú de herramientas → selección de puntos → pincel → hoja de la herramienta.
+  Sin nada abierto avisa «Tocá Atrás otra vez para salir» y sale al segundo toque (2,5 s).
+- **Pendiente:** probar todo en un teléfono real (la mira y el Atrás se probaron solo con emulación y pruebas unitarias).
+
 ## Guardar archivos en Android
 
 El WebView no descarga archivos creados en memoria y el selector de archivos de Tauri escribe 0 bytes con `content://`.

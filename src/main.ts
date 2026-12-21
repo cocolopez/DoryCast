@@ -33,6 +33,7 @@ import { archLength, measureTeeth } from "./analysis/toothMetrics";
 import type { ToothMetric } from "./analysis/toothMetrics";
 import { polylineLength } from "./analysis/vec";
 import { LabelHistory, paintSphere } from "./analysis/brush";
+import { paintVertices } from "./analysis/lasso";
 import {
   APP_NAME,
   APP_VERSION,
@@ -45,7 +46,10 @@ import {
 import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from "./ui/theme";
 import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
+import { createBackHandler } from "./ui/backButton";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
+import { showWelcome, welcomeDone } from "./ui/welcome";
+import { mountViewCube } from "./ui/viewCube";
 import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
 import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
@@ -95,7 +99,7 @@ const state = {
   // Por defecto, de primer molar a primer molar (los 12 dientes del análisis de Bolton).
   segTeeth: { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] } as Record<Arch, number[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
-  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null },
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -139,7 +143,7 @@ $("#app").innerHTML = `
       <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
       <div class="menu" id="layout-menu">${(Object.keys(LAYOUT_LABELS) as LayoutMode[])
         .map((m) => `<button data-layout="${m}"><b>${LAYOUT_LABELS[m].title}</b><span>${LAYOUT_LABELS[m].desc}</span></button>`)
-        .join("")}</div>
+        .join("")}<button data-open-welcome class="menu-sep"><b>Configuración inicial…</b><span>Tema y forma de las herramientas</span></button></div>
     </div>
     <button class="tbtn" id="btn-guide" title="Mostrar u ocultar las guías">${icon("ayuda")}</button>
     <button class="tbtn" id="btn-theme" title="Modo oscuro / claro"></button>
@@ -163,21 +167,10 @@ $("#app").innerHTML = `
     <button class="drawer-handle" id="drawer-handle">›</button>
     <main class="stage" id="stage">
       <div id="viewport"></div>
-      <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>Arrastrá un archivo .STL o .PLY, o usá los botones de arriba</span></div>
+      <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>${chrome.isAndroid() ? "Tocá ☰ arriba y elegí «Abrir superior» o «Abrir inferior»" : "Arrastrá un archivo .STL o .PLY, o usá los botones de arriba"}</span></div>
       <div class="archswitch" id="archswitch"><span>Arcadas</span>
         <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button></div>
       <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
-      <div class="views">${(
-        [
-          ["frontal", "Frontal"],
-          ["derecha", "Derecha"],
-          ["izquierda", "Izquierda"],
-          ["oclusalSup", "Superior"],
-          ["oclusalInf", "Inferior"],
-        ] as [ViewName, string][]
-      )
-        .map(([v, l]) => `<button data-view="${v}">${l}</button>`)
-        .join("")}</div>
     </main>
   </div>
   <footer class="statusbar"><span id="status">Listo</span></footer>
@@ -251,6 +244,10 @@ const layoutMenu = $("#layout-menu");
 $("#btn-layout").addEventListener("click", (e) => {
   e.stopPropagation();
   layoutMenu.classList.toggle("open");
+});
+layoutMenu.querySelector("[data-open-welcome]")!.addEventListener("click", () => {
+  layoutMenu.classList.remove("open");
+  showWelcome(layout, syncLayoutMenu);
 });
 layoutMenu.querySelectorAll<HTMLButtonElement>("[data-layout]").forEach((b) =>
   b.addEventListener("click", () => {
@@ -435,7 +432,9 @@ function updatePickBar(): void {
   if (pick.labels) $("#pick-text").textContent = `Marque: ${pick.labels[n]} (${n + 1}/${pick.labels.length})`;
   else $("#pick-text").textContent = `${pick.openLabel} · ${n} punto${n === 1 ? "" : "s"}`;
   const hint = pick.labels ? pick.hints?.[n] : pick.hint;
-  $("#pick-hint").textContent = hint && guideVisible(state.tool) ? hint : "";
+  // En el teléfono la mira aparece arriba del dedo: se explica siempre, porque no es obvio.
+  const touchHint = chrome.isAndroid() ? "Apoyá el dedo, llevá la mira al punto y soltá · dos dedos mueven la cámara" : "";
+  $("#pick-hint").textContent = touchHint || (hint && guideVisible(state.tool) ? hint : "");
   const done = $<HTMLButtonElement>("#pick-done");
   done.hidden = !!pick.labels;
   done.disabled = n < (pick.minPoints ?? 2);
@@ -510,6 +509,14 @@ window.addEventListener("keydown", (e) => {
     layout.closeRadial();
     layoutMenu.classList.remove("open");
   }
+  if (state.brush.arch && state.brush.mode === "lazo" && !(e.target as HTMLElement).closest?.("input,select,textarea")) {
+    if (e.key === "Enter") viewer.lassoClose();
+    else if (e.key === "Escape") viewer.lassoCancel();
+    else if (e.key === "Backspace") {
+      e.preventDefault();
+      viewer.lassoUndoPoint();
+    }
+  }
   if (e.key === "Enter" && pick && !pick.labels && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
@@ -528,6 +535,48 @@ window.addEventListener("keydown", (e) => {
     undoBrush();
   }
 });
+
+// ---------- Android: menú ☰ y toques ----------
+
+if (chrome.isAndroid()) {
+  // En el teléfono los botones de archivo van detrás de un botón ☰ para dejar lugar al visor.
+  const more = document.createElement("button");
+  more.className = "tbtn";
+  more.id = "btn-more";
+  more.title = "Menú: abrir, guardar, informe";
+  more.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+  const bar = document.querySelector<HTMLElement>(".titlebar")!;
+  bar.insertBefore(more, bar.querySelector(".winctl"));
+  more.addEventListener("click", () => document.body.classList.toggle("tb-open"));
+  // Al elegir una acción del menú se cierra solo.
+  bar.querySelectorAll<HTMLElement>(":scope > .btn").forEach((b) => b.addEventListener("click", () => document.body.classList.remove("tb-open")));
+  // Botón «Atrás»: MainActivity.kt llama a window.__dcBack(); si devuelve false, Android cierra la app.
+  const click = (el: Element | null): boolean => {
+    if (!el) return false;
+    (el as HTMLElement).click();
+    return true;
+  };
+  (window as unknown as { __dcBack: () => boolean }).__dcBack = createBackHandler(
+    [
+      () => click(document.querySelector(".modal")), // diálogos (informe, atajos, acerca de)
+      () => {
+        if (!document.body.classList.contains("tb-open")) return false;
+        document.body.classList.remove("tb-open");
+        return true;
+      },
+      () => layoutMenu.classList.contains("open") && (layoutMenu.classList.remove("open"), true),
+      () => click(document.querySelector(".radial.open") && document.querySelector(".bubble")), // menú de herramientas
+      () => !!pick && (cancelPick(), true), // selección de puntos
+      () => state.brush.arch !== null && (stopBrush(), true), // pincel
+      () => click(document.querySelector(".fwin:not(.hidden) .fwin-close")), // hoja de la herramienta
+    ],
+    () => status("Tocá Atrás otra vez para salir."),
+  );
+  // Pulsación larga sobre el visor: sin menú contextual del sistema.
+  document.addEventListener("contextmenu", (e) => {
+    if ((e.target as HTMLElement).tagName === "CANVAS") e.preventDefault();
+  });
+}
 
 // ---------- informe en PDF ----------
 
@@ -574,12 +623,39 @@ const REPORT_VIEWS: [ViewName | "actual", string][] = [
   ["actual", "Vista actual"], ["frontal", "Frontal"], ["derecha", "Derecha"], ["izquierda", "Izquierda"], ["oclusalSup", "Oclusal superior"], ["oclusalInf", "Oclusal inferior"],
 ];
 const PRO_KEY = "dorycast.profesional";
+const LOGO_KEY = "dorycast.logo";
+
+/** Convierte una imagen (PNG/JPG/etc., dataURL) a JPEG con fondo blanco, de hasta 400 px de ancho. */
+function logoToJpeg(src: string): Promise<{ dataUrl: string; w: number; h: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 400 / img.width, 200 / img.height);
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      resolve({ dataUrl: c.toDataURL("image/jpeg", 0.9), w: c.width, h: c.height });
+    };
+    img.onerror = () => reject(new Error("no se pudo leer la imagen"));
+    img.src = src;
+  });
+}
+const dataUrlToBytes = (u: string): Uint8Array => Uint8Array.from(atob(u.split(",")[1]), (ch) => ch.charCodeAt(0));
 
 /** Pide los datos del informe (paciente, profesional, observaciones y vistas). El paciente no se guarda en ningún lado. */
-function askReportOptions(): Promise<{ patient: NonNullable<ReportData["patient"]>; views: (ViewName | "actual")[] } | null> {
+function askReportOptions(): Promise<{ patient: NonNullable<ReportData["patient"]>; views: (ViewName | "actual")[]; logo: ReportData["logo"] } | null> {
   return new Promise((resolve) => {
     let pro = "";
-    try { pro = localStorage.getItem(PRO_KEY) ?? ""; } catch { /* sin almacenamiento */ }
+    let logo: { dataUrl: string; w: number; h: number } | null = null;
+    try {
+      pro = localStorage.getItem(PRO_KEY) ?? "";
+      const l = localStorage.getItem(LOGO_KEY);
+      if (l) logo = JSON.parse(l);
+    } catch { /* sin almacenamiento */ }
     const modal = document.createElement("div");
     modal.className = "modal";
     modal.innerHTML = `<div class="box" style="text-align:left;max-width:420px"><h3 style="margin-top:0">Informe del caso</h3>
@@ -587,17 +663,41 @@ function askReportOptions(): Promise<{ patient: NonNullable<ReportData["patient"
       <label class="sub">Documento / historia clínica (opcional)</label><input type="text" id="rp-id" style="width:100%"/>
       <label class="sub">Profesional / consultorio (se recuerda)</label><input type="text" id="rp-pro" style="width:100%" value="${esc(pro)}"/>
       <label class="sub">Observaciones</label><textarea id="rp-notes" rows="3" style="width:100%"></textarea>
+      <div class="sub" style="margin-top:6px">Logo del consultorio (opcional, se recuerda)</div>
+      <div class="row"><input type="file" id="rp-logo" accept="image/*" style="max-width:230px"/> <img id="rp-logo-img" alt="" style="max-height:28px;display:none"/> <button class="btn small" id="rp-logo-del" style="display:none">Quitar</button></div>
       <div class="sub" style="margin-top:6px">Vistas del visor 3D a incluir</div>
       <div id="rp-views">${REPORT_VIEWS.map(([v, l], i) => `<label class="chk" style="display:inline-block;margin-right:10px"><input type="checkbox" value="${v}" ${i === 0 ? "checked" : ""}/> ${l}</label>`).join("")}</div>
       <p class="sub">Los datos del paciente van solo en el PDF: DoryCast no los guarda.</p>
       <div style="text-align:right;margin-top:8px"><button class="btn" id="rp-cancel">Cancelar</button> <button class="btn primary" id="rp-ok">Generar PDF</button></div></div>`;
     const done = (r: Awaited<ReturnType<typeof askReportOptions>>): void => { modal.remove(); resolve(r); };
+    const showLogo = (): void => {
+      const im = modal.querySelector<HTMLImageElement>("#rp-logo-img")!;
+      im.style.display = logo ? "" : "none";
+      if (logo) im.src = logo.dataUrl;
+      modal.querySelector<HTMLElement>("#rp-logo-del")!.style.display = logo ? "" : "none";
+    };
+    showLogo();
+    modal.querySelector("#rp-logo")!.addEventListener("change", async (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      try {
+        const url = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error("no se pudo leer el archivo")); r.readAsDataURL(f); });
+        logo = await logoToJpeg(url);
+        try { localStorage.setItem(LOGO_KEY, JSON.stringify(logo)); } catch { /* sin almacenamiento */ }
+      } catch (err) { status(`Logo: ${(err as Error).message}`); }
+      showLogo();
+    });
+    modal.querySelector("#rp-logo-del")!.addEventListener("click", () => {
+      logo = null;
+      try { localStorage.removeItem(LOGO_KEY); } catch { /* sin almacenamiento */ }
+      showLogo();
+    });
     modal.addEventListener("click", (e) => { if (e.target === modal || (e.target as HTMLElement).id === "rp-cancel") done(null); });
     modal.querySelector("#rp-ok")!.addEventListener("click", () => {
       const v = (id: string): string => (modal.querySelector<HTMLInputElement>(id)!.value ?? "").trim();
       const views = [...modal.querySelectorAll<HTMLInputElement>("#rp-views input:checked")].map((c) => c.value as ViewName | "actual");
       try { localStorage.setItem(PRO_KEY, v("#rp-pro")); } catch { /* sin almacenamiento */ }
-      done({ patient: { name: v("#rp-name"), id: v("#rp-id"), professional: v("#rp-pro"), notes: v("#rp-notes") }, views: views.length ? views : ["actual"] });
+      done({ patient: { name: v("#rp-name"), id: v("#rp-id"), professional: v("#rp-pro"), notes: v("#rp-notes") }, views: views.length ? views : ["actual"], logo: logo ? { jpeg: dataUrlToBytes(logo.dataUrl), w: logo.w, h: logo.h } : undefined });
     });
     document.body.appendChild(modal);
     modal.querySelector<HTMLInputElement>("#rp-name")!.focus();
@@ -616,6 +716,7 @@ async function saveReport(): Promise<void> {
     status("Armando el informe…");
     const data = collectReport();
     data.patient = opt.patient;
+    data.logo = opt.logo;
     data.screenshots = viewer.captureViews(opt.views);
     const bytes = buildCaseReport(data);
     const base = (opt.patient.name || data.title).replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "caso";
@@ -841,9 +942,7 @@ caseInput.addEventListener("change", () => {
 
 // ---------- vistas ----------
 
-document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
-  b.addEventListener("click", () => viewer.setView(b.dataset.view as ViewName)),
-);
+mountViewCube($("#stage"), viewer);
 
 // ---------- paneles ----------
 
@@ -1183,6 +1282,17 @@ function startBrush(arch: Arch): void {
       }
       viewer.refreshColors(arch);
     },
+    onCancel: () => {
+      // Se apoyó un segundo dedo: era un gesto de cámara, se deshace lo que ya se había pintado.
+      const s = state.seg[arch];
+      if (s && strokeBackup && strokeChanged) {
+        s.labels.set(strokeBackup);
+        recolorAll(arch);
+        viewer.refreshColors(arch);
+      }
+      strokeBackup = null;
+      strokeChanged = false;
+    },
     onEnd: () => {
       const s = state.seg[arch];
       if (s && strokeBackup && strokeChanged) {
@@ -1194,8 +1304,62 @@ function startBrush(arch: Arch): void {
       strokeChanged = false;
     },
   });
-  status("Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.");
+  applyBrushMode(arch);
   if (state.tool === "segmentar") renderPanel();
+}
+
+/** Pasa el retoque a pincel o a lazo y deja el mensaje de ayuda que corresponde. */
+function applyBrushMode(arch: Arch): void {
+  if (state.brush.mode === "lazo") {
+    viewer.setLasso(true, {
+      onSelect: (vertices) => paintLasso(arch, vertices),
+      onChange: (n) => syncLassoButtons(n),
+    });
+    status(
+      chrome.isAndroid()
+        ? "Lazo: tocá varios puntos o dibujá con el dedo · «Cerrar y pintar» pinta lo encerrado · «Cancelar» lo descarta."
+        : "Lazo: marcá varios puntos con clics (o dibujá a mano alzada) · Enter, doble clic o clic en el primer punto cierran y pintan · Esc cancela.",
+    );
+  } else {
+    viewer.setLasso(false);
+    status(
+      chrome.isAndroid()
+        ? "Retoque manual: un dedo pinta · dos dedos rotan y acercan · «Deshacer» borra la última pincelada."
+        : "Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.",
+    );
+  }
+}
+
+/** Pinta con el diente elegido todo lo que quedó dentro del lazo (un solo paso en el historial para deshacer). */
+function paintLasso(arch: Arch, vertices: number[]): void {
+  const s = state.seg[arch];
+  if (!s) return;
+  const backup = s.labels.slice();
+  const changed = paintVertices(s.labels, vertices, state.brush.tooth);
+  if (changed.length === 0) {
+    status(vertices.length === 0 ? "El lazo no encerró nada visible del modelo." : "Todo lo encerrado ya tenía esa etiqueta.");
+    return;
+  }
+  const c = labelColor(arch, state.brush.tooth);
+  for (const v of changed) {
+    s.colors[3 * v] = c.r;
+    s.colors[3 * v + 1] = c.g;
+    s.colors[3 * v + 2] = c.b;
+  }
+  viewer.refreshColors(arch);
+  s.history.push(backup);
+  refreshMetrics(arch);
+  status(`Lazo: ${changed.length} puntos pintados (${state.brush.tooth === 0 ? "encía" : "diente " + state.brush.tooth}). Ctrl+Z deshace.`);
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function syncLassoButtons(points: number): void {
+  const go = document.querySelector<HTMLButtonElement>("#lasso-go");
+  const back = document.querySelector<HTMLButtonElement>("#lasso-back");
+  const cancel = document.querySelector<HTMLButtonElement>("#lasso-cancel");
+  if (go) go.disabled = points < 3;
+  if (back) back.disabled = points < 1;
+  if (cancel) cancel.disabled = points < 1;
 }
 
 function stopBrush(): void {
@@ -1240,12 +1404,22 @@ function brushHtml(arch: Arch): string {
       ${order.map((t) => `<button class="chip ${b.tooth === t ? "sel" : ""}" data-brush-tooth="${t}" title="${toothName(t)}">${t}<i style="background:${labelHex(arch, t)}"></i></button>`).join("")}
       <button class="chip wide ${b.tooth === 0 ? "sel" : ""}" data-brush-tooth="0" title="Devolver a la encía (borrar)">Encía (borrar)<i style="background:${labelHex(arch, 0)}"></i></button>
     </div>
-    <div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>
+    <div class="row" style="margin-top:10px"><span class="grow sub">Herramienta</span>
+      <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button></div></div>
+    ${
+      b.mode === "pincel"
+        ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>`
+        : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
+           <div class="row" style="margin:6px 0">
+             <button class="btn primary" id="lasso-go" disabled title="Cerrar el lazo y pintar (Enter)">Pintar lo marcado</button>
+             <button class="btn" id="lasso-back" disabled title="Quitar el último punto (Retroceso)">Quitar punto</button>
+             <button class="btn" id="lasso-cancel" disabled title="Descartar el lazo (Esc)">Descartar</button></div>`
+    }
     <div class="row">
       <button class="btn ${active ? "on" : "primary"}" id="brush-toggle">${active ? "Terminar retoque" : "Activar pincel"}</button>
       <button class="btn" id="brush-undo" ${active && seg.history.size > 0 ? "" : "disabled"}>Deshacer</button>
     </div>
-    ${active ? '<p class="sub">Pincel activo · Ctrl+Z deshace la última pincelada.</p>' : ""}`;
+    ${active ? `<p class="sub">${chrome.isAndroid() ? (b.mode === "lazo" ? "Lazo activo · tocá puntos o dibujá con el dedo." : "Pincel activo · un dedo pinta, dos dedos rotan y acercan.") : (b.mode === "lazo" ? "Lazo activo" : "Pincel activo") + " · Ctrl+Z deshace la última acción."}</p>` : ""}`;
 }
 
 function bindBrush(panel: HTMLElement, arch: Arch): void {
@@ -1255,12 +1429,23 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
       panel.querySelectorAll<HTMLButtonElement>("[data-brush-tooth]").forEach((x) => x.classList.toggle("sel", x === c));
     }),
   );
-  const r = $<HTMLInputElement>("#brush-r", panel);
-  r.addEventListener("input", () => {
+  panel.querySelectorAll<HTMLButtonElement>("[data-brush-mode]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.brush.mode = b.dataset.brushMode as "pincel" | "lazo";
+      if (state.brush.arch === arch) applyBrushMode(arch);
+      renderPanel();
+    }),
+  );
+  const r = panel.querySelector<HTMLInputElement>("#brush-r");
+  r?.addEventListener("input", () => {
     state.brush.radius = Number(r.value);
     $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
     viewer.setBrushRadius(state.brush.radius);
   });
+  panel.querySelector("#lasso-go")?.addEventListener("click", () => viewer.lassoClose());
+  panel.querySelector("#lasso-back")?.addEventListener("click", () => viewer.lassoUndoPoint());
+  panel.querySelector("#lasso-cancel")?.addEventListener("click", () => viewer.lassoCancel());
+  syncLassoButtons(viewer.lassoPointCount());
   $("#brush-toggle", panel).addEventListener("click", () => (state.brush.arch === arch ? stopBrush() : startBrush(arch)));
   $("#brush-undo", panel).addEventListener("click", undoBrush);
 }
@@ -1597,7 +1782,16 @@ function showDisclaimerOnce(): void {
       // se ignora
     }
     modal.remove();
+    showWelcomeOnce();
   });
   document.body.appendChild(modal);
 }
+
+/** La configuración inicial (tema y forma de las herramientas) se pide una sola vez, después del aviso. */
+function showWelcomeOnce(): void {
+  if (welcomeDone()) return;
+  showWelcome(layout, syncLayoutMenu);
+}
+
 showDisclaimerOnce();
+if (!document.querySelector(".modal")) showWelcomeOnce();
