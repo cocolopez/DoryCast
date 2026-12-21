@@ -128,7 +128,7 @@ docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ET
   El bracket propio de la Etapa 7 ahora se guarda en el `.dory` (`idbCustom`).
 - **Etapa 9 (hecha, primera versión):** botón «Informe (PDF)» (`src/report/`, escritor de PDF propio), atajos de teclado
   (`src/ui/shortcuts.ts`, ayuda con `?`) y resolución adaptativa con modelos pesados. Ver `docs/ETAPA9.md`.
-- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe (también comprimido), JPEG Lossless, JPEG con pérdida y JPEG 2000 (`src/cbct/jpegLossless.ts`, `jpegDct.ts`, `j2k.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL, logo del consultorio en el informe, asas y ventanas en la guía (`handleTooth`, opciones `handles`/`windows` en `src/idb/tray.ts`). Ver los «Límites conocidos» de ETAPA7/8/9. 219 tests.
+- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe (también comprimido), JPEG Lossless, JPEG con pérdida y JPEG 2000 (`src/cbct/jpegLossless.ts`, `jpegDct.ts`, `j2k.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL, raíces afinadas con el CBCT (`refineRoots`, casillas en el panel CBCT), logo del consultorio en el informe, asas y ventanas en la guía (`handleTooth`, opciones `handles`/`windows` en `src/idb/tray.ts`). Ver los «Límites conocidos» de ETAPA7/8/9. 221 tests.
 - **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, 
   decimación de modelos pesados, bracket/guía por segmentos. Siguen pendientes
   afinar la segmentación con un escaneo real.

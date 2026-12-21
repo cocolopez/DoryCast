@@ -6,6 +6,8 @@ export interface PhantomOpts {
   spacing?: number;
   /** Cavidad de aire (tipo seno) bajo la superficie. */
   cavity?: boolean;
+  /** Si se da, reemplaza al fantoma estándar: HU en cada punto (mm del paciente). */
+  fn?: (x: number, y: number, z: number) => number;
 }
 
 /**
@@ -14,6 +16,7 @@ export interface PhantomOpts {
  * hace de raíz. Con `cavity`, una caja de aire entre z = −12 y −6 en |x|,|y| < 3 mm.
  */
 export function phantomHU(x: number, y: number, z: number, o: PhantomOpts = {}): number {
+  if (o.fn) return o.fn(x, y, z);
   if (z > 0) return -1000;
   if (Math.hypot(x - 8, y) < 2) return 1700;
   if (z > -1) return 1200;

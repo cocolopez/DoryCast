@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { estimateRoots, nearestRoot, segmentDistance } from "../src/cbct/roots";
+import { estimateRoots, nearestRoot, refineRoots, segmentDistance } from "../src/cbct/roots";
+import { buildVolume, sampleHU } from "../src/cbct/volume";
+import { phantomSlices } from "./helpers/cbctPhantom";
 
 describe("raíces estimadas", () => {
   it("distancia entre segmentos: paralelos, cruzados y extremos", () => {
@@ -27,5 +29,41 @@ describe("raíces estimadas", () => {
     expect(near.mm).toBeCloseTo(6 - 0.8 - roots[0].radius, 6);
     const cross = nearestRoot([0, 0, 8], [0, 0, 12], 0.8, roots)!;
     expect(cross.mm).toBeLessThan(0);
+  });
+  it("afina la raíz con el CBCT: encuentra una raíz inclinada y más larga que la típica", () => {
+    // diente inclinado 15° hacia +x, de 15 mm, dentro de hueso esponjoso
+    const t = (15 * Math.PI) / 180, L = 15, R = 2.6;
+    const dir = [Math.sin(t), 0, -Math.cos(t)];
+    const fn = (x: number, y: number, z: number): number => {
+      const along = x * dir[0] + z * dir[2];
+      const px = x - along * dir[0], pz = z - along * dir[2];
+      const rad = Math.hypot(px, y, pz);
+      if (along >= 0 && along <= L && rad < R) return 1600;
+      if (along < 0 && rad < R && z > -1) return 1600; // corona (no se usa)
+      return 500;
+    };
+    const vol = buildVolume(phantomSlices({ n: 100, spacing: 0.4, fn }));
+    const est = estimateRoots([{ fdi: 11, pivot: [0, 0, 3.5], apical: [0, 0, -1], width: 7.9 }]);
+    const ref = refineRoots(est, (p) => sampleHU(vol, p))[0];
+    expect(ref.refined).toBe(true);
+    const d = [ref.end[0] - ref.start[0], ref.end[1] - ref.start[1], ref.end[2] - ref.start[2]];
+    const n = Math.hypot(...d);
+    const angle = (Math.acos(-d[2] / n) * 180) / Math.PI;
+    expect(angle).toBeGreaterThan(9);
+    expect(angle).toBeLessThan(21);
+    expect(d[0]).toBeGreaterThan(0);
+    expect(n).toBeGreaterThan(13); // típico 12,5; real 15
+    expect(n).toBeLessThan(17.5);
+    expect(ref.contrast!).toBeGreaterThan(500);
+  });
+  it("sin contraste (volumen uniforme o ruido) deja la estimación típica", () => {
+    const flat = buildVolume(phantomSlices({ n: 60, spacing: 0.5, fn: () => 600 }));
+    const est = estimateRoots([{ fdi: 11, pivot: [0, 0, 3.5], apical: [0, 0, -1], width: 8 }]);
+    const ref = refineRoots(est, (p) => sampleHU(flat, p));
+    expect(ref[0].refined).toBeUndefined();
+    expect(ref[0].end).toEqual(est[0].end);
+    let seed = 7;
+    const noise = buildVolume(phantomSlices({ n: 60, spacing: 0.5, fn: () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return 400 + (seed % 200); } }));
+    expect(refineRoots(est, (p) => sampleHU(noise, p))[0].refined).toBeUndefined();
   });
 });

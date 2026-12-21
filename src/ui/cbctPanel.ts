@@ -1,7 +1,7 @@
 // Panel «CBCT»: carga de DICOM, cortes, superficie 3D, registro con los modelos y microtornillos.
 // La lógica (lector, volumen, registro, tornillos) está en src/cbct/; acá solo hay interfaz y escena.
 
-import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshPhongMaterial, Raycaster, SphereGeometry, Vector2, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, CapsuleGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, MeshPhongMaterial, Quaternion, Raycaster, SphereGeometry, Vector2, Vector3 } from "three";
 import type { MeshBVH } from "three-mesh-bvh";
 import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
@@ -12,8 +12,8 @@ import { fitRigid, icp, rmsError } from "../cbct/registration";
 import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
 } from "../cbct/screws";
-import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry } from "../cbct/volume";
-import { RootInput, RootProximity, estimateRoots, nearestRoot } from "../cbct/roots";
+import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry, sampleHU } from "../cbct/volume";
+import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 
@@ -78,6 +78,11 @@ export class CbctController {
   private preset = "1.6x8";
   private analysis: ScrewAnalysis | null = null;
   private rootNear: RootProximity | null = null;
+  /** Raíces: ver en 3D y afinar con el CBCT (no se guardan en el caso). */
+  private rootShow = false;
+  private rootRefine = false;
+  private rootCache: { key: string; roots: ToothRoot[] } | null = null;
+  private readonly rootAnchor = new Group();
   private th: ScrewThresholds = { ...DEFAULT_THRESHOLDS };
   private downX = 0;
   private downY = 0;
@@ -88,10 +93,11 @@ export class CbctController {
     this.anchor.add(this.reg);
     this.reg.add(this.markers);
     d.viewer.group.add(this.anchor);
+    d.viewer.group.add(this.rootAnchor);
     this.anchor.visible = false;
     d.viewer.beforeRender.push(() => {
       const a = (["upper", "lower"] as Arch[]).find((x) => d.viewer.has(x));
-      if (a) this.anchor.position.copy(d.viewer.archOffset(a));
+      if (a) { this.anchor.position.copy(d.viewer.archOffset(a)); this.rootAnchor.position.copy(d.viewer.archOffset(a)); }
     });
     const el = d.viewer.renderer.domElement;
     el.addEventListener("pointerdown", (e) => {
@@ -243,7 +249,13 @@ export class CbctController {
   private applyReg(): void {
     this.reg.matrix.copy(this.regMatrix());
     this.reg.matrixWorldNeedsUpdate = true;
+    if (this.rootShow) {
+      // con las raíces visibles se rehacen al terminar de mover (el afinado recorre el volumen)
+      if (this.rootTimer) clearTimeout(this.rootTimer);
+      this.rootTimer = setTimeout(() => this.refreshRootMeshes(), 300);
+    }
   }
+  private rootTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Reparte la transformación calculada en base + ajuste fino en cero. */
   private setBase(M: Matrix4): void {
@@ -458,8 +470,38 @@ export class CbctController {
   }
 
   /** Raíz estimada (a partir de las coronas segmentadas y el registro) más cercana al tornillo. */
+  /** Raíces actuales: típicas por diente o, si se pidió, afinadas con los valores del CBCT. */
+  private currentRoots(): ToothRoot[] {
+    const est = estimateRoots(this.d.roots());
+    if (!est.length || !this.rootRefine || !this.vol) return est;
+    const m = this.regMatrix();
+    const key = JSON.stringify([m.elements.map((x) => Math.round(x * 1000)), est.map((r) => r.end.map((x) => Math.round(x * 100))), this.volName]);
+    if (this.rootCache?.key === key) return this.rootCache.roots;
+    const inv = m.clone().invert();
+    const vol = this.vol;
+    const v = new Vector3();
+    const roots = refineRoots(est, (p) => { v.set(p[0], p[1], p[2]).applyMatrix4(inv); return sampleHU(vol, [v.x, v.y, v.z]); });
+    this.rootCache = { key, roots };
+    return roots;
+  }
+
+  /** Dibuja las raíces como cápsulas semitransparentes (ámbar = típica, verde = afinada con el CBCT). */
+  private refreshRootMeshes(): void {
+    for (const c of [...this.rootAnchor.children]) { this.rootAnchor.remove(c); const m = c as Mesh; m.geometry.dispose(); (m.material as MeshBasicMaterial).dispose(); }
+    this.rootAnchor.visible = this.rootShow;
+    if (!this.rootShow) return;
+    for (const r of this.currentRoots()) {
+      const a = new Vector3(...r.start), b = new Vector3(...r.end);
+      const len = a.distanceTo(b);
+      const m = new Mesh(new CapsuleGeometry(r.radius, Math.max(0.1, len), 4, 12), new MeshBasicMaterial({ color: r.refined ? "#2fbf71" : "#d9a441", transparent: true, opacity: 0.45, depthWrite: false }));
+      m.position.copy(a.clone().add(b).multiplyScalar(0.5));
+      m.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+      this.rootAnchor.add(m);
+    }
+  }
+
   private rootProximity(s: ScrewState): RootProximity | null {
-    const roots = estimateRoots(this.d.roots());
+    const roots = this.currentRoots();
     if (!roots.length) return null;
     return nearestRoot(this.toModel(s.entry), this.toModel(screwTip(s)), s.diameter / 2, roots);
   }
@@ -615,6 +657,11 @@ export class CbctController {
       ${sel ? `<div class="cbgrid">${[0, 1].map((k) => `<div><div class="sub">Eje del tornillo (${k ? "B" : "A"})</div><canvas id="cb-long${k}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}</div>` : ""}
       <p class="sub">Clic en un corte mueve el cruce; la rueda cambia de corte.</p>
       ${this.registrationHtml()}
+      <h3>Raíces estimadas</h3>
+      <div class="row" style="flex-wrap:wrap">
+        <label class="chk"><input type="checkbox" id="cb-rshow" ${this.rootShow ? "checked" : ""}/> Ver raíces en 3D</label>
+        <label class="chk"><input type="checkbox" id="cb-rref" ${this.rootRefine ? "checked" : ""}/> Afinar con el CBCT (experimental)</label></div>
+      <p class="sub">Ámbar: raíz típica según el diente. Verde: dirección y largo ajustados al CBCT. Siempre confirmalo en los cortes.</p>
       ${this.screwsHtml(sel)}
       <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. Para microtornillos no se genera guía quirúrgica. DoryCast no tiene respaldo médico.</p>`;
     this.bindLoad();
@@ -671,7 +718,7 @@ export class CbctController {
     return `<p class="sub">Cortical en la entrada: <b>${fmt(a.corticalMm)} mm</b> · densidad media: <b>${fmt(a.meanHU, 0)} HU</b><br>
       Dentro de hueso: ${fmt(a.boneMm)} mm · en aire/cavidad: ${fmt(a.airMm)} mm<br>
       Zona muy densa más cercana: ${a.denseDistance === null ? "ninguna a menos de 4 mm" : fmt(a.denseDistance) + " mm"}<br>
-      ${this.rootNear ? `Raíz estimada más cercana: diente <b>${this.rootNear.fdi}</b> a <b>${fmt(this.rootNear.mm)} mm</b> <span class="sub">(modelo aproximado: corona segmentada + raíz típica)</span>` : "Raíces estimadas: segmentá y registrá los modelos para estimarlas."}</p>
+      ${this.rootNear ? `Raíz estimada más cercana: diente <b>${this.rootNear.fdi}</b> a <b>${fmt(this.rootNear.mm)} mm</b> <span class="sub">(${this.rootNear.refined ? "afinada con los valores del CBCT, sin validar con casos reales" : "modelo aproximado: corona segmentada + raíz típica"})</span>` : "Raíces estimadas: segmentá y registrá los modelos para estimarlas."}</p>
       ${this.rootNear && this.rootNear.mm < 1 ? `<p class="sub"><span class="tag warn">Aviso</span> La raíz estimada del ${this.rootNear.fdi} queda a ${fmt(this.rootNear.mm)} mm: confirmalo en los cortes (se recomiendan ≥ 1 mm).</p>` : ""}
       ${a.warnings.map((w) => `<p class="sub"><span class="tag warn">Aviso</span> ${esc(w)}</p>`).join("")}
       <p class="sub"><button class="btn small" id="cb-an-go">Volver a analizar</button></p>`;
@@ -699,6 +746,8 @@ export class CbctController {
         m.needsUpdate = true;
       }
     });
+    q<HTMLInputElement>("#cb-rshow")!.addEventListener("change", (e) => { this.rootShow = (e.target as HTMLInputElement).checked; this.refreshRootMeshes(); });
+    q<HTMLInputElement>("#cb-rref")!.addEventListener("change", (e) => { this.rootRefine = (e.target as HTMLInputElement).checked; this.refreshRootMeshes(); this.runAnalysis(); this.d.rerender(); });
     q("#cb-surf")!.addEventListener("click", () => void this.buildSurface());
     q<HTMLInputElement>("#cb-show")!.addEventListener("change", (e) => {
       this.show3d = (e.target as HTMLInputElement).checked;
