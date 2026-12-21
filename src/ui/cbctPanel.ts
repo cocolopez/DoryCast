@@ -7,6 +7,7 @@ import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
 import { looksLikeDicom, parseDicomFrames, DicomSlice } from "../cbct/dicom";
 import { initJ2k } from "../cbct/j2k";
+import { initJls } from "../cbct/jls";
 import { DEFAULT_ISO, buildIsosurface } from "../cbct/isosurface";
 import { fitRigid, icp, rmsError } from "../cbct/registration";
 import {
@@ -38,6 +39,8 @@ export interface CbctState {
   nextId: number;
   volume?: string;
   thresholds?: ScrewThresholds;
+  /** Raíces estimadas: ver en 3D y afinar con el CBCT. */
+  roots?: { show: boolean; refine: boolean };
 }
 
 const fmt = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
@@ -133,7 +136,7 @@ export class CbctController {
 
   exportState(): CbctState | undefined {
     if (!this.vol && this.screws.length === 0) return undefined;
-    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th } };
+    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine } };
   }
 
   importState(s: CbctState | undefined): void {
@@ -148,6 +151,8 @@ export class CbctController {
     this.screws = s.screws.map((x) => ({ ...x }));
     this.nextId = s.nextId ?? this.screws.length + 1;
     this.th = { ...DEFAULT_THRESHOLDS, ...(s.thresholds ?? {}) };
+    this.rootShow = !!s.roots?.show;
+    this.rootRefine = !!s.roots?.refine;
     this.applyReg();
     for (const sc of this.screws) this.addScrewMesh(sc);
     this.anchor.visible = this.show3d && this.screws.length > 0;
@@ -161,7 +166,7 @@ export class CbctController {
     try {
       const slices: DicomSlice[] = [];
       let skipped = 0, firstError = "";
-      await initJ2k().catch(() => { /* si falla, solo se pierde JPEG 2000 y el mensaje lo dirá */ });
+      await Promise.all([initJ2k(), initJls()]).catch(() => { /* si falla, solo se pierden JPEG 2000 / JPEG-LS y el mensaje lo dirá */ });
       for (let n = 0; n < files.length; n++) {
         const f = files[n];
         if (n % 5 === 0) {

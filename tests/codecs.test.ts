@@ -4,8 +4,9 @@ import { createRequire } from "node:module";
 import { parseDicom, parseDicomFrames } from "../src/cbct/dicom";
 import { decodeJpegDct } from "../src/cbct/jpegDct";
 import { initJ2k } from "../src/cbct/j2k";
+import { initJls } from "../src/cbct/jls";
 import { buildVolume } from "../src/cbct/volume";
-import { dicomBytes, jpegDctEncode, jpegLosslessEncode, multiframeBytes, phantomSlices } from "./helpers/cbctPhantom";
+import { bigEndianBytes, dicomBytes, jpegDctEncode, jpegLosslessEncode, multiframeBytes, phantomSlices } from "./helpers/cbctPhantom";
 
 const ab = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 const req = createRequire(import.meta.url);
@@ -99,5 +100,42 @@ describe("multiframe comprimido", () => {
     const sl = phantomSlices({ n: 16 }).slice(0, 3);
     const frames = sl.map((s) => jpegLosslessEncode(Uint16Array.from(s.pixels, (v) => v & 0xffff), s.cols, s.rows)).slice(0, 2);
     expect(() => parseDicomFrames(ab(multiframeBytes(sl, { syntax: "1.2.840.10008.1.2.4.70", frames })), "m.dcm")).toThrow(/frames comprimidos/);
+  });
+});
+
+describe("JPEG-LS (CharLS en WebAssembly)", () => {
+  beforeAll(async () => { await initJls(fs.readFileSync("node_modules/@cornerstonejs/codec-charls/dist/charlswasm_decode.wasm")); });
+  it("lee un corte sin pérdida con y sin signo", async () => {
+    const mod = await req("@cornerstonejs/codec-charls/wasmjs")({ wasmBinary: fs.readFileSync("node_modules/@cornerstonejs/codec-charls/dist/charlswasm.wasm"), print() {}, printErr() {} });
+    const code = (px: Int16Array | Uint16Array, w: number, h: number, signed: boolean): Uint8Array => {
+      const e = new mod.JpegLSEncoder();
+      e.getDecodedBuffer({ width: w, height: h, bitsPerSample: 16, componentCount: 1, isSigned: signed }).set(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
+      e.encode();
+      return Uint8Array.from(e.getEncodedBuffer());
+    };
+    const t = phantomSlices({ n: 16, cavity: true })[3];
+    const r = parseDicom(ab(dicomBytes(t, { jpegRaw: { syntax: "1.2.840.10008.1.2.4.80", bytes: code(t.pixels as Uint16Array, t.cols, t.rows, false) } })), "ls.dcm");
+    expect(Array.from(r.pixels)).toEqual(Array.from(t.pixels));
+    const neg = { ...t, signed: true, pixels: Int16Array.from(t.pixels, (_, i) => ((i * 37) % 3000) - 500) };
+    const r2 = parseDicom(ab(dicomBytes(neg, { jpegRaw: { syntax: "1.2.840.10008.1.2.4.80", bytes: code(neg.pixels, t.cols, t.rows, true) } })), "ls2.dcm");
+    expect(Array.from(r2.pixels)).toEqual(Array.from(neg.pixels));
+  });
+});
+
+describe("Big Endian y 8 bits", () => {
+  it("lee DICOM Explicit VR Big Endian (con secuencia y valores numéricos) igual que el Little Endian", () => {
+    const t = phantomSlices({ n: 16, cavity: true })[4];
+    const r = parseDicom(ab(bigEndianBytes(t)), "be.dcm");
+    expect(Array.from(r.pixels)).toEqual(Array.from(t.pixels));
+    expect([r.rows, r.cols]).toEqual([t.rows, t.cols]);
+    expect(r.position![2]).toBeCloseTo(t.position![2], 6);
+    expect(r.spacing[0]).toBeCloseTo(t.spacing[0], 6);
+    expect(r.slope).toBe(t.slope);
+  });
+  it("lee imágenes de 8 bits sin comprimir (también como multiframe)", () => {
+    const sl = phantomSlices({ n: 16 }).slice(0, 3).map((s) => ({ ...s, signed: false, pixels: Uint16Array.from(s.pixels, (v) => (v + 1024) & 255) }));
+    const r = parseDicomFrames(ab(multiframeBytes(sl, { bits8: true })), "b8.dcm");
+    expect(r.length).toBe(3);
+    expect(Array.from(r[1].pixels)).toEqual(Array.from(sl[1].pixels));
   });
 });

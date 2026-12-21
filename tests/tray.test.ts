@@ -103,8 +103,12 @@ describe("guía de transferencia", () => {
     expect(con.stats.size[2]).toBeGreaterThan(base.stats.size[2] + 5); // el asa sube sobre el borde incisal
     expect(con.stats.openEdges).toBeLessThanOrEqual(con.stats.triangles * 0.002);
     expect(signedVolume(con.positions, con.index)).toBeGreaterThan(0);
+    const grueso = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, handles: true, handleRadius: 3.5, handleLength: 14 }))!;
+    expect(grueso.stats.volume).toBeGreaterThan(con.stats.volume + 100); // más grueso y más largo
     const vent = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, windows: true }))!;
     expect(vent.stats.volume).toBeLessThan(base.stats.volume - 5);
+    const ancha = (await buildTray(arch, brs, { ...DEFAULT_TRAY, voxel: 0.4, windows: true, windowRadius: 2.2 }))!;
+    expect(ancha.stats.volume).toBeLessThan(vent.stats.volume - 5); // ventanas más grandes quitan más
     expect(vent.stats.openEdges).toBeLessThanOrEqual(vent.stats.triangles * 0.002);
     // el asa sale hacia afuera del bolsillo del diente: queda más lejos del centro de la arcada que la guía base en algún punto
     const far = (r: typeof base): number => { let m = 0; for (let i = 0; i < r.positions.length; i += 3) m = Math.max(m, Math.hypot(r.positions[i + 1], r.positions[i + 2])); return m; };

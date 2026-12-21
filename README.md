@@ -63,4 +63,5 @@ El texto se muestra en el programa (aviso al primer inicio y en "Acerca de") y v
 
 ## Componentes de terceros
 
+- `@cornerstonejs/codec-charls` (CharLS en WebAssembly, BSD-3): lectura de DICOM con JPEG-LS. Se carga solo al abrir un CBCT.
 - `@cornerstonejs/codec-openjpeg` (OpenJPEG compilado a WebAssembly, licencia MIT/BSD): lectura de DICOM con JPEG 2000. Se carga solo al abrir un CBCT.

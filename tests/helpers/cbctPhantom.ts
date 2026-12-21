@@ -129,7 +129,7 @@ export function dicomBytes(s: DicomSlice, opt: { implicit?: boolean; syntax?: st
 }
 
 /** DICOM multiframe sin comprimir (explícito LE): un archivo con todos los cortes; posiciones por frame en la secuencia 5200,9230. */
-export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean; syntax?: string; frames?: Uint8Array[] } = {}): Uint8Array {
+export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean; syntax?: string; frames?: Uint8Array[]; bits8?: boolean } = {}): Uint8Array {
   const out: number[] = [];
   const u16 = (v: number): number[] => [v & 255, (v >> 8) & 255];
   const u32 = (v: number): number[] => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
@@ -148,7 +148,7 @@ export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean;
   el(0x0028, 0x0008, "IS", evenStr(String(slices.length)));
   el(0x0028, 0x0010, "US", u16(s0.rows));
   el(0x0028, 0x0011, "US", u16(s0.cols));
-  el(0x0028, 0x0100, "US", u16(16));
+  el(0x0028, 0x0100, "US", u16(opt.bits8 ? 8 : 16));
   el(0x0028, 0x0103, "US", u16(s0.signed ? 1 : 0));
   el(0x0028, 0x1052, "DS", evenStr(String(s0.intercept)));
   el(0x0028, 0x1053, "DS", evenStr(String(s0.slope)));
@@ -187,8 +187,8 @@ export function multiframeBytes(slices: DicomSlice[], opt: { perFrame?: boolean;
     return Uint8Array.from(out);
   }
   const px: number[] = [];
-  for (const s of slices) for (const v of s.pixels) px.push(v & 255, (v >> 8) & 255);
-  el(0x7fe0, 0x0010, "OW", px);
+  for (const s of slices) for (const v of s.pixels) { if (opt.bits8) px.push(v & 255); else px.push(v & 255, (v >> 8) & 255); }
+  el(0x7fe0, 0x0010, opt.bits8 ? "OB" : "OW", px);
   return Uint8Array.from(out);
 }
 
@@ -294,5 +294,47 @@ export function jpegLosslessEncode(px: ArrayLike<number>, w: number, h: number, 
   }
   flush();
   out.push(0xff, 0xd9);
+  return Uint8Array.from(out);
+}
+
+
+/** DICOM Explicit VR Big Endian armado a mano (independiente del lector): un corte de 16 bits con una secuencia de ejemplo. */
+export function bigEndianBytes(s: DicomSlice): Uint8Array {
+  const out: number[] = [];
+  const le16 = (v: number): number[] => [v & 255, (v >> 8) & 255];
+  const be16 = (v: number): number[] => [(v >> 8) & 255, v & 255];
+  const be32 = (v: number): number[] => [(v >>> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+  const str = (t: string): number[] => Array.from(t, (c) => c.charCodeAt(0));
+  for (let i = 0; i < 128; i++) out.push(0);
+  out.push(...str("DICM"));
+  const uid = str("1.2.840.10008.1.2.2\0");
+  out.push(...le16(2), ...le16(0x10), ...str("UI"), ...le16(uid.length), ...uid);
+  const ev = (g: number, e: number, vr: string, data: number[]): void => {
+    out.push(...be16(g), ...be16(e), ...str(vr));
+    if (["OB", "OW", "SQ", "UN", "UT"].includes(vr)) out.push(0, 0, ...be32(data.length)); else out.push(...be16(data.length));
+    out.push(...data);
+  };
+  const pad = (t: string, c = " "): number[] => str(t.length % 2 ? t + c : t);
+  ev(0x0008, 0x0016, "UI", pad("1.2.840.10008.5.1.4.1.1.2", "\0"));
+  // secuencia con longitud indefinida y un ítem con un US (para probar la recursión)
+  out.push(...be16(0x0008), ...be16(0x1140), ...str("SQ"), 0, 0, ...be32(0xffffffff));
+  out.push(...be16(0xfffe), ...be16(0xe000), ...be32(0xffffffff));
+  ev(0x0028, 0x0010, "US", be16(7));
+  out.push(...be16(0xfffe), ...be16(0xe00d), ...be32(0), ...be16(0xfffe), ...be16(0xe0dd), ...be32(0));
+  ev(0x0020, 0x000e, "UI", pad(s.series || "1.2.3", "\0"));
+  ev(0x0020, 0x0013, "IS", pad(String(s.instance)));
+  if (s.position) ev(0x0020, 0x0032, "DS", pad(s.position.join("\\")));
+  ev(0x0020, 0x0037, "DS", pad((s.orientation ?? [1, 0, 0, 0, 1, 0]).join("\\")));
+  ev(0x0028, 0x0002, "US", be16(1));
+  ev(0x0028, 0x0010, "US", be16(s.rows));
+  ev(0x0028, 0x0011, "US", be16(s.cols));
+  ev(0x0028, 0x0030, "DS", pad(`${s.spacing[0]}\\${s.spacing[1]}`));
+  ev(0x0028, 0x0100, "US", be16(16));
+  ev(0x0028, 0x0103, "US", be16(s.signed ? 1 : 0));
+  ev(0x0028, 0x1052, "DS", pad(String(s.intercept)));
+  ev(0x0028, 0x1053, "DS", pad(String(s.slope)));
+  const px: number[] = [];
+  for (const v of s.pixels) px.push(...be16(v & 0xffff));
+  ev(0x7fe0, 0x0010, "OW", px);
   return Uint8Array.from(out);
 }

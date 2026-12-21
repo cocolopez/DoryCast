@@ -6,6 +6,8 @@
 import { decodeJpegLossless } from "./jpegLossless";
 import { decodeJpegDct } from "./jpegDct";
 import { decodeJ2k } from "./j2k";
+import { decodeJls } from "./jls";
+import { bigEndianToLittle, isBigEndianDicom } from "./dicomBE";
 
 export interface DicomSlice {
   rows: number;
@@ -33,7 +35,8 @@ const SYNTAX_RLE = "1.2.840.10008.1.2.5";
 const JPEG_LOSSLESS = new Set(["1.2.840.10008.1.2.4.57", "1.2.840.10008.1.2.4.70"]);
 const JPEG_DCT = new Set(["1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51"]);
 const JPEG2000 = new Set(["1.2.840.10008.1.2.4.90", "1.2.840.10008.1.2.4.91"]);
-const ENCAPSULATED = new Set([...JPEG_LOSSLESS, ...JPEG_DCT, ...JPEG2000]);
+const JPEG_LS = new Set(["1.2.840.10008.1.2.4.80", "1.2.840.10008.1.2.4.81"]);
+const ENCAPSULATED = new Set([...JPEG_LOSSLESS, ...JPEG_DCT, ...JPEG2000, ...JPEG_LS]);
 
 const readStr = (buf: Uint8Array, pos: number, len: number): string => {
   let s = "";
@@ -131,7 +134,16 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
   return parseDicomInner(buf, fileName, false)[0];
 }
 
-function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
+function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
+  let buf = buf0;
+  if (isBigEndianDicom(new Uint8Array(buf0))) {
+    try {
+      const le = bigEndianToLittle(new Uint8Array(buf0));
+      buf = le.buffer.slice(le.byteOffset, le.byteOffset + le.byteLength) as ArrayBuffer;
+    } catch (e) {
+      throw new Error(`${fileName}: ${(e as Error).message}`);
+    }
+  }
   const u = new Uint8Array(buf);
   const dv = new DataView(buf);
   const fail = (msg: string): never => {
@@ -184,8 +196,7 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
     if (g !== 0x0002 && metaEnd < 0) {
       metaEnd = pos;
       if (syntax && syntax !== SYNTAX_IMPLICIT && syntax !== SYNTAX_EXPLICIT && syntax !== SYNTAX_RLE && !ENCAPSULATED.has(syntax)) {
-        if (syntax === "1.2.840.10008.1.2.2") fail("DICOM Big Endian no soportado.");
-        fail("el DICOM está comprimido (JPEG/JPEG2000/RLE) y DoryCast aún no lo lee; exportalo sin compresión desde el software del tomógrafo.");
+        fail(`el DICOM usa una compresión que DoryCast no lee (${syntax}); exportalo sin compresión, en RLE, JPEG Lossless, JPEG 2000 o JPEG-LS.`);
       }
       explicit = syntax !== SYNTAX_IMPLICIT;
     }
@@ -226,7 +237,7 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
   frames = Number(tags["00280008"] ?? 1) || 1;
   if (frames > 1 && !allowMulti) fail("DICOM multiframe (varias imágenes en un archivo).");
   if (spp !== 1) fail("imagen en color, no soportada.");
-  if (bits !== 16) fail(`${bits} bits por píxel no soportado (se esperan 16).`);
+  if (bits !== 16 && !(bits === 8 && !frags)) fail(`${bits} bits por píxel no soportado (se esperan 16, o 8 sin comprimir).`);
   if (!rows || !cols) fail("faltan las dimensiones de la imagen.");
   let raw: ArrayBuffer;
   if (frags) {
@@ -240,6 +251,12 @@ function parseDicomInner(buf: ArrayBuffer, fileName: string, allowMulti: boolean
     } catch (e) {
       return fail((e as Error).message);
     }
+    raw = all.buffer as ArrayBuffer;
+  } else if (bits === 8) {
+    const n8 = rows * cols * frames;
+    if (pixelLen < n8 || pixelPos + n8 > u.length) fail("faltan píxeles (archivo cortado).");
+    const all = new Uint16Array(n8);
+    for (let i = 0; i < n8; i++) all[i] = pixRep === 1 ? ((u[pixelPos + i] << 24) >> 24) & 0xffff : u[pixelPos + i];
     raw = all.buffer as ArrayBuffer;
   } else {
     if (pixelLen < rows * cols * 2 * frames || pixelPos + rows * cols * 2 * frames > u.length) fail("faltan píxeles (archivo cortado).");
@@ -295,5 +312,6 @@ function decodeFrame(syntax: string, f: Uint8Array, rows: number, cols: number):
   if (JPEG_LOSSLESS.has(syntax)) { const j = decodeJpegLossless(f); chk(j.width, j.height); return j.data; }
   if (JPEG_DCT.has(syntax)) { const j = decodeJpegDct(f); chk(j.width, j.height); return j.data; }
   if (JPEG2000.has(syntax)) { const j = decodeJ2k(f); chk(j.width, j.height); return j.data; }
+  if (JPEG_LS.has(syntax)) { const j = decodeJls(f); chk(j.width, j.height); return j.data; }
   throw new Error("formato comprimido no soportado.");
 }

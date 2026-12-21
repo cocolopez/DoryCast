@@ -37,6 +37,10 @@ export interface TrayOptions {
   handles?: boolean;
   /** Largo del asa (mm); por defecto 10. */
   handleLength?: number;
+  /** Radio del asa (mm); por defecto 2,2. */
+  handleRadius?: number;
+  /** Radio de las ventanas (mm); por defecto 1,3. */
+  windowRadius?: number;
   /** Abre una ventana circular sobre cada bracket (para ver y curar el adhesivo y sacar excesos). */
   windows?: boolean;
 }
@@ -221,6 +225,8 @@ async function buildTrayCore(
   for (const b of brackets) for (let i = 0; i < b.positions.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.positions[i + k]); hi[k] = Math.max(hi[k], b.positions[i + k]); }
 
   // ---- asas y ventanas ----
+  const hR = Math.min(4, Math.max(1, opt.handleRadius ?? HANDLE_RADIUS));
+  const wR = Math.min(2.5, Math.max(0.6, opt.windowRadius ?? WINDOW_RADIUS));
   const handleCaps: { cap: Capsule; tip: number; v: Vec3 }[] = [];
   if (opt.handles) {
     const ft = handleTooth(onlyTeeth ? [...onlyTeeth].filter((f) => arch.frames.has(f)) : [...arch.frames.keys()]);
@@ -233,8 +239,8 @@ async function buildTrayCore(
       const n = Math.hypot(d[0], d[1], d[2]);
       const len = Math.min(25, Math.max(4, opt.handleLength ?? HANDLE_LENGTH));
       const b: Vec3 = [0, 1, 2].map((k) => a[k] + (d[k] / n) * len) as Vec3;
-      handleCaps.push({ cap: { a, b, r: HANDLE_RADIUS }, tip, v: fr.v });
-      for (const q of [a, b]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k] - HANDLE_RADIUS); hi[k] = Math.max(hi[k], q[k] + HANDLE_RADIUS); }
+      handleCaps.push({ cap: { a, b, r: hR }, tip, v: fr.v });
+      for (const q of [a, b]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k] - hR); hi[k] = Math.max(hi[k], q[k] + hR); }
     }
   }
   const windowCaps: Capsule[] = [];
@@ -245,7 +251,7 @@ async function buildTrayCore(
       const c: Vec3 = [0, 0, 0];
       const nb = br.positions.length / 3;
       for (let q = 0; q < br.positions.length; q += 3) for (let k = 0; k < 3; k++) c[k] += br.positions[q + k] / nb;
-      windowCaps.push({ a: c, b: [0, 1, 2].map((k) => c[k] + fr.b[k] * (T + pk + 6)) as Vec3, r: WINDOW_RADIUS });
+      windowCaps.push({ a: c, b: [0, 1, 2].map((k) => c[k] + fr.b[k] * (T + pk + 6)) as Vec3, r: wR });
     });
   }
 
