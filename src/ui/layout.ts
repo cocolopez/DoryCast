@@ -14,6 +14,9 @@ import type { Tool } from "./tools";
 
 export type LayoutMode = "fijo" | "cajon" | "burbuja";
 
+/** Disposición con la que arranca el programa la primera vez (después manda lo que elija el usuario). */
+export const DEFAULT_LAYOUT: LayoutMode = "burbuja";
+
 export const LAYOUT_LABELS: Record<LayoutMode, { title: string; desc: string }> = {
   fijo: { title: "Barra fija", desc: "Riel y panel siempre visibles" },
   cajon: { title: "Cajón colapsable", desc: "El panel se abre y se cierra" },
@@ -57,8 +60,8 @@ export class LayoutManager {
   private listeners: ((m: LayoutMode) => void)[] = [];
 
   constructor(private refs: LayoutRefs, private hooks: LayoutHooks) {
-    const saved = loadPref<LayoutMode>("disposicion", "fijo");
-    this.mode = saved in LAYOUT_LABELS ? saved : "fijo";
+    const saved = loadPref<LayoutMode>("disposicion", DEFAULT_LAYOUT);
+    this.mode = saved in LAYOUT_LABELS ? saved : DEFAULT_LAYOUT;
 
     const { stage } = refs;
     this.radial = document.createElement("div");

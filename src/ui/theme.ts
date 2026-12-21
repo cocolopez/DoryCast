@@ -15,6 +15,18 @@ export function initialTheme(): Theme {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+/** Vuelve a seguir el tema del sistema (se borra la elección guardada). */
+export function useSystemTheme(): void {
+  savePref("tema", null);
+  setTheme(window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light", false);
+}
+
+/** ¿El usuario eligió un tema (true) o se sigue al sistema (false)? */
+export function hasThemeChoice(): boolean {
+  const saved = loadPref<Theme | null>("tema", null);
+  return saved === "light" || saved === "dark";
+}
+
 export function getTheme(): Theme {
   return current;
 }

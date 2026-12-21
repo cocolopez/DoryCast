@@ -33,6 +33,7 @@ import { archLength, measureTeeth } from "./analysis/toothMetrics";
 import type { ToothMetric } from "./analysis/toothMetrics";
 import { polylineLength } from "./analysis/vec";
 import { LabelHistory, paintSphere } from "./analysis/brush";
+import { paintVertices } from "./analysis/lasso";
 import {
   APP_NAME,
   APP_VERSION,
@@ -46,6 +47,8 @@ import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from ".
 import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
+import { showWelcome, welcomeDone } from "./ui/welcome";
+import { mountViewCube } from "./ui/viewCube";
 import type { LayoutMode } from "./ui/layout";
 import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
 import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
@@ -95,7 +98,7 @@ const state = {
   // Por defecto, de primer molar a primer molar (los 12 dientes del análisis de Bolton).
   segTeeth: { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] } as Record<Arch, number[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
-  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null },
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -137,7 +140,7 @@ $("#app").innerHTML = `
       <button class="tbtn" id="btn-layout" title="Disposición de las herramientas">${icon("disposicion")}</button>
       <div class="menu" id="layout-menu">${(Object.keys(LAYOUT_LABELS) as LayoutMode[])
         .map((m) => `<button data-layout="${m}"><b>${LAYOUT_LABELS[m].title}</b><span>${LAYOUT_LABELS[m].desc}</span></button>`)
-        .join("")}</div>
+        .join("")}<button data-open-welcome class="menu-sep"><b>Configuración inicial…</b><span>Tema y forma de las herramientas</span></button></div>
     </div>
     <button class="tbtn" id="btn-guide" title="Mostrar u ocultar las guías">${icon("ayuda")}</button>
     <button class="tbtn" id="btn-theme" title="Modo oscuro / claro"></button>
@@ -165,17 +168,6 @@ $("#app").innerHTML = `
       <div class="archswitch" id="archswitch"><span>Arcadas</span>
         <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button></div>
       <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
-      <div class="views">${(
-        [
-          ["frontal", "Frontal"],
-          ["derecha", "Derecha"],
-          ["izquierda", "Izquierda"],
-          ["oclusalSup", "Superior"],
-          ["oclusalInf", "Inferior"],
-        ] as [ViewName, string][]
-      )
-        .map(([v, l]) => `<button data-view="${v}">${l}</button>`)
-        .join("")}</div>
     </main>
   </div>
   <footer class="statusbar"><span id="status">Listo</span></footer>
@@ -249,6 +241,10 @@ const layoutMenu = $("#layout-menu");
 $("#btn-layout").addEventListener("click", (e) => {
   e.stopPropagation();
   layoutMenu.classList.toggle("open");
+});
+layoutMenu.querySelector("[data-open-welcome]")!.addEventListener("click", () => {
+  layoutMenu.classList.remove("open");
+  showWelcome(layout, syncLayoutMenu);
 });
 layoutMenu.querySelectorAll<HTMLButtonElement>("[data-layout]").forEach((b) =>
   b.addEventListener("click", () => {
@@ -507,6 +503,14 @@ window.addEventListener("keydown", (e) => {
     setup?.cancel();
     layout.closeRadial();
     layoutMenu.classList.remove("open");
+  }
+  if (state.brush.arch && state.brush.mode === "lazo" && !(e.target as HTMLElement).closest?.("input,select,textarea")) {
+    if (e.key === "Enter") viewer.lassoClose();
+    else if (e.key === "Escape") viewer.lassoCancel();
+    else if (e.key === "Backspace") {
+      e.preventDefault();
+      viewer.lassoUndoPoint();
+    }
   }
   if (e.key === "Enter" && pick && !pick.labels && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -873,9 +877,7 @@ caseInput.addEventListener("change", () => {
 
 // ---------- vistas ----------
 
-document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
-  b.addEventListener("click", () => viewer.setView(b.dataset.view as ViewName)),
-);
+mountViewCube($("#stage"), viewer);
 
 // ---------- paneles ----------
 
@@ -1226,8 +1228,54 @@ function startBrush(arch: Arch): void {
       strokeChanged = false;
     },
   });
-  status("Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.");
+  applyBrushMode(arch);
   if (state.tool === "segmentar") renderPanel();
+}
+
+/** Pasa el retoque a pincel o a lazo y deja el mensaje de ayuda que corresponde. */
+function applyBrushMode(arch: Arch): void {
+  if (state.brush.mode === "lazo") {
+    viewer.setLasso(true, {
+      onSelect: (vertices) => paintLasso(arch, vertices),
+      onChange: (n) => syncLassoButtons(n),
+    });
+    status("Lazo: marcá varios puntos con clics (o dibujá a mano alzada) · Enter, doble clic o clic en el primer punto cierran y pintan · Esc cancela.");
+  } else {
+    viewer.setLasso(false);
+    status("Retoque manual: botón izquierdo pinta · botón derecho rota · rueda acerca · Ctrl+Z deshace.");
+  }
+}
+
+/** Pinta con el diente elegido todo lo que quedó dentro del lazo (un solo paso en el historial para deshacer). */
+function paintLasso(arch: Arch, vertices: number[]): void {
+  const s = state.seg[arch];
+  if (!s) return;
+  const backup = s.labels.slice();
+  const changed = paintVertices(s.labels, vertices, state.brush.tooth);
+  if (changed.length === 0) {
+    status(vertices.length === 0 ? "El lazo no encerró nada visible del modelo." : "Todo lo encerrado ya tenía esa etiqueta.");
+    return;
+  }
+  const c = labelColor(arch, state.brush.tooth);
+  for (const v of changed) {
+    s.colors[3 * v] = c.r;
+    s.colors[3 * v + 1] = c.g;
+    s.colors[3 * v + 2] = c.b;
+  }
+  viewer.refreshColors(arch);
+  s.history.push(backup);
+  refreshMetrics(arch);
+  status(`Lazo: ${changed.length} puntos pintados (${state.brush.tooth === 0 ? "encía" : "diente " + state.brush.tooth}). Ctrl+Z deshace.`);
+  if (state.tool === "segmentar") renderPanel();
+}
+
+function syncLassoButtons(points: number): void {
+  const go = document.querySelector<HTMLButtonElement>("#lasso-go");
+  const back = document.querySelector<HTMLButtonElement>("#lasso-back");
+  const cancel = document.querySelector<HTMLButtonElement>("#lasso-cancel");
+  if (go) go.disabled = points < 3;
+  if (back) back.disabled = points < 1;
+  if (cancel) cancel.disabled = points < 1;
 }
 
 function stopBrush(): void {
@@ -1272,12 +1320,22 @@ function brushHtml(arch: Arch): string {
       ${order.map((t) => `<button class="chip ${b.tooth === t ? "sel" : ""}" data-brush-tooth="${t}" title="${toothName(t)}">${t}<i style="background:${labelHex(arch, t)}"></i></button>`).join("")}
       <button class="chip wide ${b.tooth === 0 ? "sel" : ""}" data-brush-tooth="0" title="Devolver a la encía (borrar)">Encía (borrar)<i style="background:${labelHex(arch, 0)}"></i></button>
     </div>
-    <div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>
+    <div class="row" style="margin-top:10px"><span class="grow sub">Herramienta</span>
+      <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button></div></div>
+    ${
+      b.mode === "pincel"
+        ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>`
+        : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
+           <div class="row" style="margin:6px 0">
+             <button class="btn primary" id="lasso-go" disabled title="Cerrar el lazo y pintar (Enter)">Pintar lo marcado</button>
+             <button class="btn" id="lasso-back" disabled title="Quitar el último punto (Retroceso)">Quitar punto</button>
+             <button class="btn" id="lasso-cancel" disabled title="Descartar el lazo (Esc)">Descartar</button></div>`
+    }
     <div class="row">
       <button class="btn ${active ? "on" : "primary"}" id="brush-toggle">${active ? "Terminar retoque" : "Activar pincel"}</button>
       <button class="btn" id="brush-undo" ${active && seg.history.size > 0 ? "" : "disabled"}>Deshacer</button>
     </div>
-    ${active ? '<p class="sub">Pincel activo · Ctrl+Z deshace la última pincelada.</p>' : ""}`;
+    ${active ? `<p class="sub">${b.mode === "lazo" ? "Lazo activo" : "Pincel activo"} · Ctrl+Z deshace la última acción.</p>` : ""}`;
 }
 
 function bindBrush(panel: HTMLElement, arch: Arch): void {
@@ -1287,12 +1345,23 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
       panel.querySelectorAll<HTMLButtonElement>("[data-brush-tooth]").forEach((x) => x.classList.toggle("sel", x === c));
     }),
   );
-  const r = $<HTMLInputElement>("#brush-r", panel);
-  r.addEventListener("input", () => {
+  panel.querySelectorAll<HTMLButtonElement>("[data-brush-mode]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.brush.mode = b.dataset.brushMode as "pincel" | "lazo";
+      if (state.brush.arch === arch) applyBrushMode(arch);
+      renderPanel();
+    }),
+  );
+  const r = panel.querySelector<HTMLInputElement>("#brush-r");
+  r?.addEventListener("input", () => {
     state.brush.radius = Number(r.value);
     $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
     viewer.setBrushRadius(state.brush.radius);
   });
+  panel.querySelector("#lasso-go")?.addEventListener("click", () => viewer.lassoClose());
+  panel.querySelector("#lasso-back")?.addEventListener("click", () => viewer.lassoUndoPoint());
+  panel.querySelector("#lasso-cancel")?.addEventListener("click", () => viewer.lassoCancel());
+  syncLassoButtons(viewer.lassoPointCount());
   $("#brush-toggle", panel).addEventListener("click", () => (state.brush.arch === arch ? stopBrush() : startBrush(arch)));
   $("#brush-undo", panel).addEventListener("click", undoBrush);
 }
@@ -1629,7 +1698,16 @@ function showDisclaimerOnce(): void {
       // se ignora
     }
     modal.remove();
+    showWelcomeOnce();
   });
   document.body.appendChild(modal);
 }
+
+/** La configuración inicial (tema y forma de las herramientas) se pide una sola vez, después del aviso. */
+function showWelcomeOnce(): void {
+  if (welcomeDone()) return;
+  showWelcome(layout, syncLayoutMenu);
+}
+
 showDisclaimerOnce();
+if (!document.querySelector(".modal")) showWelcomeOnce();

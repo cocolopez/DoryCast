@@ -16,6 +16,7 @@ import {
   Color,
   DirectionalLight,
   Group,
+  Matrix3,
   Matrix4,
   Mesh,
   MeshPhongMaterial,
@@ -34,6 +35,8 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
 import type { Arch } from "./loaders";
+import { lassoCandidates, polygonArea, thinPolyline } from "./analysis/lasso";
+import type { P2 } from "./analysis/lasso";
 import type { Vec3 } from "./analysis/vec";
 
 // Aceleración de raycast (BVH): clic instantáneo aun con millones de triángulos.
@@ -47,6 +50,14 @@ export interface BrushHandlers {
   onStroke(point: Vec3, normal: Vec3): void;
   /** Se soltó el botón: terminó la pincelada. */
   onEnd(): void;
+}
+
+/** Manejadores del lazo de segmentación manual. */
+export interface LassoHandlers {
+  /** Se cerró el lazo: índices de los vértices visibles que quedaron adentro. */
+  onSelect(vertices: number[]): void;
+  /** Cambió la cantidad de puntos marcados (para habilitar o no los botones del panel). */
+  onChange?(points: number): void;
 }
 
 export type ViewName = "frontal" | "posterior" | "derecha" | "izquierda" | "oclusalSup" | "oclusalInf";
@@ -80,6 +91,12 @@ export class Viewer {
   private brushHandlers: BrushHandlers | null = null;
   private brushing = false;
   private readonly brushCursor: Mesh;
+  private lassoOn = false;
+  private lassoHandlers: LassoHandlers | null = null;
+  private lassoPts: P2[] = [];
+  private lassoHover: P2 | null = null;
+  private lassoPress: { x: number; y: number; drag: boolean; fresh: boolean } | null = null;
+  private lassoSvg: SVGSVGElement | null = null;
 
   constructor(private container: HTMLElement) {
     this.scene.background = new Color("#EDF3FF");
@@ -111,7 +128,14 @@ export class Viewer {
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
     this.renderer.domElement.addEventListener("pointerup", this.onPointerUp);
     this.renderer.domElement.addEventListener("pointermove", this.onPointerMove);
-    this.renderer.domElement.addEventListener("pointerleave", () => (this.brushCursor.visible = false));
+    this.renderer.domElement.addEventListener("pointerleave", () => {
+      this.brushCursor.visible = false;
+      this.lassoHover = null;
+      this.lassoDraw();
+    });
+    this.renderer.domElement.addEventListener("dblclick", () => {
+      if (this.brushArch && this.lassoOn) this.lassoClose();
+    });
 
     this.brushCursor = new Mesh(
       new SphereGeometry(1, 20, 14),
@@ -341,10 +365,6 @@ export class Viewer {
   }
 
   setView(view: ViewName): void {
-    const box = new Box3().setFromObject(this.group);
-    const size = box.isEmpty() ? 80 : box.getSize(new Vector3()).length();
-    const d = Math.max(size * 1.4, 60);
-    const target = box.isEmpty() ? new Vector3() : box.getCenter(new Vector3());
     const dirs: Record<ViewName, [number, number, number]> = {
       frontal: [0, -1, 0.12],
       posterior: [0, 1, 0.12],
@@ -353,9 +373,35 @@ export class Viewer {
       oclusalSup: [0, -0.001, 1],
       oclusalInf: [0, -0.001, -1],
     };
-    const dir = new Vector3(...dirs[view]).normalize();
+    this.setViewDirection(dirs[view]);
+  }
+
+  /** Mira al modelo desde la dirección dada (desde el centro hacia la cámara, en la escena con Z arriba). */
+  setViewDirection(dirIn: [number, number, number]): void {
+    const box = new Box3().setFromObject(this.group);
+    const size = box.isEmpty() ? 80 : box.getSize(new Vector3()).length();
+    const d = Math.max(size * 1.4, 60);
+    const target = box.isEmpty() ? new Vector3() : box.getCenter(new Vector3());
+    const dir = new Vector3(...dirIn).normalize();
+    this.camera.up.set(0, 0, 1);
     this.camera.position.copy(target).addScaledVector(dir, d);
     this.controls.target.copy(target);
+    this.controls.update();
+  }
+
+  /** Gira la cámara alrededor del objetivo: `az` grados sobre el eje vertical y `el` hacia arriba/abajo. */
+  orbitBy(az: number, el: number): void {
+    const t = this.controls.target;
+    const off = this.camera.position.clone().sub(t);
+    if (az) off.applyAxisAngle(new Vector3(0, 0, 1), (-az * Math.PI) / 180);
+    if (el) {
+      const right = new Vector3().crossVectors(off, new Vector3(0, 0, 1)).normalize();
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      const next = off.clone().applyAxisAngle(right, (el * Math.PI) / 180);
+      // sin pasar por encima del polo (la cámara se «daría vuelta»)
+      if (Math.abs(next.clone().normalize().z) < 0.9995) off.copy(next);
+    }
+    this.camera.position.copy(t).add(off);
     this.controls.update();
   }
 
@@ -371,6 +417,12 @@ export class Viewer {
   private downPos = new Vector2();
   private onPointerDown = (e: PointerEvent): void => {
     this.downPos.set(e.clientX, e.clientY);
+    if (this.brushArch && this.lassoOn && e.button === 0) {
+      const p = this.lassoPoint(e);
+      this.lassoPress = { x: p[0], y: p[1], drag: false, fresh: this.lassoPts.length === 0 };
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      return;
+    }
     if (this.brushArch && e.button === 0) {
       const hit = this.brushHit(e);
       if (hit) {
@@ -381,6 +433,24 @@ export class Viewer {
     }
   };
   private onPointerUp = (e: PointerEvent): void => {
+    if (this.lassoPress) {
+      const pr = this.lassoPress;
+      this.lassoPress = null;
+      if (pr.drag) {
+        // Lazo a mano alzada: si era el primer trazo se cierra y pinta al soltar.
+        if (pr.fresh) this.lassoClose();
+      } else {
+        const p = this.lassoPoint(e);
+        const first = this.lassoPts[0];
+        const last = this.lassoPts[this.lassoPts.length - 1];
+        if (first && this.lassoPts.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 10) this.lassoClose();
+        else if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 3) {
+          this.lassoPts.push(p);
+          this.lassoChanged();
+        }
+      }
+      return;
+    }
     if (this.brushing) {
       this.brushing = false;
       this.brushHandlers?.onEnd();
@@ -417,10 +487,122 @@ export class Viewer {
     this.brushHandlers = arch ? handlers : null;
     this.brushing = false;
     this.brushCursor.visible = false;
+    if (!arch) this.setLasso(false);
     this.controls.mouseButtons = arch
       ? { LEFT: -1 as unknown as MOUSE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
       : { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
-    this.renderer.domElement.style.cursor = arch ? "none" : "grab";
+    this.renderer.domElement.style.cursor = arch ? (this.lassoOn ? "crosshair" : "none") : "grab";
+  }
+
+  // ---------- lazo (segmentación manual) ----------
+
+  /** Pasa el retoque a modo lazo (true) o pincel (false). Hay que haber activado antes `setBrush`. */
+  setLasso(on: boolean, handlers: LassoHandlers | null = null): void {
+    this.lassoOn = on && !!this.brushArch;
+    this.lassoHandlers = this.lassoOn ? handlers : null;
+    this.lassoPts = [];
+    this.lassoPress = null;
+    this.lassoHover = null;
+    this.brushCursor.visible = false;
+    this.renderer.domElement.style.cursor = !this.brushArch ? "grab" : this.lassoOn ? "crosshair" : "none";
+    this.lassoChanged();
+  }
+
+  lassoPointCount(): number {
+    return this.lassoPts.length;
+  }
+
+  lassoCancel(): void {
+    if (!this.lassoPts.length && !this.lassoPress) return;
+    this.lassoPts = [];
+    this.lassoPress = null;
+    this.lassoChanged();
+  }
+
+  lassoUndoPoint(): void {
+    this.lassoPts.pop();
+    this.lassoChanged();
+  }
+
+  /** Cierra el lazo con los puntos marcados y avisa qué vértices visibles quedaron adentro. */
+  lassoClose(): number {
+    const poly = thinPolyline(this.lassoPts, 2);
+    this.lassoPts = [];
+    this.lassoPress = null;
+    this.lassoChanged();
+    if (!this.brushArch || poly.length < 3 || Math.abs(polygonArea(poly)) < 16) return 0;
+    const sel = this.lassoSelect(this.brushArch, poly);
+    this.lassoHandlers?.onSelect(sel);
+    return sel.length;
+  }
+
+  private lassoPoint(e: PointerEvent): P2 {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  private lassoChanged(): void {
+    this.lassoDraw();
+    this.lassoHandlers?.onChange?.(this.lassoPts.length);
+  }
+
+  /** Dibuja el lazo (puntos, borde y relleno) sobre el visor. */
+  private lassoDraw(): void {
+    if (!this.lassoSvg) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "lasso-svg");
+      svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6";
+      this.container.appendChild(svg);
+      this.lassoSvg = svg;
+    }
+    const svg = this.lassoSvg;
+    if (!this.lassoOn || this.lassoPts.length === 0) {
+      svg.innerHTML = "";
+      return;
+    }
+    const pts = this.lassoPts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const last = this.lassoPts[this.lassoPts.length - 1];
+    const rubber = this.lassoHover && !this.lassoPress?.drag ? `<line x1="${last[0]}" y1="${last[1]}" x2="${this.lassoHover[0]}" y2="${this.lassoHover[1]}" stroke="#FEC605" stroke-width="1.5" stroke-dasharray="5 4"/>` : "";
+    const dots = this.lassoPress?.drag ? "" : this.lassoPts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 6 : 3.5}" fill="${i === 0 ? "#FEC605" : "#fff"}" stroke="#03205E" stroke-width="1.5"/>`).join("");
+    svg.innerHTML = `<polygon points="${pts}" fill="rgba(254,198,5,0.16)" stroke="#FEC605" stroke-width="2" stroke-linejoin="round"/>${rubber}${dots}`;
+  }
+
+  /** Vértices de la arcada que caen dentro del polígono (píxeles del visor), de frente a la cámara y sin nada adelante. */
+  private lassoSelect(arch: Arch, poly: P2[]): number[] {
+    const mesh = this.meshes[arch];
+    if (!mesh) return [];
+    const geo = mesh.geometry;
+    const pos = geo.getAttribute("position");
+    const nor = geo.getAttribute("normal");
+    this.camera.updateMatrixWorld(true);
+    mesh.updateMatrixWorld(true);
+    const m = new Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    const el = this.renderer.domElement;
+    const cand = lassoCandidates(pos.array as ArrayLike<number>, m.elements, el.clientWidth, el.clientHeight, poly);
+    const cam = this.camera.getWorldPosition(new Vector3());
+    const nm = new Matrix3().getNormalMatrix(mesh.matrixWorld);
+    const p = new Vector3();
+    const n = new Vector3();
+    const dir = new Vector3();
+    const out: number[] = [];
+    const rc = new Raycaster();
+    (rc as any).firstHitOnly = true;
+    for (const v of cand) {
+      p.fromBufferAttribute(pos, v).applyMatrix4(mesh.matrixWorld);
+      dir.subVectors(p, cam);
+      const dist = dir.length();
+      dir.multiplyScalar(1 / dist);
+      if (nor) {
+        n.fromBufferAttribute(nor, v).applyMatrix3(nm).normalize();
+        if (n.dot(dir) > 0.1) continue; // mira hacia el lado contrario a la cámara
+      }
+      rc.set(cam, dir);
+      rc.far = dist;
+      const hit = rc.intersectObject(mesh, false)[0];
+      if (hit && hit.distance < dist - (0.25 + dist * 0.001)) continue; // algo lo tapa
+      out.push(v);
+    }
+    return out;
   }
 
   setBrushRadius(mm: number): void {
@@ -443,6 +625,26 @@ export class Viewer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.brushArch && this.lassoOn) {
+      const p = this.lassoPoint(e);
+      this.lassoHover = p;
+      const pr = this.lassoPress;
+      if (pr) {
+        if (!pr.drag && Math.hypot(p[0] - pr.x, p[1] - pr.y) > 4) {
+          pr.drag = true;
+          if (this.lassoPts.length === 0) this.lassoPts.push([pr.x, pr.y]);
+        }
+        if (pr.drag) {
+          const last = this.lassoPts[this.lassoPts.length - 1];
+          if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 3) {
+            this.lassoPts.push(p);
+            this.lassoChanged();
+          }
+        }
+      }
+      this.lassoDraw();
+      return;
+    }
     if (!this.brushArch) return;
     const hit = this.brushHit(e);
     this.brushCursor.visible = !!hit;
