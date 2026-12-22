@@ -26,6 +26,8 @@ export interface ReportData {
     tiltB: number;
     analysis?: { corticalMm: number; meanHU: number; boneMm: number; airMm: number; denseDistance: number | null; warnings: string[]; rootNear?: { fdi: number; mm: number } };
   }[];
+  /** Guías quirúrgicas de microtornillos generadas. */
+  screwGuides?: { name: string; arch: string; bore: number; tube: string; retention: string; teeth: number[]; triangles: number; warnings: string[] }[];
   /** Seguimiento: superposición de dos escaneos de la misma arcada. */
   followup?: {
     arch: string;
@@ -243,6 +245,15 @@ export function buildCaseReport(d: ReportData): Uint8Array {
       if (rn && rn.mm < 1) L.para(`${s.name}: la raíz estimada del ${rn.fdi} queda a ${f(rn.mm)} mm (se recomiendan >= 1 mm).`, { size: 8.5, color: [160, 60, 0] });
     }
     L.para("Análisis orientativo sobre el CBCT: los HU no están calibrados y las raíces son una estimación a partir de las coronas (no se segmentaron en el CBCT). Confirmar en los cortes.", { size: 8, color: GRAY });
+  }
+  if (d.screwGuides?.length) {
+    L.heading("Guía quirúrgica para microtornillos");
+    L.table(
+      [{ t: "Tornillo", w: 1 }, { t: "Arcada", w: 1 }, { t: "Ø interno (mm)", w: 1.3, right: true }, { t: "Tubo", w: 2.2 }, { t: "Retención", w: 2.8 }, { t: "Dientes", w: 1.4 }],
+      d.screwGuides.map((g) => [g.name, g.arch, f(g.bore, 1), g.tube, g.retention, g.teeth.join(", ")]),
+    );
+    for (const g of d.screwGuides) for (const w of g.warnings) L.para(`${g.name}: ${w}`, { size: 8.5, color: [160, 60, 0] });
+    L.para("Guía generada sobre los modelos con el registro del CBCT; verificar el calce y la dirección antes de usarla. Orientativa.", { size: 8, color: GRAY });
   }
   if (d.followup) {
     const fu = d.followup;

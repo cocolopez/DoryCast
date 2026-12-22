@@ -59,8 +59,8 @@ export function handleTooth(teeth: number[]): number | null {
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
-interface Capsule { a: Vec3; b: Vec3; r: number }
-const distSeg = (p: Vec3, c: Capsule): number => {
+export interface Capsule { a: Vec3; b: Vec3; r: number }
+export const distSeg = (p: Vec3, c: Capsule): number => {
   const ab: Vec3 = [c.b[0] - c.a[0], c.b[1] - c.a[1], c.b[2] - c.a[2]];
   const ap: Vec3 = [p[0] - c.a[0], p[1] - c.a[1], p[2] - c.a[2]];
   const t = Math.max(0, Math.min(1, dot(ap, ab) / dot(ab, ab)));
@@ -95,7 +95,7 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const CORNER: [number, number, number][] = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
 const EDGE: [number, number][] = [[0, 1], [1, 2], [3, 2], [0, 3], [4, 5], [5, 6], [7, 6], [4, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 
-function dilateAxis(m: Uint8Array, nx: number, ny: number, nz: number, axis: 0 | 1 | 2, R: number): void {
+export function dilateAxis(m: Uint8Array, nx: number, ny: number, nz: number, axis: 0 | 1 | 2, R: number): void {
   const n = [nx, ny, nz];
   const stride = [1, nx, nx * ny];
   const len = n[axis], st = stride[axis];
@@ -118,7 +118,7 @@ function dilateAxis(m: Uint8Array, nx: number, ny: number, nz: number, axis: 0 |
     }
 }
 
-function buildBvh(positions: ArrayLike<number>, index: ArrayLike<number>): { bvh: MeshBVH; pos: Float32Array; idx: Uint32Array } {
+export function buildBvh(positions: ArrayLike<number>, index: ArrayLike<number>): { bvh: MeshBVH; pos: Float32Array; idx: Uint32Array } {
   const g = new BufferGeometry();
   const pos = Float32Array.from(positions as ArrayLike<number>);
   g.setAttribute("position", new BufferAttribute(pos, 3));
@@ -128,7 +128,7 @@ function buildBvh(positions: ArrayLike<number>, index: ArrayLike<number>): { bvh
 }
 
 /** Distancia con signo (+ afuera) del punto a una superficie con BVH; null si está a más de `cap`. */
-function signed(bvh: MeshBVH, pos: ArrayLike<number>, idx: ArrayLike<number>, inward: boolean, p: Vector3, cap: number, target: { point: Vector3; distance: number; faceIndex: number }): { d: number; face: number; point: Vector3 } | null {
+export function signed(bvh: MeshBVH, pos: ArrayLike<number>, idx: ArrayLike<number>, inward: boolean, p: Vector3, cap: number, target: { point: Vector3; distance: number; faceIndex: number }): { d: number; face: number; point: Vector3 } | null {
   const hit = bvh.closestPointToPoint(p, target as never, 0, cap);
   if (!hit) return null;
   const f = hit.faceIndex;
@@ -335,9 +335,18 @@ async function buildTrayCore(
     await tick();
   }
 
-  // ---- marching cubes ----
   onProgress?.(0.88, "Armando la malla…");
   await tick();
+  return meshFromField(field, [nx, ny, nz], org, h, t0);
+}
+
+/**
+ * Malla de la superficie «campo = 0» (marching cubes) de un campo escalar sobre una grilla: positivo adentro.
+ * Deja una sola malla orientada hacia afuera (la componente más grande), suavizada, con sus estadísticas.
+ */
+export function meshFromField(field: Float32Array, dims: [number, number, number], org: Vec3, h: number, t0 = performance.now()): TrayResult | null {
+  const [nx, ny, nz] = dims;
+  const at = (i: number, j: number, k: number): number => i + nx * (j + ny * k);
   const vertPos: number[] = [];
   const cache = new Map<number, number>();
   const idxOut: number[] = [];
@@ -389,7 +398,6 @@ async function buildTrayCore(
 
   const mn: Vec3 = [Infinity, Infinity, Infinity], mx: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < vertPos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], vertPos[i + k]); mx[k] = Math.max(mx[k], vertPos[i + k]); }
-  onProgress?.(1, "Listo");
   return {
     positions: vertPos,
     index: idxOut,

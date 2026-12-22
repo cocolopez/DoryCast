@@ -15,6 +15,7 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 8 | **CBCT** (DICOM): superposición con los modelos, planificación de microtornillos/TADs (sin segmentar raíces ni guía quirúrgica) | ✅ primera versión (ver `ETAPA8.md`) |
 | 9 | Pulido: ~~guardar/abrir caso (`.dory`)~~ (hecho en la Etapa 3), informe en PDF, atajos, rendimiento con modelos pesados | ✅ primera versión (ver `ETAPA9.md`) |
 | 10 | Seguimiento: superposición de escaneos de dos fechas (plan de 8 etapas, etapa 1) | ✅ primera versión (ver `ETAPA10.md`) |
+| 11 | Guía quirúrgica para microtornillos (plan de 8 etapas, etapa 2) | ✅ primera versión (ver `ETAPA11.md`) |
 
 ## Mapa del pedido original
 

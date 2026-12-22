@@ -58,6 +58,8 @@ import { buildCaseReport } from "./report/caseReport";
 import type { ReportData } from "./report/caseReport";
 import { computeFrames, stageCountFor } from "./analysis/setup";
 import type { RootInput } from "./cbct/roots";
+import { makeIdbArch } from "./idb/placement";
+import type { IdbArch } from "./idb/placement";
 import { FollowupController } from "./ui/followupPanel";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
@@ -381,6 +383,16 @@ const cbct = new CbctController({
     }
     return out;
   },
+  guideArchs: () => {
+    const out: { arch: Arch; data: IdbArch }[] = [];
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const seg = state.seg[a];
+      const geo = viewer.getGeometry(a);
+      if (!seg || !geo || seg.metrics.length === 0 || !geo.index) continue;
+      out.push({ arch: a, data: makeIdbArch({ positions: seg.positions, index: null, labels: seg.labels, metrics: seg.metrics, order: orderOf(a), occlusal: seg.up }, geo) });
+    }
+    return out;
+  },
   status,
   rerender: renderPanel,
   save: saveFile,
@@ -675,6 +687,8 @@ function collectReport(): ReportData {
   const br = idb.reportData();
   if (br.length) data.brackets = br;
   const sc = cbct.reportData();
+  const gr = cbct.guideReport();
+  if (gr.length) data.screwGuides = gr;
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
   const fu = followup.reportData();
   if (fu) data.followup = { arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image };

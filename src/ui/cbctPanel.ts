@@ -14,6 +14,9 @@ import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
 } from "../cbct/screws";
 import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry, sampleHU } from "../cbct/volume";
+import { ScrewGuideSection } from "./screwGuidePanel";
+import type { ScrewGuideReport, ScrewGuideState } from "./screwGuidePanel";
+import type { IdbArch } from "../idb/placement";
 import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
@@ -32,6 +35,8 @@ export interface CbctDeps {
   volumeChanged?(): void;
   /** Dientes segmentados (para estimar las raíces); vacío si no hay segmentación. */
   roots(): RootInput[];
+  /** Arcadas segmentadas listas para armar la guía quirúrgica (vacío si no hay segmentación). */
+  guideArchs(): { arch: Arch; data: IdbArch }[];
   save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
 }
 
@@ -48,6 +53,7 @@ export interface CbctState {
   thresholds?: ScrewThresholds;
   /** Raíces estimadas: ver en 3D y afinar con el CBCT. */
   roots?: { show: boolean; refine: boolean };
+  guide?: ScrewGuideState;
 }
 
 const fmt = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
@@ -99,8 +105,23 @@ export class CbctController {
   private downX = 0;
   private downY = 0;
   private readonly ray = new Raycaster();
+  private readonly guide: ScrewGuideSection;
 
   constructor(private d: CbctDeps) {
+    this.guide = new ScrewGuideSection({
+      viewer: d.viewer,
+      status: d.status,
+      rerender: d.rerender,
+      screws: () =>
+        this.screws.map((s) => {
+          const e = this.toModel(s.entry), t = this.toModel(screwTip(s));
+          const v: V3 = [t[0] - e[0], t[1] - e[1], t[2] - e[2]];
+          const l = Math.hypot(...v) || 1;
+          return { id: s.id, name: s.name, diameter: s.diameter, length: s.length, entry: e, dir: [v[0] / l, v[1] / l, v[2] / l] };
+        }),
+      archs: () => d.guideArchs(),
+      save: d.save,
+    });
     this.reg.matrixAutoUpdate = false;
     this.anchor.add(this.reg);
     this.reg.add(this.markers);
@@ -123,11 +144,13 @@ export class CbctController {
 
   enter(): void {
     this.active = true;
+    this.guide.setActive(true);
     this.anchor.visible = this.show3d;
   }
 
   leave(): void {
     this.active = false;
+    this.guide.setActive(false);
     this.mode = "idle";
     this.d.viewer.renderer.domElement.style.cursor = "grab";
     // Fuera de la herramienta se sigue viendo lo ya colocado (tornillos y superficie) mientras esté activada la vista 3D.
@@ -139,13 +162,14 @@ export class CbctController {
     this.pairs = [];
     this.pendingModel = null;
     this.markers.clear();
+    this.guide.reset();
   }
 
   // ---------- estado del caso ----------
 
   exportState(): CbctState | undefined {
     if (!this.vol && this.screws.length === 0) return undefined;
-    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine } };
+    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine }, guide: this.guide.exportState() };
   }
 
   importState(s: CbctState | undefined): void {
@@ -154,6 +178,7 @@ export class CbctController {
     for (const m of this.screwMeshes.values()) this.dropMesh(m);
     this.screwMeshes.clear();
     this.analysis = null;
+    this.guide.importState(undefined);
     if (!s) return;
     this.base.fromArray(s.base);
     this.delta = { ...ZERO, ...s.delta };
@@ -162,6 +187,7 @@ export class CbctController {
     this.th = { ...DEFAULT_THRESHOLDS, ...(s.thresholds ?? {}) };
     this.rootShow = !!s.roots?.show;
     this.rootRefine = !!s.roots?.refine;
+    this.guide.importState(s.guide);
     this.applyReg();
     for (const sc of this.screws) this.addScrewMesh(sc);
     this.anchor.visible = this.show3d && this.screws.length > 0;
@@ -703,10 +729,12 @@ export class CbctController {
         <label class="chk"><input type="checkbox" id="cb-rref" ${this.rootRefine ? "checked" : ""}/> Afinar con el CBCT (experimental)</label></div>
       <p class="sub">Ámbar: raíz típica según el diente. Verde: dirección y largo ajustados al CBCT. Siempre confirmalo en los cortes.</p>
       ${this.screwsHtml(sel)}
-      <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. Para microtornillos no se genera guía quirúrgica. DoryCast no tiene respaldo médico.</p>`;
+      ${this.guide.html()}
+      <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. DoryCast no tiene respaldo médico.</p>`;
     this.bindLoad();
     bindGuide(host, "cbct", this.d.rerender);
     this.bindMain();
+    this.guide.bind(host);
     this.drawAll();
   }
 
@@ -944,6 +972,11 @@ export class CbctController {
       analysis: this.vol ? analyzeScrew(this.vol, s, this.th) : undefined,
       rootNear: this.rootProximity(s) ?? undefined,
     }));
+  }
+
+  /** Guías quirúrgicas generadas, para el informe. */
+  guideReport(): ScrewGuideReport[] {
+    return this.guide.reportData();
   }
 
   // ---------- exportación ----------
