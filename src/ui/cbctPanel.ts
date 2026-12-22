@@ -19,6 +19,7 @@ import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 import { clickSlop, isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
+import { BIG_FILE, loadBigMultiframe } from "../cbct/bigDicom";
 
 export interface CbctDeps {
   host: HTMLElement;
@@ -163,12 +164,19 @@ export class CbctController {
   // ---------- carga del volumen ----------
 
   private async loadFiles(files: File[]): Promise<void> {
+    const nombre = files[0]?.webkitRelativePath?.split("/")[0] || files[0]?.name || "CBCT";
     if (this.busy) return;
     this.busy = true;
     try {
       const slices: DicomSlice[] = [];
       let skipped = 0, firstError = "";
       await Promise.all([initJ2k(), initJls()]).catch(() => { /* si falla, solo se pierden JPEG 2000 / JPEG-LS y el mensaje lo dirá */ });
+      const bigNotes: string[] = [];
+      if (files.length === 1 && files[0].size > BIG_FILE) {
+        // Un solo archivo enorme (multiframe): se lee corte por corte y se reduce para que entre en memoria.
+        const big = await loadBigMultiframe(files[0], (b) => readFileBytes(b), (d, t) => { this.msg(`Leyendo cortes… ${d} de ${t}`); return undefined; });
+        if (big) { slices.push(...big.slices); bigNotes.push(...big.notes); files = []; }
+      }
       for (let n = 0; n < files.length; n++) {
         const f = files[n];
         if (n % 5 === 0) {
@@ -188,8 +196,8 @@ export class CbctController {
       this.msg("Armando el volumen…");
       await new Promise((r) => setTimeout(r, 0));
       const vol = buildVolume(slices);
-      this.setVolume(vol, files[0]?.webkitRelativePath?.split("/")[0] || files[0]?.name || "CBCT");
-      const notes = [...vol.warnings];
+      this.setVolume(vol, nombre);
+      const notes = [...bigNotes, ...vol.warnings];
       if (skipped) notes.push(`${skipped} archivos no se pudieron leer${firstError ? ` (${firstError})` : ""}`);
       this.msg(`Volumen cargado: ${vol.nx}×${vol.ny}×${vol.nz} vóxeles.${notes.length ? " Avisos: " + notes.join(" · ") : ""}`);
     } catch (e) {

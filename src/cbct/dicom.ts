@@ -26,6 +26,8 @@ export interface DicomSlice {
   instance: number;
   thickness: number | null;
   series: string;
+  /** Solo con `parseDicomHeader`: posición en el archivo (bytes) de los píxeles de este corte. */
+  pixelOffset?: number;
 }
 
 const EXPLICIT_LONG = new Set(["OB", "OD", "OF", "OL", "OV", "OW", "SQ", "UC", "UN", "UR", "UT", "SV", "UV"]);
@@ -134,8 +136,17 @@ export function parseDicom(buf: ArrayBuffer, fileName = "archivo"): DicomSlice {
   return parseDicomInner(buf, fileName, false)[0];
 }
 
-function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolean): DicomSlice[] {
+/**
+ * Solo la cabecera de un DICOM multiframe sin comprimir de 16 bits (little endian): devuelve un corte por frame
+ * **sin píxeles** (`pixels` vacío) y con `pixelOffset`. Sirve para archivos de cientos de MB que se leen por partes.
+ */
+export function parseDicomHeader(head: ArrayBuffer, fileName = "archivo"): DicomSlice[] {
+  return parseDicomInner(head, fileName, true, true);
+}
+
+function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolean, headerOnly = false): DicomSlice[] {
   let buf = buf0;
+  if (headerOnly && isBigEndianDicom(new Uint8Array(buf0))) throw new Error(`${fileName}: Big Endian no se lee por partes.`);
   if (isBigEndianDicom(new Uint8Array(buf0))) {
     try {
       const le = bigEndianToLittle(new Uint8Array(buf0));
@@ -241,7 +252,10 @@ function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolea
   if (!rows || !cols) fail("faltan las dimensiones de la imagen.");
   let raw: ArrayBuffer;
   let rawOff = 0;
-  if (frags) {
+  if (headerOnly) {
+    if (frags || bits !== 16) fail("el modo por partes solo sirve para 16 bits sin comprimir.");
+    raw = new ArrayBuffer(0);
+  } else if (frags) {
     // un frame por «bloque» de fragmentos: con un solo frame se juntan todos; con varios, debe haber uno por frame
     const per: Uint8Array[] = frames === 1 ? [joinParts(frags)] : frags;
     if (per.length !== frames) fail(`no puedo separar los ${frames} frames comprimidos (hay ${per.length} fragmentos).`);
@@ -294,11 +308,12 @@ function parseDicomInner(buf0: ArrayBuffer, fileName: string, allowMulti: boolea
   const out: DicomSlice[] = [];
   const n = rows * cols;
   for (let f = 0; f < frames; f++) {
-    const part = frames === 1 && rawOff === 0 ? raw : raw.slice(rawOff + f * n * 2, rawOff + (f + 1) * n * 2);
+    const part = headerOnly ? raw : frames === 1 && rawOff === 0 ? raw : raw.slice(rawOff + f * n * 2, rawOff + (f + 1) * n * 2);
     const pos = frames === 1 ? ipp : frameIpp.length === frames ? frameIpp[f] : null;
     out.push({
       ...base,
-      pixels: signed ? new Int16Array(part) : new Uint16Array(part),
+      pixels: headerOnly ? new Uint16Array(0) : signed ? new Int16Array(part) : new Uint16Array(part),
+      ...(headerOnly ? { pixelOffset: pixelPos + f * n * 2 } : {}),
       position: ok(pos, 3) ? (pos as [number, number, number]) : null,
       instance: frames === 1 ? Number(tags["00200013"] ?? 0) || 0 : f + 1,
     });

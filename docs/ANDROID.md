@@ -78,3 +78,17 @@ en .gitignore) y `tauri android build --apk --target aarch64 --target armv7`. De
 - El guardado en Descargas y el `MainActivity` propio no se pudieron probar en un teléfono (el hook `onWebViewCreate`
   depende de la versión de Tauri: si el build de Android falla en `MainActivity.kt`, mirar ahí primero).
 - Si el APK no instala por «aplicación no compatible», probar con otra ABI (x86_64 no se compila).
+
+## CBCT enorme en un solo archivo (Planmeca y similares)
+
+Caso real: Planmeca ProMax / Romexis, «Enhanced CT» multiframe sin comprimir, 668 frames de 668×668, 16 bits (12 usados),
+0,15 mm, **569 MB en un archivo**. La cabecera se probó con el lector (668 cortes, posiciones y espesor bien leídos), pero
+leer los 569 MB de golpe en el teléfono falla, y el volumen completo (298 M de vóxeles) + los cortes no entran en memoria.
+
+`src/cbct/bigDicom.ts` (`loadBigMultiframe`): para un archivo suelto de más de 64 MB se lee la cabecera (8 MB), y después
+**un corte por vez** (`file.slice`, ~0,9 MB, con reintentos de `readFileBytes`). Cada corte se reduce promediando bloques k×k
+y, si hace falta, se saltean cortes, hasta quedar en **80 M de vóxeles** como máximo (`chooseSteps`; el caso de 668³ queda en
+334×334×668 con 0,3×0,3×0,15 mm, unos 150 MB). Se avisa en pantalla que se redujo la resolución. Solo vale para 16 bits sin
+comprimir y little endian; con otro formato devuelve `null` y se usa el camino normal. `parseDicomHeader` (en `dicom.ts`)
+devuelve los cortes sin píxeles y con `pixelOffset`.
+Pendiente: probarlo en un teléfono real con el archivo completo (se probó con la cabecera real y un archivo virtual del mismo tamaño).
