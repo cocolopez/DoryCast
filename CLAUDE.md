@@ -65,7 +65,7 @@ tests/                 Pruebas de análisis, carga de modelos y segmentación (h
 samples/               Arcada sintética de muestra (no es un escaneo real)
 .github/workflows/     build.yml: descomprime dc.zip y compila en windows-latest
 assets/                Logo original, logo completo e ícono (PNG); copias en public/ que usa la app
-docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6, ETAPA7, ETAPA8, ETAPA9
+docs/                  ROADMAP, ARQUITECTURA, ETAPA1, ETAPA2, ETAPA3, ETAPA5, ETAPA6, ETAPA7, ETAPA8, ETAPA9, ETAPA10, PENDIENTES
 ```
 
 ## Interfaz (cambios pedidos por el autor, diciembre 2026)
@@ -134,7 +134,7 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
   El bracket propio de la Etapa 7 ahora se guarda en el `.dory` (`idbCustom`).
 - **Etapa 9 (hecha, primera versión):** botón «Informe (PDF)» (`src/report/`, escritor de PDF propio), atajos de teclado
   (`src/ui/shortcuts.ts`, ayuda con `?`) y resolución adaptativa con modelos pesados. Ver `docs/ETAPA9.md`.
-- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe (también comprimido), JPEG Lossless, JPEG con pérdida, JPEG 2000, JPEG-LS, Big Endian y 8 bits (`src/cbct/jpegLossless.ts`, `jpegDct.ts`, `j2k.ts`, `jls.ts`, `dicomBE.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL, raíces afinadas con el CBCT (`refineRoots`, casillas en el panel CBCT), logo del consultorio en el informe, asas y ventanas en la guía (`handleTooth`, opciones `handles`/`windows` en `src/idb/tray.ts`). Ver los «Límites conocidos» de ETAPA7/8/9. 262 tests.
+- **Mejoras posteriores a la Etapa 9:** raíces estimadas (`src/cbct/roots.ts`), DICOM multiframe (también comprimido), JPEG Lossless, JPEG con pérdida, JPEG 2000, JPEG-LS, Big Endian y 8 bits (`src/cbct/jpegLossless.ts`, `jpegDct.ts`, `j2k.ts`, `jls.ts`, `dicomBE.ts`), informe con datos del paciente y varias vistas, base adhesiva adaptada, guía en 3 piezas, carga rápida de STL, raíces afinadas con el CBCT (`refineRoots`, casillas en el panel CBCT), logo del consultorio en el informe, asas y ventanas en la guía (`handleTooth`, opciones `handles`/`windows` en `src/idb/tray.ts`). Ver los «Límites conocidos» de ETAPA7/8/9. 273 tests.
 - **Pendiente:** afinar con escaneos/CBCT reales y probar `tauri build` en Windows; ideas: IA de segmentación, 
   decimación de modelos pesados, bracket/guía por segmentos. Siguen pendientes
   afinar la segmentación con un escaneo real.
@@ -165,8 +165,10 @@ pasa por `src/ui/saveFile.ts` (en Android usa el puente nativo `AndroidBridge` �
 - No hay `Cargo.lock` (se genera en la primera compilación; conviene subirlo al repo después).
 - Los umbrales de forma de arcada (`ARCH_FORM_THRESHOLDS`) son orientativos.
 - Mail de contacto pendiente en `src/about.ts`.
-- **Interfaz (posterior):** disposición predeterminada = burbuja (`DEFAULT_LAYOUT` en `src/ui/layout.ts`); pantalla de configuración inicial `src/ui/welcome.ts` (pref `configInicial`, menú «Configuración inicial…»); lazo en el retoque manual (`src/analysis/lasso.ts` pura + lógica de proyección/oclusión en `viewer.ts`: `setLasso`, `lassoSelect`; solo pinta vértices visibles); cubo de vistas `src/ui/viewCube.ts` (CSS 3D) que reemplazó la barra inferior de vistas (`viewer.setViewDirection`, `orbitBy`). Límites: el cubo no se arrastra para orbitar; el lazo no pinta zonas ocultas. Probado solo con datos sintéticos. 262 tests.
+- **Interfaz (posterior):** disposición predeterminada = burbuja (`DEFAULT_LAYOUT` en `src/ui/layout.ts`); pantalla de configuración inicial `src/ui/welcome.ts` (pref `configInicial`, menú «Configuración inicial…»); lazo en el retoque manual (`src/analysis/lasso.ts` pura + lógica de proyección/oclusión en `viewer.ts`: `setLasso`, `lassoSelect`; solo pinta vértices visibles); cubo de vistas `src/ui/viewCube.ts` (CSS 3D) que reemplazó la barra inferior de vistas (`viewer.setViewDirection`, `orbitBy`). Límites: el cubo no se arrastra para orbitar; el lazo no pinta zonas ocultas. Probado solo con datos sintéticos. 273 tests.
 - **CBCT enorme (un solo archivo >64 MB):** `src/cbct/bigDicom.ts` lo lee corte por corte y lo reduce a ≤80 M vóxeles (ver `docs/ANDROID.md`). Probado con la cabecera real de un Planmeca (668³, 569 MB) y un archivo virtual; sin probar en teléfono.
 - **Visor de cortes con mediciones:** `src/ui/sliceViewer.ts` (UI, mouse y táctil) + `src/cbct/measure.ts` (matemática pura: distancias, poligonal, ángulo, vista/zoom; tests en `tests/measure.test.ts`). Mediciones por volumen en `CbctController.sliceMeasures` (no se guardan en el `.dory`). Botón Atrás de Android lo cierra (`.sv .sv-close`).
 - **Ocultar arcadas:** `ShowMode` tiene `"none"`; Superior/Inferior son interruptores (`toggleShow` en `main.ts`); `refreshEmpty()` decide el cartel del logo (modelos o CBCT). 
 - **Menú de la burbuja en Android:** `anchoredPanel` (`src/ui/radial.ts`, probado) + `Layout.anchorPanel`; la colita se dibuja con CSS (`.radial-items.anchored.above/below`).
+- **Etapa 10 / plan de 8 etapas, etapa 1 (Seguimiento):** `src/analysis/followup.ts` (pura) + `src/ui/followupPanel.ts` + overlay `followup` en `viewer.ts`; guardado en `.dory` (`CaseData.followup`, blob `seguimiento.modelo`) y sección en el PDF. Ver `docs/ETAPA10.md`. Próximas (sólo cuando el usuario lo pida, una por vez, proponiendo antes los cambios de pantalla): 2 guía de microtornillos, 3 Andrews y ejes, 4 pónticos/corticotomía, 5 alineadores, 6 panorámico/rotativo, 7 segmentación automática, 8 línea de tiempo del caso.
+- **Pendientes:** `docs/PENDIENTES.md` junta los límites sin resolver de cada etapa para revisarlos al final de las 8 etapas (agregar ahí los de cada etapa nueva).

@@ -125,6 +125,7 @@ guardado en *Descargas/DoryCast*) vive bajo `body.android` / `isAndroid()` y **n
 | Cementado indirecto (brackets, guía de transferencia) | ✅ Etapa 7 (primera versión; brackets genéricos o tu propio STL, probada solo con arcadas sintéticas, ver `docs/ETAPA7.md`) |
 | CBCT (DICOM) y microtornillos | ✅ Etapa 8 (primera versión; probada solo con un CBCT sintético, ver `docs/ETAPA8.md`) |
 | Informe en PDF, atajos de teclado, resolución adaptativa con modelos pesados | ✅ Etapa 9 (primera versión, ver `docs/ETAPA9.md`) |
+| Seguimiento: superposición de escaneos de dos fechas, mapa de distancia y movimiento por diente | ✅ Etapa 10 (primera versión, ver `docs/ETAPA10.md`) |
 | Pantalla de configuración inicial (tema y tipo de barra), burbuja como disposición predeterminada | ✅ |
 | Segmentación manual con pincel o **lazo** (varios puntos o a mano alzada; pinta lo de adentro) | ✅ |
 | **Cubo de vistas** (como Fusion 360): caras, aristas y esquinas clicables, flechas de giro y casita | ✅ |
@@ -136,7 +137,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (262 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (273 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 
@@ -171,7 +172,7 @@ Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`doc
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Etapas planificadas |
 | [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) | Cómo está organizado el código |
 | [`docs/ANDROID.md`](docs/ANDROID.md) | Versión Android: diferencias, uso táctil, guardado de archivos |
-| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA9.md`](docs/ETAPA9.md) | Detalle de cada etapa |
+| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA10.md`](docs/ETAPA10.md) | Detalle de cada etapa |
 | [`docs/PRUEBAS_REALES.md`](docs/PRUEBAS_REALES.md) | Lista para probar con casos reales |
 
 ## Aviso

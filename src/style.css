@@ -561,3 +561,12 @@ body.android .welcome .opt { min-height: 56px; }
 body.android .sv button, body.android .sv select { min-height: 40px; padding: 8px 12px; }
 body.android .sv-top { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
 body.android .sv-hint { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+
+/* Seguimiento */
+.fu-legend { height: 10px; border-radius: 5px; margin: 6px 0 2px; }
+.fu-wrap { overflow-x: auto; margin: 6px 0; }
+.fu-tab { border-collapse: collapse; font-size: 11px; white-space: nowrap; }
+.fu-tab th, .fu-tab td { padding: 3px 6px; border-bottom: 1px solid var(--border, #d8dee9); text-align: right; }
+.fu-tab th:first-child, .fu-tab td:first-child, .fu-tab th:last-child, .fu-tab td:last-child { text-align: left; }
+.fu-tab tr.q-dudosa td { color: #b45309; }
+.rail button[data-tool="seguimiento"] { font-size: 9.5px; }

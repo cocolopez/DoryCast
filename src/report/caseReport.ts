@@ -26,6 +26,18 @@ export interface ReportData {
     tiltB: number;
     analysis?: { corticalMm: number; meanHU: number; boneMm: number; airMm: number; denseDistance: number | null; warnings: string[]; rootNear?: { fdi: number; mm: number } };
   }[];
+  /** Seguimiento: superposición de dos escaneos de la misma arcada. */
+  followup?: {
+    arch: string;
+    scan: string;
+    info: string;
+    scale: number;
+    signed: boolean;
+    stats: { mean: number; rms: number; max: number; within: { d01: number; d025: number; d05: number } } | null;
+    head: string[];
+    rows: string[][];
+    image?: { label: string; jpeg: Uint8Array; w: number; h: number };
+  };
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
   /** Varias capturas (vistas) con su rótulo; si hay, se usan en lugar de `screenshot`. */
   screenshots?: { label: string; jpeg: Uint8Array; w: number; h: number }[];
@@ -231,6 +243,25 @@ export function buildCaseReport(d: ReportData): Uint8Array {
       if (rn && rn.mm < 1) L.para(`${s.name}: la raíz estimada del ${rn.fdi} queda a ${f(rn.mm)} mm (se recomiendan >= 1 mm).`, { size: 8.5, color: [160, 60, 0] });
     }
     L.para("Análisis orientativo sobre el CBCT: los HU no están calibrados y las raíces son una estimación a partir de las coronas (no se segmentaron en el CBCT). Confirmar en los cortes.", { size: 8, color: GRAY });
+  }
+  if (d.followup) {
+    const fu = d.followup;
+    L.heading(`Seguimiento (superposición) — ${fu.arch}`);
+    L.para(`Escaneo posterior: ${fu.scan}`, { size: 9 });
+    if (fu.info) L.para(`Alineación: ${fu.info}`, { size: 8.5, color: GRAY });
+    if (fu.stats) L.para(`Distancia entre escaneos: media ${f(fu.stats.mean, 2)} mm · RMS ${f(fu.stats.rms, 2)} mm · máxima ${f(fu.stats.max, 2)} mm · hasta 0,25 mm: ${f(fu.stats.within.d025, 0)} % · hasta 0,5 mm: ${f(fu.stats.within.d05, 0)} %.`, { size: 8.5 });
+    if (fu.image) {
+      const w = A4[0] - 2 * M, h = Math.min(220, (w * fu.image.h) / fu.image.w), ww = (h * fu.image.w) / fu.image.h;
+      L.need(h + 24);
+      L.page.rect(M, L.y, w, h, { fill: [240, 244, 252] });
+      L.page.image(fu.image.jpeg, fu.image.w, fu.image.h, M + (w - ww) / 2, L.y, ww, h);
+      L.page.text(M + 4, L.y + h + 10, fu.image.label + (fu.signed ? " · con signo" : ""), { size: 8, color: GRAY });
+      L.y += h + 20;
+    }
+    if (fu.rows.length) {
+      L.table(fu.head.map((t, i) => ({ t, w: i === 0 ? 0.8 : i === fu.head.length - 1 ? 1.1 : 1.2, right: i > 0 && i < fu.head.length - 1 })), fu.rows);
+      L.para("Movimientos medidos en los ejes de cada diente entre las dos fechas. Calidad «dudosa»: el diente apoya mal en el escaneo posterior. Orientativo.", { size: 8, color: GRAY });
+    }
   }
   return doc.build();
 }

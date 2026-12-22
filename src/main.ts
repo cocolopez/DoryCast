@@ -58,6 +58,7 @@ import { buildCaseReport } from "./report/caseReport";
 import type { ReportData } from "./report/caseReport";
 import { computeFrames, stageCountFor } from "./analysis/setup";
 import type { RootInput } from "./cbct/roots";
+import { FollowupController } from "./ui/followupPanel";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
@@ -224,6 +225,7 @@ function selectTool(tool: Tool): void {
   const wasArt = state.tool === "articulador";
   const wasIdb = state.tool === "cementado";
   const wasCbct = state.tool === "cbct";
+  const wasFollow = state.tool === "seguimiento";
   state.tool = tool;
   if (wasSetup && tool !== "setup") setup?.leave();
   if (wasArt && tool !== "articulador") articulator.leave();
@@ -233,6 +235,8 @@ function selectTool(tool: Tool): void {
   if (tool === "cementado") idb.enter();
   if (wasCbct && tool !== "cbct") cbct.leave();
   if (tool === "cbct") cbct.enter();
+  if (wasFollow && tool !== "seguimiento") followup.leave();
+  if (tool === "seguimiento") followup.enter();
   renderPanel();
   layout.toolChanged(tool);
 }
@@ -379,6 +383,28 @@ const cbct = new CbctController({
   },
   status,
   rerender: renderPanel,
+  save: saveFile,
+});
+
+const followup = new FollowupController({
+  host: hosts.seguimiento,
+  viewer,
+  status,
+  rerender: renderPanel,
+  input: (arch) => {
+    const seg = state.seg[arch];
+    if (!seg || seg.metrics.length === 0) return null;
+    const present = orderOf(arch).filter((f) => seg.metrics.some((m) => m.fdi === f));
+    return {
+      labels: seg.labels,
+      positions: seg.positions,
+      teeth: present.map((f) => ({ fdi: f, centroid: seg.metrics.find((m) => m.fdi === f)!.centroid })),
+      occlusal: seg.up,
+    };
+  },
+  restoreColors: (a) => viewer.setVertexColors(a, state.seg[a]?.colors ?? null),
+  refreshVisibility: () => applyVisibility(),
+  pick: (o) => startPick({ labels: [o.label], hints: o.hint ? [o.hint] : undefined, onDone: ([p]) => o.onDone(p), onCancel: o.onCancel }),
   save: saveFile,
 });
 
@@ -650,6 +676,8 @@ function collectReport(): ReportData {
   if (br.length) data.brackets = br;
   const sc = cbct.reportData();
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
+  const fu = followup.reportData();
+  if (fu) data.followup = { arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image };
   return data;
 }
 
@@ -802,6 +830,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     articulator.reset();
     idb.reset();
     cbct.reset();
+    followup.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
@@ -870,6 +899,7 @@ interface CaseData {
   setup: ReturnType<SetupController["exportState"]>;
   idb?: ReturnType<IdbController["exportState"]>;
   cbct?: ReturnType<CbctController["exportState"]>;
+  followup?: ReturnType<FollowupController["exportState"]>;
   idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
@@ -890,6 +920,7 @@ async function saveCase(): Promise<void> {
       setup: setup!.exportState(),
       idb: idb.exportState(),
       cbct: cbct.exportState(),
+      followup: followup.exportState(),
       idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
@@ -903,6 +934,10 @@ async function saveCase(): Promise<void> {
         blobs[`etiquetas.${a}`] = new Uint8Array(seg.labels.buffer, seg.labels.byteOffset, seg.labels.byteLength);
       }
     }
+    const fraw = followup.exportRaw();
+    if (fraw && data.followup) blobs["seguimiento.modelo"] = new Uint8Array(fraw);
+    const fz = followup.exportZone();
+    if (fz && data.followup) blobs["seguimiento.zona"] = new Uint8Array(fz.buffer, fz.byteOffset, fz.byteLength);
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
     const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
@@ -956,6 +991,11 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   idb.importCustom(data.idbCustom);
   idb.importState(data.idb);
   cbct.importState(data.cbct);
+  {
+    const fr = blobs["seguimiento.modelo"];
+    const fz = blobs["seguimiento.zona"];
+    followup.importState(data.followup, fr ? (fr.buffer.slice(fr.byteOffset, fr.byteOffset + fr.byteLength) as ArrayBuffer) : null, fz ? new Int32Array(fz.buffer.slice(fz.byteOffset, fz.byteOffset + fz.byteLength)) : null);
+  }
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -1043,6 +1083,9 @@ function renderPanel(): void {
       break;
     case "cementado":
       idb.render();
+      break;
+    case "seguimiento":
+      followup.render();
       break;
     case "cbct":
       cbct.render();

@@ -84,6 +84,16 @@ export const GUIDES: Record<Tool, GuideInfo> = {
     ],
     tip: "Los brackets son genéricos; las alturas y prescripciones son valores de referencia que se pueden ajustar.",
   },
+  seguimiento: {
+    steps: [
+      "Elegí la arcada y abrí el <b>escaneo posterior</b> (de otra fecha, la misma arcada).",
+      "<b>Alinealo</b> con el inicial: marcá 3 o más pares de puntos (primero en el inicial, después el mismo punto en el posterior) y tocá «Por puntos».",
+      "Afinalo con <b>Paladar automático</b> o con un lazo sobre una zona que no se mueve (paladar, rugas) y tocá «Por zona estable». «Afinar (ICP)» usa toda la arcada.",
+      "Mirá el resultado en <b>Ambos</b> o en el <b>Mapa de distancia</b> (podés cambiar la escala).",
+      "Con la arcada segmentada, «Calcular movimientos» da cuánto se movió cada diente (mm y grados). Se guarda en el caso y va al informe.",
+    ],
+    tip: "Cuanto más estable sea la zona de alineación, más confiable es la medida. Los dientes marcados como «dudosa» conviene revisarlos a ojo.",
+  },
   cbct: {
     steps: [
       "Tocá <b>Abrir carpeta DICOM…</b> y elegí la carpeta del CBCT (DICOM sin comprimir).",
