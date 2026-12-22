@@ -78,3 +78,10 @@ en .gitignore) y `tauri android build --apk --target aarch64 --target armv7`. De
 - El guardado en Descargas y el `MainActivity` propio no se pudieron probar en un teléfono (el hook `onWebViewCreate`
   depende de la versión de Tauri: si el build de Android falla en `MainActivity.kt`, mirar ahí primero).
 - Si el APK no instala por «aplicación no compatible», probar con otra ABI (x86_64 no se compila).
+
+## Diagnóstico de un DICOM (para teléfonos)
+
+Panel CBCT → «Diagnóstico de un DICOM…». Lee solo los primeros 2 MB (`File.slice`), arma un informe técnico
+(`src/cbct/dicomDiagnose.ts`, sin nombre/ID/fecha de nacimiento) y guarda en Descargas/DoryCast
+`diagnostico-dicom.txt` y `cabecera.dcm` (esta última sí puede incluir datos del paciente). Sirve para saber por qué
+falla un DICOM enorme (multiframe, compresión) sin pasar 500 MB. Prueba: `tests/dicomDiagnose.test.ts`.

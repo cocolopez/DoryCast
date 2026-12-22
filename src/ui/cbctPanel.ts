@@ -19,6 +19,8 @@ import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 import { clickSlop, isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
+import { diagnoseDicomHead } from "../cbct/dicomDiagnose";
+import { saveFile } from "./saveFile";
 
 export interface CbctDeps {
   host: HTMLElement;
@@ -634,6 +636,8 @@ export class CbctController {
     const load = `<div class="row" style="flex-wrap:wrap">
         <button class="btn small primary" id="cb-open">Abrir carpeta DICOM…</button>
         <button class="btn small" id="cb-files">Abrir archivos…</button>
+        <button class="btn small" id="cb-diag">Diagnóstico de un DICOM…</button>
+        <input type="file" id="cb-dg" hidden />
         <input type="file" id="cb-dir" hidden multiple webkitdirectory />
         <input type="file" id="cb-fl" hidden multiple />
       </div>`;
@@ -736,7 +740,25 @@ export class CbctController {
     const dir = h.querySelector<HTMLInputElement>("#cb-dir")!, fl = h.querySelector<HTMLInputElement>("#cb-fl")!;
     h.querySelector("#cb-open")!.addEventListener("click", () => dir.click());
     h.querySelector("#cb-files")!.addEventListener("click", () => fl.click());
+    const dg = h.querySelector<HTMLInputElement>("#cb-dg")!;
+    h.querySelector("#cb-diag")!.addEventListener("click", () => dg.click());
+    dg.addEventListener("change", () => { const f = dg.files?.[0]; if (f) void this.diagnose(f); });
     for (const inp of [dir, fl]) inp.addEventListener("change", () => { const f = [...(inp.files ?? [])]; if (f.length) void this.loadFiles(f); });
+  }
+
+  /** Lee solo los primeros 2 MB del archivo, arma un informe sin datos del paciente y lo guarda junto a la cabecera. */
+  private async diagnose(f: File): Promise<void> {
+    try {
+      const head = new Uint8Array(await readFileBytes(f.slice(0, 2 * 1024 * 1024) as File));
+      const rep = diagnoseDicomHead(head, f.size, f.name);
+      this.msg(rep.split("\n").slice(1).join(" · "));
+      const enc = new TextEncoder();
+      await saveFile("diagnostico-dicom.txt", enc.encode(rep), "Texto", "txt", "text/plain");
+      await saveFile("cabecera.dcm", head, "DICOM (cabecera)", "dcm");
+      this.msg(`${rep.split("\n").slice(1, 3).join(" · ")} — Guardé «diagnostico-dicom.txt» (sin datos del paciente) y «cabecera.dcm» (sí puede tener datos del paciente) en Descargas/DoryCast.`);
+    } catch (e) {
+      this.msg(`No pude hacer el diagnóstico: ${(e as Error).message}`);
+    }
   }
 
   private bindMain(): void {
