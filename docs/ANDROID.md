@@ -92,3 +92,9 @@ y, si hace falta, se saltean cortes, hasta quedar en **80 M de vóxeles** como m
 comprimir y little endian; con otro formato devuelve `null` y se usa el camino normal. `parseDicomHeader` (en `dicom.ts`)
 devuelve los cortes sin píxeles y con `pixelOffset`.
 Pendiente: probarlo en un teléfono real con el archivo completo (se probó con la cabecera real y un archivo virtual del mismo tamaño).
+
+## Menú de herramientas pegado a la burbuja
+
+En el teléfono el menú es una cuadrícula con nombres (un círculo de 11 botones no entra), pero ahora aparece **pegado a la burbuja**:
+arriba si la burbuja está en la mitad de abajo, abajo si está en la de arriba, alineado a ella sin salirse de la pantalla y con una
+colita que la señala. Si no entra entero, hace scroll sin tapar la burbuja. En Windows sigue el círculo.

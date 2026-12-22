@@ -431,11 +431,21 @@ body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .view
 /* Menú de herramientas: sin mouse no hay "pasar por encima" y 11 botones en círculo se pisan en una pantalla chica,
    así que en el teléfono se muestra como una cuadrícula con nombre, centrada en el visor. */
 body.android .radial-items {
-  left: 50% !important; top: 50% !important; width: min(92%, 420px); height: auto; transform: translate(-50%, -50%);
+  /* posición y tamaño los fija Layout.anchorPanel: pegado a la burbuja, arriba o abajo de ella */
+  height: auto; transform: none;
   display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 8px; padding: 12px;
   background: var(--float); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
-  max-height: calc(100% - 16px); overflow-y: auto;
+  overflow-y: auto; transition: opacity .15s;
 }
+body.android .radial-items.anchored { opacity: 0; }
+body.android .radial-items.anchored.spread { opacity: 1; }
+/* «colita» que apunta a la burbuja */
+body.android .radial-items.anchored::after {
+  content: ""; position: absolute; left: calc(var(--tail, 50%) - 7px); width: 14px; height: 14px;
+  background: var(--float); border: 1px solid var(--line); transform: rotate(45deg);
+}
+body.android .radial-items.anchored.above::after { bottom: -8px; border-top: 0; border-left: 0; }
+body.android .radial-items.anchored.below::after { top: -8px; border-bottom: 0; border-right: 0; }
 body.android .ritem {
   position: static; width: auto; height: 62px; margin: 0; border-radius: 12px; transform: none !important; opacity: 1 !important;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; transition: none;
@@ -531,3 +541,23 @@ body.android .vc-arrow, body.android .vc-home { width: 34px; height: 34px; }
 /* Configuración inicial en el teléfono: las tres disposiciones en una columna (en fila se cortan). */
 body.android .welcome .opts + h3 + .opts { grid-template-columns: 1fr; }
 body.android .welcome .opt { min-height: 56px; }
+
+/* ---- Cortes del CBCT a pantalla completa (src/ui/sliceViewer.ts) ---- */
+.sv { position: fixed; inset: 0; z-index: 1000; background: #05080f; color: #e8eefc; display: flex; flex-direction: column; font-size: 13px; }
+.sv button, .sv select { font: inherit; color: inherit; background: #101a33; border: 1px solid #243257; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.sv button:hover { border-color: #0561FD; }
+.sv button.sel { background: #0561FD; border-color: #0561FD; color: #fff; }
+.sv button[hidden] { display: none; }
+.sv-top, .sv-tools { display: flex; align-items: center; gap: 6px; padding: 6px 8px; flex-wrap: wrap; background: #0a1226; }
+.sv-tabs { display: flex; gap: 4px; }
+.sv-grow { flex: 1; }
+.sv-sep { width: 1px; height: 22px; background: #243257; margin: 0 4px; }
+.sv-stage { position: relative; flex: 1; min-height: 0; background: #000; }
+.sv-cv { position: absolute; inset: 0; touch-action: none; cursor: crosshair; display: block; }
+.sv-info { position: absolute; left: 10px; top: 8px; pointer-events: none; color: #cfd8f2; text-shadow: 0 1px 3px #000; font-weight: 600; }
+.sv-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #0a1226; }
+.sv-slider { flex: 1; accent-color: #0561FD; }
+.sv-hint { padding: 4px 10px 8px; background: #0a1226; color: #9fb0d8; font-size: 12px; }
+body.android .sv button, body.android .sv select { min-height: 40px; padding: 8px 12px; }
+body.android .sv-top { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+body.android .sv-hint { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }

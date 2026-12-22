@@ -66,7 +66,7 @@ import type { SessionInput } from "./setup/session";
 
 // ---------- estado ----------
 
-type ShowMode = "both" | Arch;
+type ShowMode = "both" | "none" | Arch;
 
 interface ModelInfo {
   name: string;
@@ -361,6 +361,7 @@ const idb = new IdbController({
 const cbct = new CbctController({
   host: hosts.cbct,
   viewer,
+  volumeChanged: () => refreshEmpty(),
   roots: () => {
     const out: RootInput[] = [];
     for (const a of ["upper", "lower"] as Arch[]) {
@@ -390,8 +391,11 @@ function applyVisibility(): void {
     idb.sync(a, shown);
   }
   document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => {
-    const v = b.dataset.show as ShowMode;
-    b.classList.toggle("sel", v === state.show);
+    const v = b.dataset.show as "both" | Arch;
+    const visible = (x: Arch): boolean => viewer.has(x) && (state.show === "both" || state.show === x);
+    const sel = v === "both" ? viewer.has("upper") && viewer.has("lower") && state.show === "both" : visible(v);
+    b.classList.toggle("sel", sel);
+    b.setAttribute("aria-pressed", String(sel));
     b.disabled = v !== "both" && !viewer.has(v);
   });
 }
@@ -400,7 +404,35 @@ function setShow(m: ShowMode): void {
   state.show = m;
   applyVisibility();
 }
-document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => b.addEventListener("click", () => setShow(b.dataset.show as ShowMode)));
+
+/**
+ * Superior / Inferior se prenden y apagan de a una (sin quitar el modelo, solo no se ve); «Ambas» prende las dos.
+ * Apagar las dos deja la pantalla libre para ver solo el CBCT.
+ */
+function toggleShow(a: Arch): void {
+  const on = (x: Arch): boolean => viewer.has(x) && (state.show === "both" || state.show === x);
+  const want: Record<Arch, boolean> = { upper: on("upper"), lower: on("lower") };
+  want[a] = !want[a];
+  const other: Arch = a === "upper" ? "lower" : "upper";
+  // Una arcada que no está cargada no cuenta: si queda cargada solo una, «both» equivale a esa.
+  if (want.upper && want.lower) setShow("both");
+  else if (want[a]) setShow(a);
+  else if (want[other]) setShow(other);
+  else setShow("none");
+}
+
+/** El cartel «Abrí un modelo» solo va cuando no hay nada para mirar (ni modelos ni CBCT). */
+function refreshEmpty(): void {
+  const nada = !viewer.has("upper") && !viewer.has("lower") && !cbct.vol;
+  $("#empty").style.display = nada ? "flex" : "none";
+}
+document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) =>
+  b.addEventListener("click", () => {
+    const v = b.dataset.show as "both" | Arch;
+    if (v === "both") setShow("both");
+    else toggleShow(v);
+  }),
+);
 applyVisibility();
 
 // ---------- selección de puntos ----------
@@ -493,7 +525,7 @@ window.addEventListener("keydown", (e) => {
       const t = TOOLS[act.index];
       if (t) selectTool(t.id);
     } else if (act.kind === "view") viewer.setView(act.view);
-    else if (act.kind === "show") setShow(state.show === "both" ? "upper" : state.show === "upper" ? "lower" : "both");
+    else if (act.kind === "show") setShow(state.show === "both" ? "upper" : state.show === "upper" ? "lower" : state.show === "lower" ? "none" : "both");
     else if (act.kind === "theme") toggleTheme();
     else if (act.kind === "report") {
       e.preventDefault();
@@ -559,6 +591,7 @@ if (chrome.isAndroid()) {
   };
   (window as unknown as { __dcBack: () => boolean }).__dcBack = createBackHandler(
     [
+      () => click(document.querySelector(".sv .sv-close")), // cortes a pantalla completa
       () => click(document.querySelector(".modal")), // diálogos (informe, atajos, acerca de)
       () => {
         if (!document.body.classList.contains("tb-open")) return false;
@@ -773,7 +806,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     setup?.invalidate(arch);
     viewer.clearToothLabels(arch);
     state.models[arch] = { name, triangles: Math.round(model.triangles), raw: buf };
-    $("#empty").style.display = "none";
+    refreshEmpty();
     // Si la arcada recién cargada estaba oculta por el selector, se muestran las dos.
     if (state.show !== "both" && state.show !== arch) state.show = "both";
     applyVisibility();
@@ -1057,7 +1090,7 @@ function panelModelos(): void {
       delete state.models[arch];
       if (state.show === arch) state.show = "both";
       applyVisibility();
-      if (!viewer.has("upper") && !viewer.has("lower")) $("#empty").style.display = "flex";
+      refreshEmpty();
       renderPanel();
     }),
   );

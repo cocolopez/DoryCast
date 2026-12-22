@@ -101,3 +101,37 @@ export function radialLayout(n: number, cx: number, cy: number, w: number, h: nu
   const angles = Array.from({ length: n }, (_, i) => -90 * DEG + (i * 2 * Math.PI) / n);
   return toItems(o.maxRadius, angles);
 }
+
+export interface AnchoredPanel {
+  left: number;
+  top: number;
+  /** Altura máxima disponible (el panel hace scroll si el contenido es más alto). */
+  maxHeight: number;
+  /** El panel queda arriba o abajo de la burbuja. */
+  side: "above" | "below";
+  /** Posición horizontal (px dentro del panel) de la «colita» que apunta a la burbuja. */
+  tail: number;
+}
+
+/**
+ * Panel de herramientas del teléfono: queda pegado a la burbuja (arriba o abajo, donde haya más lugar)
+ * y alineado a ella sin salirse del visor.
+ * @param cx,cy centro de la burbuja · @param r radio de la burbuja · @param pw,ph tamaño que pide el panel
+ * @param w,h tamaño del visor
+ */
+export function anchoredPanel(cx: number, cy: number, r: number, pw: number, ph: number, w: number, h: number, margin = 8, gap = 10): AnchoredPanel {
+  const spaceAbove = cy - r - gap - margin;
+  const spaceBelow = h - (cy + r + gap) - margin;
+  // Se prefiere el lado donde entra completo; si en ninguno entra, el que tiene más lugar.
+  let side: "above" | "below";
+  if (ph <= spaceBelow && ph <= spaceAbove) side = cy > h / 2 ? "above" : "below";
+  else if (ph <= spaceBelow) side = "below";
+  else if (ph <= spaceAbove) side = "above";
+  else side = spaceAbove > spaceBelow ? "above" : "below";
+  const maxHeight = Math.max(80, Math.min(ph, side === "above" ? spaceAbove : spaceBelow));
+  const height = Math.min(ph, maxHeight);
+  const left = Math.min(Math.max(cx - pw / 2, margin), Math.max(margin, w - pw - margin));
+  const top = side === "above" ? cy - r - gap - height : cy + r + gap;
+  const tail = Math.min(Math.max(cx - left, 18), pw - 18);
+  return { left, top, maxHeight, side, tail };
+}

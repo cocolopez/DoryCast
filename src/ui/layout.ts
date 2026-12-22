@@ -8,7 +8,8 @@
 //              herramienta vive en su propio bloque que nunca se destruye).
 
 import { loadPref, savePref } from "./prefs";
-import { radialLayout } from "./radial";
+import { anchoredPanel, radialLayout } from "./radial";
+import { isAndroid } from "./chrome";
 import { TOOLS, svg, toolLabel } from "./tools";
 import type { Tool } from "./tools";
 
@@ -247,6 +248,8 @@ export class LayoutManager {
     const holder = this.radial.querySelector<HTMLElement>(".radial-items")!;
     holder.style.left = `${c.x}px`;
     holder.style.top = `${c.y}px`;
+    holder.classList.remove("anchored", "above", "below");
+    holder.style.width = holder.style.maxHeight = "";
     holder.innerHTML = TOOLS.map((t, i) => {
       const it = items[i];
       const ux = Math.cos(it.angle).toFixed(3);
@@ -260,8 +263,24 @@ export class LayoutManager {
     );
     this.radial.classList.add("open");
     this.bubble.classList.add("on");
+    if (isAndroid()) this.anchorPanel(holder, c, w, h);
     // Un cuadro después, para que la animación de salida desde el centro se vea.
     requestAnimationFrame(() => holder.classList.add("spread"));
+  }
+
+  /** En el teléfono el menú es una cuadrícula pegada a la burbuja (no un círculo ni centrada en el visor). */
+  private anchorPanel(holder: HTMLElement, c: { x: number; y: number }, w: number, h: number): void {
+    const pw = Math.min(w - 16, 340);
+    holder.classList.add("anchored");
+    holder.style.width = `${pw}px`;
+    holder.style.maxHeight = "none";
+    const ph = holder.scrollHeight;
+    const a = anchoredPanel(c.x, c.y, this.bubble.offsetWidth / 2 || 30, pw, ph, w, h);
+    holder.style.left = `${a.left}px`;
+    holder.style.top = `${a.top}px`;
+    holder.style.maxHeight = `${a.maxHeight}px`;
+    holder.style.setProperty("--tail", `${a.tail}px`);
+    holder.classList.add(a.side);
   }
 
   closeRadial(): void {

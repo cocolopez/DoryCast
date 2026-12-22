@@ -54,3 +54,32 @@ describe("menú circular", () => {
     expect(radialLayout(0, 100, 100, W, H)).toEqual([]);
   });
 });
+
+import { anchoredPanel } from "../src/ui/radial";
+
+describe("anchoredPanel (menú de la burbuja en el teléfono)", () => {
+  it("burbuja abajo: el panel queda arriba, pegado a ella", () => {
+    const a = anchoredPanel(200, 700, 30, 340, 300, 400, 800);
+    expect(a.side).toBe("above");
+    expect(a.top + 300).toBeLessThan(700 - 30);
+    expect(a.top + 300).toBeGreaterThanOrEqual(700 - 30 - 10 - 1);
+  });
+  it("burbuja arriba: el panel queda abajo", () => {
+    const a = anchoredPanel(60, 80, 30, 340, 300, 400, 800);
+    expect(a.side).toBe("below");
+    expect(a.top).toBeGreaterThan(80 + 30);
+  });
+  it("no se sale del visor y la colita apunta a la burbuja", () => {
+    const a = anchoredPanel(380, 400, 30, 340, 200, 400, 800);
+    expect(a.left + 340).toBeLessThanOrEqual(400 - 8);
+    expect(a.left).toBeGreaterThanOrEqual(8);
+    // la colita se limita a no pisar las esquinas redondeadas (18 px del borde)
+    expect(a.left + a.tail).toBeGreaterThan(360);
+    expect(a.left + a.tail).toBeLessThanOrEqual(380);
+  });
+  it("si no entra, recorta la altura y deja scroll sin tapar la burbuja", () => {
+    const a = anchoredPanel(200, 300, 30, 340, 900, 400, 600);
+    expect(a.maxHeight).toBeLessThan(900);
+    expect(a.top >= 0 || a.side === "below").toBe(true);
+  });
+});

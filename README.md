@@ -33,6 +33,7 @@ _Creado por Andrés Londero._
 - **Setup de alineadores**: 6 movimientos por diente con gizmo 3D, etapas, IPR, ataches, bite ramps y detección de choques con la arcada contraria.
 - **Exportación para impresión** (base, ahuecado, etiquetado), **articulador virtual** con mapa de contactos y **cementado indirecto** (brackets y guía de transferencia).
 - **CBCT (DICOM)** con microtornillos y raíces estimadas; informe en **PDF** con datos del paciente y capturas.
+- **Visor de cortes a pantalla completa** (axial, coronal y sagital) con zoom y **mediciones**: distancia de 2 o más puntos, ángulo y densidad (HU).
 - **Casos guardables** (`.dory`) para seguir el trabajo después.
 - **Interfaz cómoda**: modo claro y oscuro, herramientas en burbuja flotante, barra fija o cajón, cubo de vistas y guías «Cómo se hace» que se pueden ocultar.
 
@@ -91,6 +92,16 @@ guardado en *Descargas/DoryCast*) vive bajo `body.android` / `isAndroid()` y **n
   mano alzada) y se cierra el contorno con *Enter*, doble clic o un clic sobre el primer punto; se pinta con el diente
   elegido todo lo que queda adentro y es visible. *Backspace* quita el último punto, *Esc* descarta, *Ctrl+Z* deshace. En
   Android los botones «Pintar lo marcado», «Quitar punto» y «Descartar» reemplazan a esas teclas.
+- **Ocultar modelos sin quitarlos:** en el selector de arcadas, *Superior* e *Inferior* se prenden y apagan de a una (el modelo
+  sigue cargado, solo no se ve); *Ambas* prende las dos. Con las dos apagadas queda solo el CBCT. El cartel «Abrí un modelo»
+  ya no aparece si hay un CBCT cargado.
+- **Cortes a pantalla completa:** en la herramienta CBCT, *Pantalla completa y medir*. Pestañas Axial / Coronal / Sagital, ventana
+  (Hueso, etc.), barra de cortes. Herramientas: **Mover**, **Distancia** (marcá 2 o más puntos y *Terminar*; muestra cada tramo y el
+  total), **Ángulo** (3 puntos, el del medio es el vértice) y **Densidad** (HU del punto). Mouse: rueda = cambiar de corte,
+  Ctrl + rueda = zoom, arrastrar = mover. Dedos: pellizcar = zoom, un dedo mueve la mira (queda arriba del dedo) y el punto se marca
+  al soltar. *Quitar punto* / Backspace, *Borrar de este corte*, Esc cierra. Las mediciones no se guardan en el caso.
+- **Menú de herramientas en Android:** queda pegado a la burbuja (arriba o abajo de ella, con una colita que la señala), en vez de
+  fijo en el centro; en Windows sigue siendo el círculo alrededor de la burbuja.
 - **Cubo de vistas:** arriba a la derecha del visor. Clic en el centro de una cara = vista frontal, posterior, derecha,
   izquierda, oclusal superior o inferior; en una arista o esquina = vista oblicua. Las flechas giran 45° y la casita vuelve
   a la vista frontal. El cubo gira junto con la cámara.
@@ -125,7 +136,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (251 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (262 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 

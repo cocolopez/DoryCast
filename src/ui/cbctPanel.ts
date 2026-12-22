@@ -19,6 +19,8 @@ import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 import { clickSlop, isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
+import { openSliceViewer } from "./sliceViewer";
+import type { Measure } from "../cbct/measure";
 import { BIG_FILE, loadBigMultiframe } from "../cbct/bigDicom";
 
 export interface CbctDeps {
@@ -26,6 +28,8 @@ export interface CbctDeps {
   viewer: Viewer;
   status(msg: string): void;
   rerender(): void;
+  /** Cambió el volumen cargado (para el cartel de «abrí un modelo»). */
+  volumeChanged?(): void;
   /** Dientes segmentados (para estimar las raíces); vacío si no hay segmentación. */
   roots(): RootInput[];
   save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
@@ -58,6 +62,8 @@ const CANVAS_PX = 156;
 export class CbctController {
   active = false;
   vol: Volume | null = null;
+  /** Mediciones del visor de cortes (de este volumen; no se guardan en el caso). */
+  private sliceMeasures: Measure[] = [];
   volName = "";
   private anchor = new Group();
   private reg = new Group();
@@ -210,6 +216,7 @@ export class CbctController {
 
   private setVolume(vol: Volume, name: string): void {
     this.vol = vol;
+    this.sliceMeasures = [];
     this.volName = name;
     this.cursor = [Math.floor(vol.nx / 2), Math.floor(vol.ny / 2), Math.floor(vol.nz / 2)];
     if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
@@ -218,6 +225,7 @@ export class CbctController {
     if (this.base.equals(new Matrix4()) && this.screws.length === 0) this.centerOnModels();
     this.applyReg();
     this.analysis = null;
+    this.d.volumeChanged?.();
   }
 
   private modelCenter(): Vector3 | null {
@@ -529,6 +537,22 @@ export class CbctController {
 
   // ---------- dibujo de cortes ----------
 
+  /** Cortes a pantalla completa con zoom y mediciones; al cerrar, el cruce y la ventana vuelven al panel. */
+  openFull(): void {
+    if (!this.vol) return;
+    openSliceViewer({
+      vol: this.vol,
+      win: this.win,
+      cursor: this.cursor,
+      measures: this.sliceMeasures,
+      onClose: (cursor, win) => {
+        this.cursor = cursor;
+        this.win = win;
+        this.render();
+      },
+    });
+  }
+
   private drawAll(): void {
     if (!this.vol) return;
     const h = this.d.host;
@@ -666,6 +690,7 @@ export class CbctController {
         <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Ver CBCT en 3D</label></div>
       <div class="sub">${esc(this.isoInfo)}</div>
       <h3>Cortes</h3>
+      <div class="row"><button class="btn small primary" id="cb-full">Pantalla completa y medir</button></div>
       <div class="row"><span class="grow sub">Ventana</span><select id="cb-win">${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}" ${k === this.win ? "selected" : ""}>${w.label}</option>`).join("")}</select></div>
       <div class="cbgrid">${PLANES.map((p) => `<div><div class="sub">${p.label}</div><canvas id="cb-${p.id}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}
       </div>
@@ -772,6 +797,7 @@ export class CbctController {
       this.win = (e.target as HTMLSelectElement).value;
       this.drawAll();
     });
+    q<HTMLButtonElement>("#cb-full")?.addEventListener("click", () => this.openFull());
     for (const p of PLANES) {
       const cv = q<HTMLCanvasElement>(`#cb-${p.id}`)!;
       cv.addEventListener("click", (e) => {
