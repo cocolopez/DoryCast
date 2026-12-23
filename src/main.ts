@@ -690,8 +690,8 @@ function collectReport(): ReportData {
   const gr = cbct.guideReport();
   if (gr.length) data.screwGuides = gr;
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
-  const fu = followup.reportData();
-  if (fu) data.followup = { arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image };
+  const fus = followup.reportAll();
+  if (fus.length) data.followups = fus.map((fu) => ({ arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image }));
   return data;
 }
 
@@ -948,10 +948,7 @@ async function saveCase(): Promise<void> {
         blobs[`etiquetas.${a}`] = new Uint8Array(seg.labels.buffer, seg.labels.byteOffset, seg.labels.byteLength);
       }
     }
-    const fraw = followup.exportRaw();
-    if (fraw && data.followup) blobs["seguimiento.modelo"] = new Uint8Array(fraw);
-    const fz = followup.exportZone();
-    if (fz && data.followup) blobs["seguimiento.zona"] = new Uint8Array(fz.buffer, fz.byteOffset, fz.byteLength);
+    if (data.followup) Object.assign(blobs, followup.exportBlobs());
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
     const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
@@ -1005,11 +1002,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   idb.importCustom(data.idbCustom);
   idb.importState(data.idb);
   cbct.importState(data.cbct);
-  {
-    const fr = blobs["seguimiento.modelo"];
-    const fz = blobs["seguimiento.zona"];
-    followup.importState(data.followup, fr ? (fr.buffer.slice(fr.byteOffset, fr.byteOffset + fr.byteLength) as ArrayBuffer) : null, fz ? new Int32Array(fz.buffer.slice(fz.byteOffset, fz.byteOffset + fz.byteLength)) : null);
-  }
+  followup.importState(data.followup, (k) => blobs[k]);
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();

@@ -5,7 +5,7 @@ import { toBinaryStl } from "../export/stl";
 import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
 import type { IdbArch } from "../idb/placement";
-import { DEFAULT_GUIDE, boreOf, buildScrewGuide } from "../idb/screwGuide";
+import { DEFAULT_GUIDE, boreOf, buildScrewGuide, groupScrews } from "../idb/screwGuide";
 import type { GuidePiece, GuideScrew, Retention, ScrewGuideOptions } from "../idb/screwGuide";
 
 export interface GuideScrewInput extends GuideScrew {
@@ -32,6 +32,8 @@ export interface ScrewGuideReport {
   name: string;
   arch: string;
   bore: number;
+  /** Profundidad de inserción con la guía puesta (mm, texto). */
+  depth: string;
   tube: string;
   retention: string;
   teeth: number[];
@@ -99,6 +101,7 @@ export class ScrewGuideSection {
       name: m.name,
       arch: m.arch === "upper" ? "Superior" : "Inferior",
       bore: m.piece.bore,
+      depth: m.piece.depths.map((d) => fmt(Math.max(0, d))).join(" / "),
       tube: `${fmt(m.opt.tubeLength)} mm, pared ${fmt(m.opt.wall)} mm`,
       retention: RET[m.opt.retention],
       teeth: m.piece.teeth,
@@ -122,7 +125,7 @@ export class ScrewGuideSection {
       `<div class="row"><span class="grow sub">${label}</span><input type="number" id="${id}" step="${step}" min="${min}" max="${max}" value="${v ?? ""}" placeholder="${ph}" style="width:70px"/></div>`;
     const stats = this.made.length
       ? `<div class="sub">${this.made
-          .map((m) => `<b>${esc(m.name)}</b> (${m.arch === "upper" ? "sup." : "inf."}): tubo Ø${fmt(m.piece.bore)} mm · dientes ${m.piece.teeth.join(", ")} · ${m.piece.result.stats.triangles.toLocaleString("es-AR")} triángulos · ${m.piece.result.stats.openEdges} aristas abiertas${m.piece.warnings.map((w) => `<br><span style="color:#b45309">${esc(w)}</span>`).join("")}`)
+          .map((m) => `<b>${esc(m.name)}</b> (${m.arch === "upper" ? "sup." : "inf."}): tubo Ø${m.piece.bores.map((b) => fmt(b)).join(" / ")} mm · entra ${m.piece.depths.map((d) => fmt(Math.max(0, d))).join(" / ")} mm · dientes ${m.piece.teeth.join(", ")} · ${m.piece.result.stats.triangles.toLocaleString("es-AR")} triángulos · ${m.piece.result.stats.openEdges} aristas abiertas${m.piece.warnings.map((w) => `<br><span style="color:#b45309">${esc(w)}</span>`).join("")}`)
           .join("<br>")}</div>`
       : "";
     return `${header}
@@ -209,17 +212,25 @@ export class ScrewGuideSection {
     const made: Made[] = [];
     const fails: string[] = [];
     try {
-      for (let i = 0; i < screws.length; i++) {
-        const s = screws[i];
-        const a = this.archFor(s.entry, archs);
-        if (!a) { fails.push(s.name); continue; }
-        const piece = await buildScrewGuide(a.data, s, opt, (f, m) => this.out(`${s.name}: ${m} ${Math.round(f * 100)} % (${i + 1} de ${screws.length})`));
-        if (piece) made.push({ id: s.id, name: s.name, arch: a.arch, piece, opt });
-        else fails.push(s.name);
+      // cada tornillo va con la arcada más cercana; los de una misma arcada que están cerca comparten una sola pieza
+      const byArch = new Map<Arch, { arch: { arch: Arch; data: IdbArch }; list: GuideScrewInput[] }>();
+      for (const sc of screws) {
+        const a = this.archFor(sc.entry, archs);
+        if (!a) { fails.push(sc.name); continue; }
+        if (!byArch.has(a.arch)) byArch.set(a.arch, { arch: a, list: [] });
+        byArch.get(a.arch)!.list.push(sc);
+      }
+      const groups = [...byArch.values()].flatMap((g) => groupScrews(g.list).map((list) => ({ arch: g.arch, list })));
+      for (let i = 0; i < groups.length; i++) {
+        const gr = groups[i];
+        const label = gr.list.map((x) => x.name).join(" + ");
+        const piece = await buildScrewGuide(gr.arch.data, gr.list, opt, (f, m) => this.out(`${label}: ${m} ${Math.round(f * 100)} % (${i + 1} de ${groups.length})`));
+        if (piece) made.push({ id: gr.list[0].id, name: label, arch: gr.arch.arch, piece, opt });
+        else fails.push(label);
       }
       this.made = made;
       this.showMeshes();
-      this.out(made.length ? `Guía generada (${made.length} pieza${made.length === 1 ? "" : "s"}).${fails.length ? ` No se pudo para: ${fails.join(", ")}.` : ""}` : "No se pudo generar la guía: no hay dientes segmentados cerca de la entrada.");
+      this.out(made.length ? `Guía generada (${made.length} pieza${made.length === 1 ? "" : "s"}${screws.length > made.length ? "; los tornillos cercanos comparten una sola pieza" : ""}).${fails.length ? ` No se pudo para: ${fails.join(", ")}.` : ""}` : "No se pudo generar la guía: no hay dientes segmentados cerca de la entrada.");
     } catch (e) {
       this.out(`Error al generar la guía: ${(e as Error).message}`);
     } finally {

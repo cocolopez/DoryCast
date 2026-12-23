@@ -59,6 +59,12 @@ export interface FollowupState {
   zoneKind?: "palatino" | "lazo" | null;
 }
 
+/** Lo que se guarda en el caso: una entrada por arcada con escaneo posterior. */
+export interface FollowupBundle {
+  slots: FollowupState[];
+  current?: Arch;
+}
+
 export interface FollowupReport {
   arch: string;
   scan: string;
@@ -68,6 +74,24 @@ export interface FollowupReport {
   stats: DistanceStats | null;
   rows: string[][];
   image?: { label: string; jpeg: Uint8Array; w: number; h: number };
+}
+
+const ARCHES: Arch[] = ["upper", "lower"];
+
+/** Estado de seguimiento de una arcada (la que no está en pantalla se guarda acá). */
+interface Slot {
+  name: string;
+  raw: ArrayBuffer;
+  bvh: MeshBVH | null;
+  mif: Matrix4 | null;
+  pairs: { a: Vec3; b: Vec3 }[];
+  info: string;
+  rows: ToothFollow[] | null;
+  values: Float32Array | null;
+  stats: DistanceStats | null;
+  zone: number[] | null;
+  zoneKind: "palatino" | "lazo" | null;
+  view: View;
 }
 
 const fmt = (v: number, d = 2): string => v.toFixed(d).replace(".", ",");
@@ -94,6 +118,8 @@ export class FollowupController {
   private zoning = false;
   private picking = false;
   private busy = false;
+  /** Lo hecho en la arcada que no está en pantalla. */
+  private slots: Partial<Record<Arch, Slot>> = {};
 
   constructor(private d: FollowupDeps) {}
 
@@ -112,16 +138,25 @@ export class FollowupController {
   leave(): void {
     this.active = false;
     this.stopZone();
-    this.d.viewer.setFollowupVisible(false);
-    this.d.restoreColors(this.arch);
+    for (const a of ARCHES) {
+      this.d.viewer.setFollowupVisible(a, false);
+      this.d.restoreColors(a);
+    }
     this.d.refreshVisibility();
   }
 
-  /** Se abrió otro modelo o caso: el escaneo posterior ya no corresponde. */
+  /** Se abrió otro modelo o caso: los escaneos posteriores ya no corresponden. */
   reset(): void {
     this.stopZone();
-    this.d.viewer.removeFollowup();
-    if (this.raw) this.d.restoreColors(this.arch);
+    for (const a of ARCHES) {
+      this.d.viewer.removeFollowup(a);
+      this.d.restoreColors(a);
+    }
+    this.slots = {};
+    this.clearFields();
+  }
+
+  private clearFields(): void {
     this.raw = null;
     this.bvh = null;
     this.mif = null;
@@ -133,56 +168,131 @@ export class FollowupController {
     this.zone = null;
     this.zoneKind = null;
     this.name = "";
+    this.view = "both";
+  }
+
+  private capture(): Slot | undefined {
+    if (!this.raw) return undefined;
+    return { name: this.name, raw: this.raw, bvh: this.bvh, mif: this.mif, pairs: this.pairs, info: this.info, rows: this.rows, values: this.values, stats: this.stats, zone: this.zone, zoneKind: this.zoneKind, view: this.view };
+  }
+
+  private apply(sl: Slot | undefined): void {
+    this.clearFields();
+    if (!sl) return;
+    Object.assign(this, { name: sl.name, raw: sl.raw, bvh: sl.bvh, mif: sl.mif, pairs: sl.pairs, info: sl.info, rows: sl.rows, values: sl.values, stats: sl.stats, zone: sl.zone, zoneKind: sl.zoneKind, view: sl.view });
+  }
+
+  /** Pasa a trabajar con la otra arcada, conservando lo hecho en la actual. */
+  private switchArch(a: Arch): void {
+    if (a === this.arch) return;
+    this.stopZone();
+    this.d.viewer.clearMarkers();
+    const cur = this.capture();
+    if (cur) this.slots[this.arch] = cur;
+    else delete this.slots[this.arch];
+    this.d.restoreColors(this.arch);
+    this.arch = a;
+    this.apply(this.slots[a]);
+    if (this.active) this.applyView();
+    this.d.rerender();
   }
 
   // ---------- guardado en el caso ----------
 
-  exportState(): FollowupState | undefined {
-    if (!this.raw) return undefined;
+  private stateOf(a: Arch, sl: Slot): FollowupState {
     return {
-      arch: this.arch, name: this.name, matrix: this.mif ? this.mif.toArray() : null, pairs: this.pairs.map((p) => ({ a: [...p.a] as Vec3, b: [...p.b] as Vec3 })),
-      info: this.info, view: this.view, scale: this.scale, signed: this.signed, rows: this.rows, zoneKind: this.zone ? this.zoneKind : null,
+      arch: a, name: sl.name, matrix: sl.mif ? sl.mif.toArray() : null, pairs: sl.pairs.map((p) => ({ a: [...p.a] as Vec3, b: [...p.b] as Vec3 })),
+      info: sl.info, view: sl.view, scale: this.scale, signed: this.signed, rows: sl.rows, zoneKind: sl.zone ? sl.zoneKind : null,
     };
   }
 
-  exportRaw(): ArrayBuffer | null {
-    return this.raw;
+  private allSlots(): [Arch, Slot][] {
+    const cur = this.capture();
+    const m: Partial<Record<Arch, Slot>> = { ...this.slots };
+    if (cur) m[this.arch] = cur;
+    else delete m[this.arch];
+    return ARCHES.filter((a) => m[a]).map((a) => [a, m[a]!]);
   }
 
-  /** Vértices de la zona estable (para guardarlos en el caso). */
-  exportZone(): Int32Array | null {
-    return this.zone ? Int32Array.from(this.zone) : null;
+  /** Estado de todas las arcadas con escaneo posterior (una entrada por arcada). */
+  exportState(): FollowupBundle | undefined {
+    const all = this.allSlots();
+    return all.length ? { slots: all.map(([a, sl]) => this.stateOf(a, sl)), current: this.arch } : undefined;
   }
 
-  importState(s: FollowupState | undefined, raw: ArrayBuffer | null, zone?: Int32Array | null): void {
-    this.reset();
-    if (!s || !raw) return;
-    try {
-      this.arch = s.arch;
-      this.install(raw, s.name);
-      this.mif = s.matrix ? new Matrix4().fromArray(s.matrix) : null;
-      this.pairs = s.pairs ?? [];
-      this.info = s.info ?? "";
-      this.view = s.view ?? "both";
-      this.scale = s.scale ?? 2;
-      this.signed = !!s.signed;
-      this.rows = s.rows ?? null;
-      const nv = this.d.viewer.getGeometry(this.arch)?.getAttribute("position").count ?? 0;
-      if (zone && s.zoneKind && zone.length && zone.every((i) => i >= 0 && i < nv)) {
-        this.zone = [...zone];
-        this.zoneKind = s.zoneKind;
+  /** Archivos grandes del seguimiento para guardar junto al caso (escaneos posteriores y zonas estables). */
+  exportBlobs(): Record<string, Uint8Array> {
+    const out: Record<string, Uint8Array> = {};
+    for (const [a, sl] of this.allSlots()) {
+      out[`seguimiento.modelo.${a}`] = new Uint8Array(sl.raw);
+      if (sl.zone) {
+        const z = Int32Array.from(sl.zone);
+        out[`seguimiento.zona.${a}`] = new Uint8Array(z.buffer);
       }
-      if (this.mif) this.d.viewer.setFollowupPose(displayPose(this.mif));
-      this.d.viewer.setFollowupVisible(false);
-    } catch (e) {
-      this.d.status(`No se pudo abrir el escaneo posterior guardado: ${(e as Error).message}`);
-      this.reset();
     }
+    return out;
+  }
+
+  /** `blob` devuelve un archivo guardado con el caso por su nombre. Acepta el formato de una sola arcada (versión anterior). */
+  importState(s: FollowupBundle | FollowupState | undefined, blob: (key: string) => Uint8Array | undefined): void {
+    this.reset();
+    if (!s) return;
+    const slots: { st: FollowupState; mk: string; zk: string }[] = "slots" in s
+      ? s.slots.map((st) => ({ st, mk: `seguimiento.modelo.${st.arch}`, zk: `seguimiento.zona.${st.arch}` }))
+      : [{ st: s, mk: "seguimiento.modelo", zk: "seguimiento.zona" }];
+    const cur = "slots" in s && s.current ? s.current : slots[0]?.st.arch;
+    for (const { st, mk, zk } of slots) {
+      const rawBytes = blob(mk);
+      if (!rawBytes) continue;
+      try {
+        this.arch = st.arch;
+        this.clearFields();
+        const raw = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer;
+        this.install(raw, st.name);
+        this.mif = st.matrix ? new Matrix4().fromArray(st.matrix) : null;
+        this.pairs = st.pairs ?? [];
+        this.info = st.info ?? "";
+        this.view = st.view ?? "both";
+        this.scale = st.scale ?? 2;
+        this.signed = !!st.signed;
+        this.rows = st.rows ?? null;
+        const zb = blob(zk);
+        const zone = zb ? new Int32Array(zb.buffer.slice(zb.byteOffset, zb.byteOffset + zb.byteLength)) : null;
+        const nv = this.d.viewer.getGeometry(this.arch)?.getAttribute("position").count ?? 0;
+        if (zone && st.zoneKind && zone.length && zone.every((i) => i >= 0 && i < nv)) {
+          this.zone = [...zone];
+          this.zoneKind = st.zoneKind;
+        }
+        if (this.mif) this.d.viewer.setFollowupPose(this.arch, displayPose(this.mif));
+        this.d.viewer.setFollowupVisible(this.arch, false);
+        this.slots[st.arch] = this.capture()!;
+      } catch (e) {
+        this.d.status(`No se pudo abrir el escaneo posterior guardado (${archName(st.arch)}): ${(e as Error).message}`);
+        this.d.viewer.removeFollowup(st.arch);
+      }
+    }
+    this.clearFields();
+    this.arch = cur ?? "upper";
+    this.apply(this.slots[this.arch]);
+    delete this.slots[this.arch];
   }
 
   // ---------- datos para el informe y el CSV ----------
 
-  reportData(): FollowupReport | null {
+  /** Datos de informe de todas las arcadas con seguimiento alineado. */
+  reportAll(): FollowupReport[] {
+    const start = this.arch;
+    const out: FollowupReport[] = [];
+    for (const [a] of this.allSlots()) {
+      this.switchArch(a);
+      const r = this.reportData();
+      if (r) out.push(r);
+    }
+    this.switchArch(start);
+    return out;
+  }
+
+  private reportData(): FollowupReport | null {
     if (!this.raw || !this.mif) return null;
     this.ensureMap();
     const rep: FollowupReport = {
@@ -195,7 +305,7 @@ export class FollowupController {
       const wasOther = v.isVisible(other), wasThis = v.isVisible(this.arch);
       v.setVisible(other, false);
       v.setVisible(this.arch, true);
-      v.setFollowupVisible(false);
+      v.setFollowupVisible(this.arch, false);
       v.setVertexColors(this.arch, distanceColors(this.values, this.scale, this.signed));
       const shots = v.captureViews([this.arch === "upper" ? "oclusalSup" : "oclusalInf"], 800);
       if (shots[0]) rep.image = { ...shots[0], label: `Mapa de distancia (0–${fmt(this.scale, 1)} mm)` };
@@ -214,7 +324,7 @@ export class FollowupController {
 
   private install(raw: ArrayBuffer, name: string): void {
     const model = parseModel(raw.slice(0), name);
-    this.d.viewer.setFollowup(model.geometry);
+    this.d.viewer.setFollowup(this.arch, model.geometry);
     this.bvh = (model.geometry as BufferGeometry & { boundsTree: MeshBVH }).boundsTree;
     this.raw = raw;
     this.name = name;
@@ -232,7 +342,7 @@ export class FollowupController {
       this.info = "";
       this.install(raw, file.name);
       this.view = "both";
-      this.d.viewer.setFollowupPose(new Matrix4());
+      this.d.viewer.setFollowupPose(this.arch, new Matrix4());
       this.d.status(`Escaneo posterior: ${file.name}. Alinealo con el inicial (paso 3).`);
       this.applyView();
     } catch (e) {
@@ -253,14 +363,16 @@ export class FollowupController {
   private applyView(): void {
     const v = this.d.viewer;
     if (!v.has(this.arch)) return;
-    v.setFollowupPose(this.mif ? displayPose(this.mif) : new Matrix4());
+    v.setFollowupPose(this.arch, this.mif ? displayPose(this.mif) : new Matrix4());
     if (this.view === "map" && !this.mif) this.view = "both";
     // Se ve sólo la arcada elegida (la otra tapa el escaneo posterior).
     const other: Arch = this.arch === "upper" ? "lower" : "upper";
     v.setVisible(other, false);
+    v.setFollowupVisible(other, false);
+    this.d.restoreColors(other);
     v.setVisible(this.arch, this.view !== "follow");
-    v.setFollowupVisible(this.raw !== null && (this.view === "follow" || this.view === "both"));
-    v.setFollowupOpacity(this.view === "follow" ? 1 : 0.6);
+    v.setFollowupVisible(this.arch, this.raw !== null && (this.view === "follow" || this.view === "both"));
+    v.setFollowupOpacity(this.arch, this.view === "follow" ? 1 : 0.6);
     if (this.view === "map") {
       this.ensureMap();
       if (this.values) v.setVertexColors(this.arch, distanceColors(this.values, this.scale, this.signed));
@@ -300,8 +412,8 @@ export class FollowupController {
       this.d.rerender();
     };
     // Primero el punto en el escaneo inicial (el posterior se esconde), después el mismo punto en el posterior.
-    v.setFollowupPose(new Matrix4());
-    v.setFollowupVisible(false);
+    v.setFollowupPose(this.arch, new Matrix4());
+    v.setFollowupVisible(this.arch, false);
     v.setVisible(this.arch, true);
     this.d.pick({
       label: "Punto en el escaneo inicial",
@@ -309,8 +421,8 @@ export class FollowupController {
       onCancel: restore,
       onDone: (a) => {
         v.setVisible(this.arch, false);
-        v.setFollowupVisible(true);
-        v.setFollowupOpacity(1);
+        v.setFollowupVisible(this.arch, true);
+        v.setFollowupOpacity(this.arch, 1);
         this.d.pick({
           label: "El mismo punto en el posterior",
           hint: "Buscá el mismo lugar anatómico en el escaneo de la otra fecha.",
@@ -394,7 +506,7 @@ export class FollowupController {
     if (this.zoning) return;
     this.zoning = true;
     const v = this.d.viewer;
-    v.setFollowupVisible(false);
+    v.setFollowupVisible(this.arch, false);
     v.setVisible(this.arch, true);
     v.setBrush(this.arch, { onStroke: () => undefined, onEnd: () => undefined });
     v.setLasso(true, {
@@ -474,7 +586,7 @@ export class FollowupController {
     const has = this.raw !== null;
     const aligned = this.mif !== null;
     const archChips = (["upper", "lower"] as Arch[])
-      .map((a) => `<button class="chip ${a === this.arch ? "sel" : ""}" data-farch="${a}" ${!this.d.viewer.has(a) || has ? "disabled" : ""}>${archName(a)}</button>`)
+      .map((a) => `<button class="chip ${a === this.arch ? "sel" : ""}" data-farch="${a}" ${!this.d.viewer.has(a) || this.picking || this.busy ? "disabled" : ""}>${archName(a)}${a !== this.arch && this.slots[a] ? " •" : ""}</button>`)
       .join("");
     const views: [View, string][] = [["initial", "Inicial"], ["follow", "Posterior"], ["both", "Ambos"], ["map", "Mapa de distancia"]];
     const viewBtns = views.map(([k, l]) => `<button class="chip ${this.view === k ? "sel" : ""}" data-fview="${k}" ${!has || (k === "map" && !aligned) ? "disabled" : ""}>${l}</button>`).join("");
@@ -545,9 +657,7 @@ export class FollowupController {
     const on = (s: string, fn: () => void): void => q(s)?.addEventListener("click", fn);
     h.querySelectorAll<HTMLButtonElement>("[data-farch]").forEach((b) =>
       b.addEventListener("click", () => {
-        this.arch = b.dataset.farch as Arch;
-        this.applyView();
-        this.d.rerender();
+        this.switchArch(b.dataset.farch as Arch);
       }),
     );
     const file = q<HTMLInputElement>("#fu-file");

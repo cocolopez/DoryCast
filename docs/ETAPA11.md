@@ -32,10 +32,16 @@ La sección nueva en el panel CBCT; y el cartel final del panel CBCT ya no dice 
 - Navegador automatizado (PC): segmentar, cargar un CBCT sintético, colocar un tornillo, generar la guía, ver en 3D, exportar STL, informe PDF. Sin errores de consola.
 - **No** se probó con modelos ni CBCT reales, no se imprimió ninguna guía, no se probó en un teléfono real, no se probó `tauri build` en Windows ni se compiló el APK. El calce real y la dirección dependen del registro del CBCT con los modelos: hay que verificarlos a ojo en 3D.
 
-## Límites conocidos (también en `PENDIENTES.md`)
+## Mejoras posteriores a la primera entrega (límites resueltos)
 
-- Una pieza por tornillo (no hay una guía única que una varios tornillos).
-- El brazo puede quedar largo y flexible si la entrada está lejos de los dientes (se avisa si pasa de 12 mm).
-- No detecta choque del tubo con raíces estimadas (sólo se ve la distancia en el análisis del tornillo).
-- «Tope de profundidad» es un collar de apoyo, no un cálculo de profundidad de inserción.
+- **Un solo tornillo por pieza → guía única:** los tornillos de una misma arcada con entradas a ≤ 30 mm comparten una sola pieza (cáscara de retención común, cada uno con su tubo y su brazo). Los lejanos siguen en piezas separadas. (`groupScrews`, `buildScrewGuide` acepta una lista.) Es automático, sin control nuevo.
+- **Brazo largo/flexible:** el radio del brazo crece con su largo (hasta 2,6 mm) y se avisa si pasa de 12 mm.
+- **Choque con raíces:** si la raíz estimada queda a menos de 1 mm del recorrido del tornillo (o se cruzan), el aviso sale en el panel de la guía y en el informe. Es el mismo cálculo del análisis del tornillo; la raíz es una estimación.
+- **Profundidad de inserción:** cada guía muestra cuánto entra el tornillo con la guía puesta (largo − separación − largo del tubo, con el destornillador apoyando en el extremo del tubo) y avisa si es menor a 3 mm. En el panel aparece como «entra X mm» y en el informe como columna «Entra (mm)».
+
+## Límites que siguen (también en `PENDIENTES.md`)
+
 - El apoyo palatino es una placa sobre la mucosa (±9 mm de la entrada); no se adapta a rugas profundas ni a zonas de socavado.
+- El «tope de profundidad» es un collar de apoyo; la profundidad real es la calculada arriba (no hay tope mecánico regulable).
+- El aviso de raíces depende de la estimación de raíces (no se segmentan en el CBCT).
+- Sin probar con modelos/CBCT reales ni impresa; falta validar el calce.

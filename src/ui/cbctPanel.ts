@@ -117,7 +117,9 @@ export class CbctController {
           const e = this.toModel(s.entry), t = this.toModel(screwTip(s));
           const v: V3 = [t[0] - e[0], t[1] - e[1], t[2] - e[2]];
           const l = Math.hypot(...v) || 1;
-          return { id: s.id, name: s.name, diameter: s.diameter, length: s.length, entry: e, dir: [v[0] / l, v[1] / l, v[2] / l] };
+          const rp = this.rootProximity(s);
+          const warning = rp && rp.mm < 1 ? `la raíz del ${rp.fdi} (estimada) queda a ${rp.mm.toFixed(1).replace(".", ",")} mm del recorrido${rp.mm < 0 ? " (se cruzan)" : ""}; verificá en los cortes.` : undefined;
+          return { id: s.id, name: s.name, diameter: s.diameter, length: s.length, entry: e, dir: [v[0] / l, v[1] / l, v[2] / l] as V3, warning };
         }),
       archs: () => d.guideArchs(),
       save: d.save,

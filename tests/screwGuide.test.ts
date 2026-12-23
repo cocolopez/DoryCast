@@ -6,7 +6,7 @@ import { normalize, add, scale, sub, dot } from "../src/analysis/vec";
 import type { Vec3 } from "../src/analysis/vec";
 import { signedVolume } from "../src/export/geometry";
 import { makeIdbArch } from "../src/idb/placement";
-import { DEFAULT_GUIDE, boreOf, buildScrewGuide, cylinder, measureTube, supportTeeth } from "../src/idb/screwGuide";
+import { DEFAULT_GUIDE, armRadius, boreOf, buildScrewGuide, cylinder, groupScrews, insertionDepth, measureTube, supportTeeth } from "../src/idb/screwGuide";
 import type { GuideScrew } from "../src/idb/screwGuide";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -18,13 +18,13 @@ const metrics = measureTeeth(raw.positions, raw.truth, LOWER_ORDER, up, 0.3);
 const arch = makeIdbArch({ positions: raw.positions, index: raw.index, labels: raw.truth, metrics, order: LOWER_ORDER, occlusal: up });
 
 /** Tornillo vestibular entre el 44 y el 45, inclinado hacia apical. */
-function screwAt(): GuideScrew {
-  const f44 = arch.frames.get(44)!, f45 = arch.frames.get(45)!;
+function screwAt(a = 44, b2 = 45, name = "T1"): GuideScrew {
+  const f44 = arch.frames.get(a)!, f45 = arch.frames.get(b2)!;
   const mid = scale(add(f44.pivot, f45.pivot), 0.5);
   const b = normalize(add(f44.b, f45.b));
   const entry = add(mid, add(scale(b, 5.5), scale(up, -1)));
   const dir = normalize(add(scale(b, -0.8), [0, 0, -0.6]));
-  return { name: "T1", diameter: 1.6, length: 8, entry, dir };
+  return { name, diameter: 1.6, length: 8, entry, dir };
 }
 const S = screwAt();
 const opt = { ...DEFAULT_GUIDE, voxel: 0.35 };
@@ -105,5 +105,39 @@ describe("guía de un microtornillo", () => {
       expect(signedVolume(g!.result.positions, g!.result.index)).toBeGreaterThan(20);
       expect(measureTube(g!.result, S, opt).samples).toBeGreaterThan(50);
     }
+  }, 240000);
+});
+
+describe("mejoras de la guía", () => {
+  it("agrupa los tornillos cercanos en una sola pieza y separa los lejanos", () => {
+    const g = groupScrews([{ entry: [0, 0, 0] as Vec3 }, { entry: [10, 0, 0] as Vec3 }, { entry: [100, 0, 0] as Vec3 }, { entry: [20, 0, 0] as Vec3 }]);
+    expect(g.map((x) => x.length).sort()).toEqual([1, 3]);
+  });
+  it("profundidad de inserción y rigidez del brazo", () => {
+    expect(insertionDepth({ length: 8 }, { gap: 1, tubeLength: 6 })).toBe(1);
+    expect(insertionDepth({ length: 10 }, { gap: 1, tubeLength: 4 })).toBe(5);
+    expect(armRadius(4, 1.9)).toBeCloseTo(1.8, 6);
+    expect(armRadius(20, 1.9)).toBeGreaterThan(armRadius(8, 1.9));
+    expect(armRadius(100, 1.9)).toBeLessThanOrEqual(2.6);
+  });
+  it("avisa cuando el tubo deja entrar menos de 3 mm y copia el aviso de raíces", async () => {
+    const g = (await buildScrewGuide(arch, { ...S, warning: "la raíz del 44 (estimada) queda a 0,4 mm" }, opt))!;
+    expect(g.depths[0]).toBe(1);
+    expect(g.warnings.some((w) => /entra 1,0 mm|entra 1.0 mm/.test(w))).toBe(true);
+    expect(g.warnings.some((w) => w.includes("raíz del 44"))).toBe(true);
+    const ok = (await buildScrewGuide(arch, { ...S, length: 10 }, { ...opt, tubeLength: 4 }))!;
+    expect(ok.warnings.some((w) => /entra/.test(w))).toBe(false);
+  }, 120000);
+  it("dos tornillos en una misma pieza: cada tubo sobre su eje", async () => {
+    const S2 = screwAt(43, 42, "T2");
+    const g = (await buildScrewGuide(arch, [S, S2], opt))!;
+    expect(g.screw).toBe("T1 + T2");
+    expect(g.bores).toHaveLength(2);
+    for (const sc of [S, S2]) {
+      const m = measureTube(g.result, sc, opt);
+      expect(m.samples).toBeGreaterThan(80);
+      expect(Math.abs(m.inner - boreOf(sc, opt) / 2)).toBeLessThan(0.2);
+    }
+    expect(signedVolume(g.result.positions, g.result.index)).toBeGreaterThan(40);
   }, 240000);
 });

@@ -366,12 +366,12 @@ export class Viewer {
 
   // ---------- escaneo posterior (seguimiento) ----------
 
-  private followMesh: Mesh | null = null;
-  private followPose = new Matrix4();
+  private followMeshes: Partial<Record<Arch, Mesh>> = {};
+  private followPoses: Partial<Record<Arch, Matrix4>> = {};
 
-  /** Muestra un segundo escaneo (de otra fecha) como superposición translúcida. La pose lleva sus puntos al espacio del escaneo inicial. */
-  setFollowup(geometry: BufferGeometry): void {
-    this.removeFollowup();
+  /** Muestra el escaneo posterior de una arcada (otra fecha) como superposición translúcida. La pose lleva sus puntos al espacio del escaneo inicial. */
+  setFollowup(arch: Arch, geometry: BufferGeometry): void {
+    this.removeFollowup(arch);
     (geometry as any).computeBoundsTree();
     const material = new MeshPhongMaterial({
       color: "#F59E0B", transparent: true, opacity: 0.62, depthWrite: false,
@@ -381,43 +381,45 @@ export class Viewer {
     mesh.name = "followup";
     mesh.renderOrder = 3;
     mesh.matrixAutoUpdate = false;
-    this.followMesh = mesh;
-    this.followPose = new Matrix4();
+    this.followMeshes[arch] = mesh;
+    this.followPoses[arch] = new Matrix4();
     this.group.add(mesh);
     this.syncFollow();
   }
 
-  removeFollowup(): void {
-    const m = this.followMesh;
+  removeFollowup(arch: Arch): void {
+    const m = this.followMeshes[arch];
     if (!m) return;
     this.group.remove(m);
     (m.geometry as any).disposeBoundsTree?.();
     m.geometry.dispose();
     (m.material as MeshPhongMaterial).dispose();
-    this.followMesh = null;
+    delete this.followMeshes[arch];
+    delete this.followPoses[arch];
   }
 
-  hasFollowup(): boolean {
-    return !!this.followMesh;
+  hasFollowup(arch: Arch): boolean {
+    return !!this.followMeshes[arch];
   }
 
-  getFollowupGeometry(): BufferGeometry | null {
-    return this.followMesh?.geometry ?? null;
+  getFollowupGeometry(arch: Arch): BufferGeometry | null {
+    return this.followMeshes[arch]?.geometry ?? null;
   }
 
   /** Matriz (coordenadas del modelo inicial) que acomoda el escaneo posterior sobre el inicial. */
-  setFollowupPose(pose: Matrix4): void {
-    this.followPose = pose.clone();
+  setFollowupPose(arch: Arch, pose: Matrix4): void {
+    this.followPoses[arch] = pose.clone();
     this.syncFollow();
   }
 
-  setFollowupVisible(v: boolean): void {
-    if (this.followMesh) this.followMesh.visible = v;
+  setFollowupVisible(arch: Arch, v: boolean): void {
+    const m = this.followMeshes[arch];
+    if (m) m.visible = v;
   }
 
   /** Opacidad 0–1; con 1 se dibuja sólido. */
-  setFollowupOpacity(o: number): void {
-    const m = this.followMesh?.material as MeshPhongMaterial | undefined;
+  setFollowupOpacity(arch: Arch, o: number): void {
+    const m = this.followMeshes[arch]?.material as MeshPhongMaterial | undefined;
     if (!m) return;
     m.opacity = o;
     m.transparent = o < 1;
@@ -426,11 +428,13 @@ export class Viewer {
   }
 
   private syncFollow(): void {
-    const m = this.followMesh;
-    if (!m) return;
     const o = this.overlay.position;
-    m.matrix.makeTranslation(o.x, o.y, o.z).multiply(this.followPose);
-    m.matrixWorldNeedsUpdate = true;
+    for (const a of ["upper", "lower"] as Arch[]) {
+      const m = this.followMeshes[a];
+      if (!m) continue;
+      m.matrix.makeTranslation(o.x, o.y, o.z).multiply(this.followPoses[a] ?? new Matrix4());
+      m.matrixWorldNeedsUpdate = true;
+    }
   }
 
   // ---------- orientación y vistas ----------
@@ -603,12 +607,12 @@ export class Viewer {
     this.raycaster.setFromCamera(ndc, this.camera);
     (this.raycaster as any).firstHitOnly = true;
     const targets = Object.values(this.meshes).filter((m) => m!.visible) as Mesh[];
-    if (this.followMesh?.visible) targets.push(this.followMesh);
+    for (const m of Object.values(this.followMeshes)) if (m?.visible) targets.push(m);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
     if (!hit) return;
-    if (hit.object === this.followMesh) {
+    if (hit.object.name === "followup") {
       // Punto en las coordenadas propias del escaneo posterior.
-      const lp = this.followMesh.worldToLocal(hit.point.clone());
+      const lp = hit.object.worldToLocal(hit.point.clone());
       this.pickCallback([lp.x, lp.y, lp.z], "followup");
       return;
     }

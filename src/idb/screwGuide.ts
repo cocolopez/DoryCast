@@ -24,6 +24,8 @@ export interface GuideScrew {
   /** Diámetro del tornillo (mm). */
   diameter: number;
   length: number;
+  /** Aviso a copiar en la guía (por ejemplo, raíz cercana al recorrido). */
+  warning?: string;
   /** Entrada sobre el hueso/mucosa (modelo). */
   entry: Vec3;
   /** Dirección unitaria hacia adentro del hueso. */
@@ -62,11 +64,14 @@ export const PALATE_RADIUS = 9;
 export interface GuidePiece {
   screw: string;
   result: TrayResult;
-  /** Diámetro interno usado (mm). */
+  /** Diámetro interno usado (mm) del primer tubo y de todos. */
   bore: number;
+  bores: number[];
+  /** Profundidad máxima de inserción de cada tornillo con la guía puesta (mm). */
+  depths: number[];
   /** Dientes que sostienen la guía. */
   teeth: number[];
-  /** Distancia del brazo (mm), 0 si no hizo falta. */
+  /** Brazo más largo (mm). */
   armLength: number;
   warnings: string[];
 }
@@ -103,20 +108,53 @@ function nearestToothPoint(arch: IdbArch, teeth: Set<number>, p: Vec3): { point:
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-/** Guía de un tornillo. Devuelve null si no hay dientes cerca para sostenerla. */
-export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: ScrewGuideOptions = DEFAULT_GUIDE, onProgress?: (f: number, m: string) => void): Promise<GuidePiece | null> {
+/** Distancia (mm) entre dos tornillos de una misma guía a partir de la cual se arman guías separadas. */
+export const MERGE_DISTANCE = 30;
+
+/** Agrupa tornillos cercanos (cadena de a ≤ `MERGE_DISTANCE` mm entre entradas) para armarlos en una sola pieza. */
+export function groupScrews<T extends { entry: Vec3 }>(list: T[], maxDist = MERGE_DISTANCE): T[][] {
+  const groups: T[][] = [];
+  for (const s of list) {
+    const hit = groups.filter((g) => g.some((o) => Math.hypot(...sub(o.entry, s.entry)) <= maxDist));
+    if (hit.length === 0) groups.push([s]);
+    else {
+      const first = hit[0];
+      first.push(s);
+      for (const g of hit.slice(1)) {
+        first.push(...g);
+        groups.splice(groups.indexOf(g), 1);
+      }
+    }
+  }
+  return groups;
+}
+
+/** Profundidad máxima (mm) a la que entra el tornillo con la guía puesta: el destornillador apoya en el extremo del tubo. */
+export function insertionDepth(screw: Pick<GuideScrew, "length">, o: Pick<ScrewGuideOptions, "gap" | "tubeLength">): number {
+  return screw.length - o.gap - o.tubeLength;
+}
+
+/** Radio del brazo según su largo: más largo, más grueso (rigidez). */
+export function armRadius(len: number, ro: number): number {
+  const base = Math.max(1.4, Math.min(2.2, ro - 0.1));
+  return Math.min(2.6, base + 0.07 * Math.max(0, len - 6));
+}
+
+/**
+ * Guía de uno o varios tornillos (los de una misma pieza). Si son varios, comparten la cáscara de retención y cada uno
+ * tiene su tubo y su brazo. Devuelve null si no hay dientes cerca para sostenerla.
+ */
+export async function buildScrewGuide(arch: IdbArch, input: GuideScrew | GuideScrew[], opt: ScrewGuideOptions = DEFAULT_GUIDE, onProgress?: (f: number, m: string) => void): Promise<GuidePiece | null> {
   const t0 = performance.now();
+  const screws = Array.isArray(input) ? input : [input];
+  if (screws.length === 0) return null;
   const T = Math.max(0.6, opt.thickness), c = opt.clearance;
   const warnings: string[] = [];
-  const boreR = boreOf(screw, opt) / 2;
-  const ro = boreR + Math.max(0.5, opt.wall);
-  const u = normalize(screw.dir);
-  const out = scale(u, -1); // hacia afuera del hueso
-  const E = screw.entry;
   const pos = arch.positions, idx = arch.index, labels = arch.labels;
   const inward = windingIsInward(pos as Float32Array, idx as Uint32Array, arch.occlusal as [number, number, number]);
 
-  const teethList = supportTeeth(arch, E);
+  // dientes que sostienen la pieza: la unión de los de cada tornillo
+  const teethList = [...new Set(screws.flatMap((s) => supportTeeth(arch, s.entry)))];
   const teeth = new Set(teethList);
   if (teeth.size === 0) return null;
   const tips = new Map<number, number>();
@@ -128,36 +166,50 @@ export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: Scr
     const fr = arch.frames.get(label)!;
     return dot(sub(p, fr.pivot), fr.b) > -0.5 || dot(p, fr.v) > (tips.get(label) ?? 0) - 2.5;
   };
+  const palate = opt.retention === "palatino";
+  const entries = screws.map((s) => s.entry);
 
-  // ---- piezas macizas: tubo, collar y brazo ----
-  const a0 = add(E, scale(out, opt.gap));
-  const a1 = add(E, scale(out, opt.gap + opt.tubeLength));
-  const mid = add(E, scale(out, opt.gap + opt.tubeLength * 0.6));
-  const near = nearestToothPoint(arch, teeth, mid);
-  if (!near) return null;
-  const armDir = normalize(sub(mid, near.point));
-  const armEnd = add(near.point, scale(armDir, c + T / 2));
-  const armR = Math.max(1.4, Math.min(2.2, ro - 0.1));
-  const arm: Capsule = { a: mid, b: armEnd, r: armR };
-  const armLength = Math.hypot(...sub(mid, armEnd));
-  if (armLength > 12) warnings.push(`El brazo mide ${armLength.toFixed(1)} mm: la guía puede quedar flexible; probá otra retención.`);
+  // ---- piezas macizas de cada tornillo: tubo, collar y brazo ----
+  interface Tube { s: GuideScrew; u: Vec3; out: Vec3; boreR: number; ro: number; a0: Vec3; a1: Vec3; arm: Capsule; collarA: Vec3; boreA: Vec3 }
+  const tubes: Tube[] = [];
+  let armMax = 0;
+  for (const s of screws) {
+    const boreR = boreOf(s, opt) / 2;
+    const ro = boreR + Math.max(0.5, opt.wall);
+    const u = normalize(s.dir);
+    const out = scale(u, -1);
+    const a0 = add(s.entry, scale(out, opt.gap));
+    const a1 = add(s.entry, scale(out, opt.gap + opt.tubeLength));
+    const mid = add(s.entry, scale(out, opt.gap + opt.tubeLength * 0.6));
+    const near = nearestToothPoint(arch, teeth, mid);
+    if (!near) return null;
+    const armDir = normalize(sub(mid, near.point));
+    const armEnd = add(near.point, scale(armDir, c + T / 2));
+    const armLength = Math.hypot(...sub(mid, armEnd));
+    armMax = Math.max(armMax, armLength);
+    if (armLength > 12) warnings.push(`${s.name}: el brazo mide ${armLength.toFixed(1)} mm; se engrosó para darle rigidez, pero probá otra retención.`);
+    const depth = insertionDepth(s, opt);
+    if (depth < 3) warnings.push(`${s.name}: con este tubo el tornillo entra ${Math.max(0, depth).toFixed(1)} mm (largo ${s.length} − separación ${opt.gap} − tubo ${opt.tubeLength}). Acortá el tubo o usá un tornillo más largo.`);
+    if (s.warning) warnings.push(`${s.name}: ${s.warning}`);
+    tubes.push({ s, u, out, boreR, ro, a0, a1, arm: { a: mid, b: armEnd, r: armRadius(armLength, ro) }, collarA: add(a1, scale(out, -1.2)), boreA: add(s.entry, scale(u, 1.5)) });
+  }
 
   // ---- zona de trabajo ----
   const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
   const grow = (p: Vec3, r = 0): void => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k] - r); hi[k] = Math.max(hi[k], p[k] + r); } };
+  const nearEntry = (p: Vec3, r: number): boolean => entries.some((e) => Math.hypot(...sub(p, e)) <= r);
   const seeds: number[] = [];
-  const palate = opt.retention === "palatino";
   const nv = pos.length / 3;
   for (let i = 0; i < nv; i++) {
     const lab = labels[i];
     const p: Vec3 = [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
-    if (lab > 0 ? accept(lab, p) : palate && Math.hypot(...sub(p, E)) <= PALATE_RADIUS + 1) {
+    if (lab > 0 ? accept(lab, p) : palate && nearEntry(p, PALATE_RADIUS + 1)) {
       seeds.push(i);
       grow(p);
     }
   }
   if (seeds.length === 0) return null;
-  for (const q of [a0, a1, E, mid, armEnd]) grow(q, ro + 1.5);
+  for (const t of tubes) for (const q of [t.a0, t.a1, t.s.entry, t.arm.a, t.arm.b]) grow(q, t.ro + 1.5);
 
   let h = opt.voxel;
   const padMm = T + c + 1.5;
@@ -180,8 +232,10 @@ export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: Scr
       if (distSeg([org[0] + (ii + 0.5) * h, org[1] + (jj + 0.5) * h, org[2] + (kk + 0.5) * h], cap) <= cap.r + 2 * h) mask[at(ii, jj, kk)] = 1;
     }
   };
-  markSegment({ a: add(E, scale(u, 1.5)), b: add(a1, scale(out, 1)), r: ro + (opt.stop ? 1.2 : 0) });
-  markSegment(arm);
+  for (const t of tubes) {
+    markSegment({ a: t.boreA, b: add(t.a1, scale(t.out, 1)), r: t.ro + (opt.stop ? 1.2 : 0) });
+    markSegment(t.arm);
+  }
   const R = Math.ceil((T + c + 0.4) / h);
   dilateAxis(mask, nx, ny, nz, 0, R);
   dilateAxis(mask, nx, ny, nz, 1, R);
@@ -194,9 +248,6 @@ export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: Scr
   const target = { point: new Vector3(), distance: 0, faceIndex: 0 };
   const p = new Vector3();
   const cap = T + c + h * 1.5;
-  const boreA = add(E, scale(u, 1.5));
-  const boreLen = 1.5 + opt.gap + opt.tubeLength + 1;
-  const collarA = add(a1, scale(out, -1.2));
   const CHUNK = 15000;
   for (let s = 0; s < cands.length; s += CHUNK) {
     const e = Math.min(cands.length, s + CHUNK);
@@ -211,16 +262,19 @@ export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: Scr
         sdT = r.d;
         const lab = labels[idx[3 * r.face]];
         const rp: Vec3 = [r.point.x, r.point.y, r.point.z];
-        const ok = lab > 0 ? accept(lab, rp) : palate && Math.hypot(...sub(rp, E)) <= PALATE_RADIUS;
+        const ok = lab > 0 ? accept(lab, rp) : palate && nearEntry(rp, PALATE_RADIUS);
         f = ok ? Math.min(sdT - c, c + T - sdT) : -0.3;
       }
-      // tubo, collar y brazo: macizos, sin entrar en el modelo
-      let g = cylinder(pp, a0, out, opt.tubeLength, ro);
-      if (opt.stop) g = Math.max(g, cylinder(pp, collarA, out, 1.2, ro + 1.2));
-      g = Math.max(g, arm.r - distSeg(pp, arm));
+      // tubos, collares y brazos: macizos, sin entrar en el modelo
+      let g = -1e3;
+      for (const t of tubes) {
+        g = Math.max(g, cylinder(pp, t.a0, t.out, opt.tubeLength, t.ro));
+        if (opt.stop) g = Math.max(g, cylinder(pp, t.collarA, t.out, 1.2, t.ro + 1.2));
+        g = Math.max(g, t.arm.r - distSeg(pp, t.arm));
+      }
       f = Math.max(f, Math.min(g, sdT - c));
-      // agujero del tubo
-      f = Math.min(f, -cylinder(pp, boreA, out, boreLen, boreR));
+      // agujeros de los tubos
+      for (const t of tubes) f = Math.min(f, -cylinder(pp, t.boreA, t.out, 1.5 + opt.gap + opt.tubeLength + 1, t.boreR));
       field[q] = f;
     }
     onProgress?.(0.05 + 0.8 * (e / cands.length), "Calculando la guía…");
@@ -232,7 +286,16 @@ export async function buildScrewGuide(arch: IdbArch, screw: GuideScrew, opt: Scr
   if (!result) return null;
   if (result.stats.openEdges > result.stats.triangles * 0.002) warnings.push(`La malla tiene ${result.stats.openEdges} aristas abiertas: revisala antes de imprimir.`);
   onProgress?.(1, "Listo");
-  return { screw: screw.name, result, bore: boreR * 2, teeth: teethList, armLength, warnings };
+  return {
+    screw: screws.map((x) => x.name).join(" + "),
+    result,
+    bore: tubes[0].boreR * 2,
+    bores: tubes.map((t) => t.boreR * 2),
+    teeth: teethList,
+    armLength: armMax,
+    depths: screws.map((x) => insertionDepth(x, opt)),
+    warnings,
+  };
 }
 
 /** Radio interno y externo medidos sobre la malla, en el tramo del tubo: sirve para verificar el eje y el diámetro (pruebas y control). */

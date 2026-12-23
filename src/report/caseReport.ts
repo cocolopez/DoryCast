@@ -27,9 +27,9 @@ export interface ReportData {
     analysis?: { corticalMm: number; meanHU: number; boneMm: number; airMm: number; denseDistance: number | null; warnings: string[]; rootNear?: { fdi: number; mm: number } };
   }[];
   /** Guías quirúrgicas de microtornillos generadas. */
-  screwGuides?: { name: string; arch: string; bore: number; tube: string; retention: string; teeth: number[]; triangles: number; warnings: string[] }[];
+  screwGuides?: { name: string; arch: string; bore: number; depth: string; tube: string; retention: string; teeth: number[]; triangles: number; warnings: string[] }[];
   /** Seguimiento: superposición de dos escaneos de la misma arcada. */
-  followup?: {
+  followups?: {
     arch: string;
     scan: string;
     info: string;
@@ -39,7 +39,7 @@ export interface ReportData {
     head: string[];
     rows: string[][];
     image?: { label: string; jpeg: Uint8Array; w: number; h: number };
-  };
+  }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
   /** Varias capturas (vistas) con su rótulo; si hay, se usan en lugar de `screenshot`. */
   screenshots?: { label: string; jpeg: Uint8Array; w: number; h: number }[];
@@ -249,14 +249,13 @@ export function buildCaseReport(d: ReportData): Uint8Array {
   if (d.screwGuides?.length) {
     L.heading("Guía quirúrgica para microtornillos");
     L.table(
-      [{ t: "Tornillo", w: 1 }, { t: "Arcada", w: 1 }, { t: "Ø interno (mm)", w: 1.3, right: true }, { t: "Tubo", w: 2.2 }, { t: "Retención", w: 2.8 }, { t: "Dientes", w: 1.4 }],
-      d.screwGuides.map((g) => [g.name, g.arch, f(g.bore, 1), g.tube, g.retention, g.teeth.join(", ")]),
+      [{ t: "Tornillo", w: 1 }, { t: "Arcada", w: 1 }, { t: "Ø interno (mm)", w: 1.3, right: true }, { t: "Entra (mm)", w: 1.1, right: true }, { t: "Tubo", w: 2.2 }, { t: "Retención", w: 2.6 }, { t: "Dientes", w: 1.3 }],
+      d.screwGuides.map((g) => [g.name, g.arch, f(g.bore, 1), g.depth, g.tube, g.retention, g.teeth.join(", ")]),
     );
     for (const g of d.screwGuides) for (const w of g.warnings) L.para(`${g.name}: ${w}`, { size: 8.5, color: [160, 60, 0] });
     L.para("Guía generada sobre los modelos con el registro del CBCT; verificar el calce y la dirección antes de usarla. Orientativa.", { size: 8, color: GRAY });
   }
-  if (d.followup) {
-    const fu = d.followup;
+  for (const fu of d.followups ?? []) {
     L.heading(`Seguimiento (superposición) — ${fu.arch}`);
     L.para(`Escaneo posterior: ${fu.scan}`, { size: 9 });
     if (fu.info) L.para(`Alineación: ${fu.info}`, { size: 8.5, color: GRAY });
