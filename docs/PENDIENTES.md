@@ -17,3 +17,8 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] El eje dentario y el punto FA salen de la corona: con coronas desgastadas o segmentación irregular el FA puede variar ~±1 mm y la angulación unos grados; hay que validarlo con escaneos reales.
 - [ ] El análisis de Andrews usa la posición inicial de los dientes (no recalcula con los movimientos del Setup).
 - [ ] Sin probar con casos reales ni en un teléfono real.
+
+## Etapa 4 — Pónticos y corticotomía (ver `ETAPA13.md`)
+- [ ] El póntico es genérico y no controla el espacio contra la arcada contraria.
+- [ ] La guía de corticotomía usa raíces estimadas; la cortical depende del registro del CBCT. Sin validar con casos reales.
+- [ ] Sin probar con escaneos/CBCT reales ni en un teléfono real.

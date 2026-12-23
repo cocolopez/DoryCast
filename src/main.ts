@@ -373,6 +373,7 @@ const idb = new IdbController({
 const cbct = new CbctController({
   host: hosts.cbct,
   viewer,
+  orderOf: (a) => orderOf(a),
   volumeChanged: () => refreshEmpty(),
   roots: () => {
     const out: RootInput[] = [];
@@ -697,6 +698,10 @@ function collectReport(): ReportData {
   if (gr.length) data.screwGuides = gr;
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
   const fus = followup.reportAll();
+  const cr = cbct.corticotomyReport();
+  if (cr.length) data.corticotomy = cr;
+  const pr = setup?.ponticReport() ?? [];
+  if (pr.length) data.pontics = pr;
   const ans = andrews.reportAll();
   if (ans.length) data.andrews = ans;
   if (fus.length) data.followups = fus.map((fu) => ({ arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image }));
@@ -1046,6 +1051,10 @@ mountViewCube($("#stage"), viewer);
 setup = new SetupController({
   host: hosts.setup,
   viewer,
+  ponticInput: (arch) => {
+    const i = andrewsInput(arch);
+    return i ? { arch: i.arch, order: orderOf(arch), widths: i.widths } : null;
+  },
   input: (arch): SessionInput | null => {
     const seg = state.seg[arch];
     const geo = viewer.getGeometry(arch);

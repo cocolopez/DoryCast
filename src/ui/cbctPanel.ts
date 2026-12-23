@@ -20,6 +20,8 @@ import type { IdbArch } from "../idb/placement";
 import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
+import { CorticotomySection } from "./corticotomyPanel";
+import type { CortReport, CortState } from "./corticotomyPanel";
 import { clickSlop, isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
 import { openSliceViewer } from "./sliceViewer";
@@ -37,6 +39,7 @@ export interface CbctDeps {
   roots(): RootInput[];
   /** Arcadas segmentadas listas para armar la guía quirúrgica (vacío si no hay segmentación). */
   guideArchs(): { arch: Arch; data: IdbArch }[];
+  orderOf(arch: Arch): readonly number[];
   save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
 }
 
@@ -54,6 +57,7 @@ export interface CbctState {
   /** Raíces estimadas: ver en 3D y afinar con el CBCT. */
   roots?: { show: boolean; refine: boolean };
   guide?: ScrewGuideState;
+  cort?: CortState;
 }
 
 const fmt = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
@@ -106,6 +110,7 @@ export class CbctController {
   private downY = 0;
   private readonly ray = new Raycaster();
   private readonly guide: ScrewGuideSection;
+  private readonly cort: CorticotomySection;
 
   constructor(private d: CbctDeps) {
     this.guide = new ScrewGuideSection({
@@ -122,6 +127,22 @@ export class CbctController {
           return { id: s.id, name: s.name, diameter: s.diameter, length: s.length, entry: e, dir: [v[0] / l, v[1] / l, v[2] / l] as V3, warning };
         }),
       archs: () => d.guideArchs(),
+      save: d.save,
+    });
+    this.cort = new CorticotomySection({
+      viewer: d.viewer,
+      status: d.status,
+      rerender: d.rerender,
+      archs: () => d.guideArchs(),
+      orderOf: (a) => d.orderOf(a),
+      roots: () => this.currentRoots(),
+      cortex: () => {
+        const vol = this.vol;
+        if (!vol) return null;
+        const inv = this.regMatrix().clone().invert();
+        const v = new Vector3();
+        return { sample: (p: V3) => { v.set(p[0], p[1], p[2]).applyMatrix4(inv); return sampleHU(vol, [v.x, v.y, v.z]); }, bone: this.th.bone, cortical: this.th.cortical };
+      },
       save: d.save,
     });
     this.reg.matrixAutoUpdate = false;
@@ -147,12 +168,14 @@ export class CbctController {
   enter(): void {
     this.active = true;
     this.guide.setActive(true);
+    this.cort.setActive(true);
     this.anchor.visible = this.show3d;
   }
 
   leave(): void {
     this.active = false;
     this.guide.setActive(false);
+    this.cort.setActive(false);
     this.mode = "idle";
     this.d.viewer.renderer.domElement.style.cursor = "grab";
     // Fuera de la herramienta se sigue viendo lo ya colocado (tornillos y superficie) mientras esté activada la vista 3D.
@@ -165,13 +188,14 @@ export class CbctController {
     this.pendingModel = null;
     this.markers.clear();
     this.guide.reset();
+    this.cort.reset();
   }
 
   // ---------- estado del caso ----------
 
   exportState(): CbctState | undefined {
-    if (!this.vol && this.screws.length === 0) return undefined;
-    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine }, guide: this.guide.exportState() };
+    if (!this.vol && this.screws.length === 0 && !this.cort.exportState()) return undefined;
+    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine }, guide: this.guide.exportState(), cort: this.cort.exportState() };
   }
 
   importState(s: CbctState | undefined): void {
@@ -181,6 +205,7 @@ export class CbctController {
     this.screwMeshes.clear();
     this.analysis = null;
     this.guide.importState(undefined);
+    this.cort.importState(undefined);
     if (!s) return;
     this.base.fromArray(s.base);
     this.delta = { ...ZERO, ...s.delta };
@@ -190,6 +215,7 @@ export class CbctController {
     this.rootShow = !!s.roots?.show;
     this.rootRefine = !!s.roots?.refine;
     this.guide.importState(s.guide);
+    this.cort.importState(s.cort);
     this.applyReg();
     for (const sc of this.screws) this.addScrewMesh(sc);
     this.anchor.visible = this.show3d && this.screws.length > 0;
@@ -702,6 +728,8 @@ export class CbctController {
       host.innerHTML = `${intro}${load}${msg}
         <p class="note">Formatos: DICOM de una imagen por archivo, sin comprimir o RLE sin pérdida. Si tu tomógrafo exporta JPEG/JPEG2000 o multiframe, exportalo como «DICOM sin compresión».</p>
         ${this.screws.length ? `<p class="sub">El caso tiene ${this.screws.length} microtornillo(s) guardado(s); se ven en 3D. Cargá el CBCT para analizarlos.</p><div class="row"><button class="btn small" id="cb-csv">Exportar posiciones (CSV)</button></div>` : ""}`;
+      host.insertAdjacentHTML("beforeend", `<div id="co-nov">${this.cort.html()}</div>`);
+      this.cort.bind(host);
       this.bindLoad();
       bindGuide(host, "cbct", this.d.rerender);
       host.querySelector("#cb-csv")?.addEventListener("click", () => void this.exportCsv());
@@ -732,11 +760,13 @@ export class CbctController {
       <p class="sub">Ámbar: raíz típica según el diente. Verde: dirección y largo ajustados al CBCT. Siempre confirmalo en los cortes.</p>
       ${this.screwsHtml(sel)}
       ${this.guide.html()}
+      ${this.cort.html()}
       <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. DoryCast no tiene respaldo médico.</p>`;
     this.bindLoad();
     bindGuide(host, "cbct", this.d.rerender);
     this.bindMain();
     this.guide.bind(host);
+    this.cort.bind(host);
     this.drawAll();
   }
 
@@ -977,6 +1007,10 @@ export class CbctController {
   }
 
   /** Guías quirúrgicas generadas, para el informe. */
+  corticotomyReport(): CortReport[] {
+    return this.cort.reportData();
+  }
+
   guideReport(): ScrewGuideReport[] {
     return this.guide.reportData();
   }

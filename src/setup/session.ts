@@ -9,6 +9,7 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  Float32BufferAttribute,
   DoubleSide,
   Group,
   Matrix4,
@@ -121,6 +122,9 @@ function toGeometry(p: MeshPiece): BufferGeometry {
 export class SetupSession {
   readonly arch: Arch;
   readonly group = new Group();
+  /** Pónticos (mallas cerradas en las coordenadas del modelo); se ven en 3D y entran en la exportación. */
+  pontics: { positions: number[]; index: number[] }[] = [];
+  private ponticMeshes: Mesh[] = [];
   readonly occlusal: Vec3;
   readonly order: readonly number[];
   /** Límites por alineador y reglas de sugerencia (el controlador comparte los mismos objetos entre arcadas). */
@@ -279,6 +283,27 @@ export class SetupSession {
   }
 
   /** Datos para armar el modelo imprimible (dientes en su pose original, encía y ataches). */
+  /** Reemplaza los pónticos que se muestran. */
+  setPontics(list: { positions: number[]; index: number[] }[]): void {
+    for (const m of this.ponticMeshes) {
+      this.group.remove(m);
+      m.geometry.dispose();
+      (m.material as MeshPhongMaterial).dispose();
+    }
+    this.ponticMeshes = [];
+    this.pontics = list;
+    for (const p of list) {
+      const g = new BufferGeometry();
+      g.setAttribute("position", new Float32BufferAttribute(p.positions, 3));
+      g.setIndex(p.index);
+      g.computeVertexNormals();
+      const m = new Mesh(g, new MeshPhongMaterial({ color: "#FEC605", transparent: true, opacity: 0.8, shininess: 20 }));
+      m.name = "pontico";
+      this.group.add(m);
+      this.ponticMeshes.push(m);
+    }
+  }
+
   printSource(): PrintSource {
     const arr = (g: BufferGeometry) => ({
       positions: Array.from(g.getAttribute("position").array as ArrayLike<number>),
@@ -292,7 +317,7 @@ export class SetupSession {
       features.push({ fdi: f.fdi, positions: Array.from(pg.positions), index: Array.from(pg.index), local: featureMatrix(f) });
     }
     const gum = this.gumMesh ? arr(this.gumMesh.geometry) : { positions: [], index: [] };
-    return { occlusal: [...this.occlusal] as [number, number, number], gum, teeth, features };
+    return { occlusal: [...this.occlusal] as [number, number, number], gum, teeth, features, pontics: this.pontics.map((p) => ({ positions: p.positions.slice(), index: p.index.slice() })) };
   }
 
   matrixAt(fdi: number, stage: number): Matrix4 {

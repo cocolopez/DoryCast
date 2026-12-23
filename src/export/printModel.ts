@@ -25,6 +25,8 @@ export interface PrintSource {
   /** Dientes en su posición ORIGINAL (sin mover). */
   teeth: { fdi: number; positions: ArrayLike<number>; index: ArrayLike<number> }[];
   /** Ataches y rampas: malla en su sistema local + matriz (col.) local → sistema del diente. */
+  /** Pónticos: mallas cerradas ya en las coordenadas del archivo (no se mueven con los dientes). */
+  pontics?: { positions: ArrayLike<number>; index: ArrayLike<number> }[];
   features: { fdi: number; positions: ArrayLike<number>; index: ArrayLike<number>; local: ArrayLike<number> }[];
 }
 
@@ -40,6 +42,8 @@ export interface PrintOptions {
   /** Texto en relieve ("" = sin texto). */
   label: string;
   attachments: boolean;
+  /** Incluir los pónticos (por defecto sí). */
+  pontics?: boolean;
 }
 
 export const DEFAULT_PRINT: Readonly<PrintOptions> = Object.freeze({
@@ -290,6 +294,13 @@ export class PrintBuilder {
         shells.push({ shell: sh, name: `atache-${f.fdi}-${k}` });
       });
     }
+    // --- pónticos ---
+    (this.src.pontics ?? []).forEach((pt, k) => {
+      const sh = new Shell();
+      for (let i = 0; i < pt.positions.length / 3; i++) sh.vertex(toP0(IDENT, pt.positions[3 * i], pt.positions[3 * i + 1], pt.positions[3 * i + 2]));
+      for (let q = 0; q < pt.index.length; q++) sh.index.push(pt.index[q]);
+      shells.push({ shell: sh, name: `pontico-${k + 1}` });
+    });
     // --- base ---
     let saved = 0;
     if (opt.base) saved = this.buildSlab(shells, label);

@@ -40,6 +40,10 @@ export interface ReportData {
     rows: string[][];
     image?: { label: string; jpeg: Uint8Array; w: number; h: number };
   }[];
+  /** Guía de corticotomía generada. */
+  corticotomy?: { arch: string; opt: string; head: string[]; rows: string[][]; warnings: string[]; triangles: number | null }[];
+  /** Pónticos agregados en el Setup. */
+  pontics?: { arch: string; rows: string[][] }[];
   /** Plano de Andrews y ejes dentarios, una entrada por arcada analizada. */
   andrews?: { arch: string; occlusal: string; summary: string; head: string[]; rows: string[][] }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
@@ -274,6 +278,18 @@ export function buildCaseReport(d: ReportData): Uint8Array {
       L.table(fu.head.map((t, i) => ({ t, w: i === 0 ? 0.8 : i === fu.head.length - 1 ? 1.1 : 1.2, right: i > 0 && i < fu.head.length - 1 })), fu.rows);
       L.para("Movimientos medidos en los ejes de cada diente entre las dos fechas. Calidad «dudosa»: el diente apoya mal en el escaneo posterior. Orientativo.", { size: 8, color: GRAY });
     }
+  }
+  for (const p of d.pontics ?? []) {
+    L.heading(`Pónticos — ${p.arch}`);
+    L.table([{ t: "Diente ausente", w: 1.2 }, { t: "Ancho (mm)", w: 1, right: true }, { t: "Profundidad (mm)", w: 1.2, right: true }, { t: "Alto (mm)", w: 1, right: true }], p.rows);
+    L.para("Pónticos genéricos, orientativos: se ajustan a mano en el Setup.", { size: 8, color: GRAY });
+  }
+  for (const c of d.corticotomy ?? []) {
+    L.heading(`Guía de corticotomía — ${c.arch}`);
+    L.para(`Parámetros: ${c.opt}.`, { size: 8.5 });
+    L.table(c.head.map((t, i) => ({ t, w: i === 0 ? 0.9 : 1.2, right: i !== 0 })), c.rows);
+    for (const w of c.warnings) L.para(w, { size: 8, color: GRAY });
+    L.para("Orientativo: las raíces son estimadas; el corte lo decide y lo hace el profesional.", { size: 8, color: GRAY });
   }
   for (const an of d.andrews ?? []) {
     L.heading(`Plano de Andrews y ejes — ${an.arch}`);

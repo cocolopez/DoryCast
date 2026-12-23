@@ -128,6 +128,7 @@ guardado en *Descargas/DoryCast*) vive bajo `body.android` / `isAndroid()` y **n
 | Seguimiento: superposición de escaneos de dos fechas, mapa de distancia y movimiento por diente | ✅ Etapa 10 (primera versión, ver `docs/ETAPA10.md`) |
 | Guía quirúrgica para microtornillos (tubo + retención sobre dientes o paladar) | ✅ Etapa 11 (primera versión, ver `docs/ETAPA11.md`) |
 | Flujo guiado, plano oclusal, ejes dentarios y plano de Andrews (FA) | ✅ Etapa 12 (primera versión, ver `docs/ETAPA12.md`) |
+| Pónticos y guía de corticotomía | ✅ Etapa 13 (primera versión, ver `docs/ETAPA13.md`) |
 | Pantalla de configuración inicial (tema y tipo de barra), burbuja como disposición predeterminada | ✅ |
 | Segmentación manual con pincel o **lazo** (varios puntos o a mano alzada; pinta lo de adentro) | ✅ |
 | **Cubo de vistas** (como Fusion 360): caras, aristas y esquinas clicables, flechas de giro y casita | ✅ |
@@ -139,7 +140,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (309 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (326 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 
@@ -174,7 +175,7 @@ Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`doc
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Etapas planificadas |
 | [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) | Cómo está organizado el código |
 | [`docs/ANDROID.md`](docs/ANDROID.md) | Versión Android: diferencias, uso táctil, guardado de archivos |
-| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA12.md`](docs/ETAPA12.md) | Detalle de cada etapa |
+| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA13.md`](docs/ETAPA13.md) | Detalle de cada etapa |
 | [`docs/PRUEBAS_REALES.md`](docs/PRUEBAS_REALES.md) | Lista para probar con casos reales |
 
 ## Aviso

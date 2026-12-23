@@ -18,14 +18,17 @@ import { clickSlop } from "./chrome";
 /** Desplazamientos (px) alrededor del toque donde se busca una manija del gizmo si justo en el punto no hay ninguna. */
 const TOUCH_PROBES: [number, number][] = [[0, -14], [0, 14], [-14, 0], [14, 0], [-22, -22], [22, -22], [-22, 22], [22, 22]];
 import { bindExport, exportHtml } from "./exportTab";
+import { PonticsTab } from "./ponticsTab";
+import type { PonticInput, PonticsSave } from "./ponticsTab";
 import type { ExportDeps } from "./exportTab";
 
-type Tab = "mover" | "etapas" | "ipr" | "ataches" | "exportar";
+type Tab = "mover" | "etapas" | "ipr" | "ataches" | "pontics" | "exportar";
 const TABS: { id: Tab; label: string }[] = [
   { id: "mover", label: "Mover" },
   { id: "etapas", label: "Etapas" },
   { id: "ipr", label: "IPR" },
   { id: "ataches", label: "Ataches y rampas" },
+  { id: "pontics", label: "Pónticos" },
   { id: "exportar", label: "Exportar" },
 ];
 
@@ -34,6 +37,8 @@ export interface SetupDeps {
   viewer: Viewer;
   /** Datos de la arcada segmentada, o null si todavía no se segmentó. */
   input(arch: Arch): SessionInput | null;
+  /** Datos de la arcada para detectar huecos y armar pónticos. */
+  ponticInput(arch: Arch): PonticInput | null;
   status(msg: string): void;
   /** Vuelve a dibujar todo el panel. */
   rerender(): void;
@@ -54,6 +59,7 @@ export interface SetupSave {
   arches: Partial<Record<Arch, SessionState>>;
   limits: StageLimits;
   rules: SuggestionRules;
+  pontics?: PonticsSave;
 }
 
 export class SetupController {
@@ -63,6 +69,7 @@ export class SetupController {
   readonly rules: SuggestionRules = { ...DEFAULT_RULES, ...loadPref<Partial<SuggestionRules>>("reglasAtaches", {}) };
   /** Setups leídos de un caso, a la espera de que se cree la sesión de su arcada. */
   private pending: Partial<Record<Arch, SessionState>> = {};
+  private readonly pont: PonticsTab;
   arch: Arch = "upper";
   tab: Tab = "mover";
   active = false;
@@ -80,6 +87,7 @@ export class SetupController {
   private suppressClick = false;
 
   constructor(private d: SetupDeps) {
+    this.pont = new PonticsTab({ input: (a) => d.ponticInput(a), apply: (a, l) => this.sessions[a]?.setPontics(l), status: d.status, rerender: d.rerender, save: d.save });
     // Que el grupo del setup siga el centrado del caso (el visor recentra al cargar o quitar modelos).
     d.viewer.beforeRender.push(() => {
       for (const a of ["upper", "lower"] as Arch[]) {
@@ -128,6 +136,7 @@ export class SetupController {
       delete this.pending[a];
     }
     s.setGhost(this.ghost);
+    s.setPontics(this.pont.meshes(a));
     this.sessions[a] = s;
     this.d.viewer.group.add(s.group);
     return s;
@@ -173,6 +182,7 @@ export class SetupController {
   /** La segmentación (o el modelo) cambió: el setup de esa arcada ya no corresponde. */
   invalidate(arch: Arch): void {
     delete this.pending[arch];
+    this.pont.reset(arch);
     const s = this.sessions[arch];
     if (!s) return;
     if (s.hasMoves || s.features.length) this.d.status(`Se reinició el setup de la arcada ${ARCH_NAME[arch].toLowerCase()} porque cambió la segmentación.`);
@@ -184,6 +194,11 @@ export class SetupController {
     }
   }
 
+  /** Pónticos agregados, para el informe. */
+  ponticReport(): { arch: string; rows: string[][] }[] {
+    return this.pont.report();
+  }
+
   /** Estado para guardar en el caso (incluye setups que todavía no se abrieron). */
   exportState(): SetupSave {
     const arches: Partial<Record<Arch, SessionState>> = { ...this.pending };
@@ -191,11 +206,12 @@ export class SetupController {
       const s = this.sessions[a];
       if (s) arches[a] = s.exportState();
     }
-    return { arches, limits: { ...this.limits }, rules: { ...this.rules } };
+    return { arches, limits: { ...this.limits }, rules: { ...this.rules }, pontics: this.pont.exportState() };
   }
 
   /** Restaura un estado guardado. Se llama después de restaurar las segmentaciones. */
   importState(save: SetupSave | undefined): void {
+    this.pont.importState(save?.pontics);
     if (!save) return;
     Object.assign(this.limits, save.limits ?? {});
     Object.assign(this.rules, save.rules ?? {});
@@ -383,6 +399,8 @@ export class SetupController {
         return `<div id="st-ipr"></div>`;
       case "ataches":
         return this.atachesHtml(s);
+      case "pontics":
+        return this.pont.html(this.arch);
       case "exportar":
         return exportHtml(this.exportDeps());
     }
@@ -398,6 +416,8 @@ export class SetupController {
         return this.bindIpr(s);
       case "ataches":
         return this.bindAtaches(s);
+      case "pontics":
+        return this.pont.bind(this.d.host, this.arch);
       case "exportar":
         return bindExport(this.d.host, this.exportDeps());
     }

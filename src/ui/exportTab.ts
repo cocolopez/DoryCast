@@ -57,6 +57,7 @@ export function exportHtml(d: ExportDeps): string {
       <div class="row sub"><span class="grow">Pared</span>${num("wall", p.wall, 0.25, 1)}<span>mm</span></div></div>
     <div class="card"><div class="label">Otros</div>
       <label class="chk"><input type="checkbox" id="x-att" ${p.attachments ? "checked" : ""}/> Incluir ataches y rampas</label>
+      <label class="chk"><input type="checkbox" id="x-pont" ${p.pontics !== false ? "checked" : ""}/> Incluir pónticos (si hay)</label>
       <label class="chk"><input type="checkbox" id="x-label" ${p.label !== "" ? "checked" : ""}/> Texto en relieve en la base</label>
       <div class="row sub"><span class="grow">Texto (opcional) + n.º de etapa</span><input type="text" id="x-prefix" maxlength="16" value="${p.prefix.replace(/"/g, "")}" placeholder="ej. LOPEZ" style="width:90px"/></div></div>
     <div class="row"><button class="btn primary grow" id="x-go">Exportar STL</button></div>
@@ -72,6 +73,7 @@ export function bindExport(host: HTMLElement, d: ExportDeps): void {
     p.base = q<HTMLInputElement>("#x-base").checked;
     p.hollow = q<HTMLInputElement>("#x-hollow").checked;
     p.attachments = q<HTMLInputElement>("#x-att").checked;
+    p.pontics = q<HTMLInputElement>("#x-pont").checked;
     p.label = q<HTMLInputElement>("#x-label").checked ? "1" : "";
     p.prefix = q<HTMLInputElement>("#x-prefix").value;
     host.querySelectorAll<HTMLInputElement>("[data-xn]").forEach((i) => {
@@ -82,7 +84,7 @@ export function bindExport(host: HTMLElement, d: ExportDeps): void {
     p.wall = Math.max(1, Math.min(5, p.wall));
     return p;
   };
-  host.querySelectorAll("[data-xa],[data-xn],#x-stages,#x-base,#x-hollow,#x-att,#x-label,#x-prefix").forEach((e) => e.addEventListener("change", () => savePref("exportar", read())));
+  host.querySelectorAll("[data-xa],[data-xn],#x-stages,#x-base,#x-hollow,#x-att,#x-pont,#x-label,#x-prefix").forEach((e) => e.addEventListener("change", () => savePref("exportar", read())));
   const out = q<HTMLElement>("#x-out");
   const go = q<HTMLButtonElement>("#x-go");
   go.addEventListener("click", async () => {

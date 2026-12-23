@@ -24,6 +24,7 @@ export function buildPrintModels(
 ): { stage: number; model: PrintModel }[] {
   const src = s.printSource();
   if (!opt.attachments) src.features = [];
+  if (opt.pontics === false) src.pontics = [];
   const hull = [0, Math.round(s.total / 2), s.total].map((st) => stageMatrices(s, st));
   const builder = new PrintBuilder(src, opt, hull);
   const out: { stage: number; model: PrintModel }[] = [];
