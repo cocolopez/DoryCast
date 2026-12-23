@@ -570,3 +570,17 @@ body.android .sv-hint { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0
 .fu-tab th:first-child, .fu-tab td:first-child, .fu-tab th:last-child, .fu-tab td:last-child { text-align: left; }
 .fu-tab tr.q-dudosa td { color: #b45309; }
 .rail button[data-tool="seguimiento"] { font-size: 9.5px; }
+
+/* Flujo guiado y Andrews */
+.fl-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fl-step { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid var(--border, #d8dee9); border-radius: 8px; }
+.fl-step.next { border-color: #0561FD; }
+.fl-step.done .name { opacity: .75; }
+.fl-n { width: 22px; height: 22px; flex: none; border-radius: 50%; background: #B0B0B0; color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.fl-step.done .fl-n { background: #0561FD; }
+.an-tab tr { cursor: pointer; }
+.an-tab tr.an-sobre td { color: #c2272d; }
+.an-tab tr.an-infra td { color: #0561FD; }
+.an-tab tr.an-sel td { background: rgba(254, 198, 5, .25); }
+.an-tab th:nth-child(3), .an-tab td:nth-child(3) { text-align: left; }
+.an-tab th:last-child, .an-tab td:last-child { text-align: right; }

@@ -16,6 +16,7 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 9 | Pulido: ~~guardar/abrir caso (`.dory`)~~ (hecho en la Etapa 3), informe en PDF, atajos, rendimiento con modelos pesados | ✅ primera versión (ver `ETAPA9.md`) |
 | 10 | Seguimiento: superposición de escaneos de dos fechas (plan de 8 etapas, etapa 1) | ✅ primera versión (ver `ETAPA10.md`) |
 | 11 | Guía quirúrgica para microtornillos (plan de 8 etapas, etapa 2) | ✅ primera versión (ver `ETAPA11.md`) |
+| 12 | Flujo guiado, Andrews y ejes dentarios (plan de 8 etapas, etapa 3) | ✅ primera versión (ver `ETAPA12.md`) |
 
 ## Mapa del pedido original
 

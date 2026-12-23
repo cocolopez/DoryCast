@@ -61,6 +61,9 @@ import type { RootInput } from "./cbct/roots";
 import { makeIdbArch } from "./idb/placement";
 import type { IdbArch } from "./idb/placement";
 import { FollowupController } from "./ui/followupPanel";
+import { AndrewsController } from "./ui/andrewsPanel";
+import { FlowController } from "./ui/flowPanel";
+import type { AndrewsInput } from "./ui/andrewsPanel";
 import { SOON, TOOLS, svg, toothName } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
@@ -228,7 +231,10 @@ function selectTool(tool: Tool): void {
   const wasIdb = state.tool === "cementado";
   const wasCbct = state.tool === "cbct";
   const wasFollow = state.tool === "seguimiento";
+  const wasAndrews = state.tool === "andrews";
   state.tool = tool;
+  if (wasAndrews && tool !== "andrews") andrews.leave();
+  if (tool === "andrews") andrews.enter();
   if (wasSetup && tool !== "setup") setup?.leave();
   if (wasArt && tool !== "articulador") articulator.leave();
   if (tool === "setup") setup?.enter();
@@ -691,6 +697,8 @@ function collectReport(): ReportData {
   if (gr.length) data.screwGuides = gr;
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
   const fus = followup.reportAll();
+  const ans = andrews.reportAll();
+  if (ans.length) data.andrews = ans;
   if (fus.length) data.followups = fus.map((fu) => ({ arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image }));
   return data;
 }
@@ -847,6 +855,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     followup.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
+    andrews?.invalidate(arch);
     viewer.clearToothLabels(arch);
     state.models[arch] = { name, triangles: Math.round(model.triangles), raw: buf };
     refreshEmpty();
@@ -914,6 +923,8 @@ interface CaseData {
   idb?: ReturnType<IdbController["exportState"]>;
   cbct?: ReturnType<CbctController["exportState"]>;
   followup?: ReturnType<FollowupController["exportState"]>;
+  andrews?: ReturnType<AndrewsController["exportState"]>;
+  flow?: ReturnType<FlowController["exportState"]>;
   idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
@@ -935,6 +946,8 @@ async function saveCase(): Promise<void> {
       idb: idb.exportState(),
       cbct: cbct.exportState(),
       followup: followup.exportState(),
+      andrews: andrews.exportState(),
+      flow: flow.exportState(),
       idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
@@ -976,6 +989,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
         delete state.seg[a];
         delete state.models[a];
         setup?.invalidate(a);
+        andrews?.invalidate(a);
       }
       continue;
     }
@@ -1003,6 +1017,8 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   idb.importState(data.idb);
   cbct.importState(data.cbct);
   followup.importState(data.followup, (k) => blobs[k]);
+  andrews.importState(data.andrews);
+  flow.importState(data.flow);
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -1052,6 +1068,43 @@ setup = new SetupController({
   save: saveFile,
 });
 
+function andrewsInput(arch: Arch): AndrewsInput | null {
+  const seg = state.seg[arch];
+  const geo = viewer.getGeometry(arch);
+  if (!seg || !geo || seg.metrics.length === 0) return null;
+  const present = orderOf(arch).filter((f) => seg.metrics.some((m) => m.fdi === f));
+  const frames = computeFrames(present.map((f) => ({ fdi: f, centroid: seg.metrics.find((m) => m.fdi === f)!.centroid })), seg.up);
+  const widths: Record<number, number> = {};
+  for (const m of seg.metrics) widths[m.fdi] = m.width;
+  return { arch: { positions: seg.positions, index: geo.index ? (geo.index.array as ArrayLike<number>) : null, labels: seg.labels, frames, occlusal: seg.up }, widths };
+}
+
+const andrews = new AndrewsController({
+  host: hosts.andrews,
+  viewer,
+  status,
+  rerender: renderPanel,
+  input: andrewsInput,
+  applyToSetup: (arch, ext) => setup!.applyExtrusions(arch, ext),
+  goSegmentar: () => selectTool("segmentar"),
+  save: saveFile,
+});
+
+const flow = new FlowController({
+  host: hosts.flujo,
+  go: selectTool,
+  rerender: renderPanel,
+  context: () => {
+    const loaded = (["upper", "lower"] as Arch[]).filter((a) => viewer.has(a));
+    return {
+      models: loaded.length > 0,
+      segmented: loaded.length > 0 && loaded.every((a) => (state.seg[a]?.metrics.length ?? 0) > 0),
+      analyzed: andrews.exportState()?.analyzed.length ? true : false,
+      setupMoves: !!setup && (["upper", "lower"] as Arch[]).some((a) => setup!.sessions[a]?.hasMoves),
+    };
+  },
+});
+
 let shownTool: Tool | null = null;
 const scrollTops: Partial<Record<Tool, number>> = {};
 
@@ -1061,6 +1114,12 @@ function renderPanel(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.tool));
   for (const t of TOOLS) hosts[t.id].classList.toggle("active", t.id === state.tool);
   switch (state.tool) {
+    case "flujo":
+      flow.render();
+      break;
+    case "andrews":
+      andrews.render();
+      break;
     case "modelos":
       panelModelos();
       break;
@@ -1137,6 +1196,7 @@ function panelModelos(): void {
       viewer.clearToothLabels(arch);
       delete state.seg[arch];
       setup?.invalidate(arch);
+    andrews?.invalidate(arch);
       delete state.models[arch];
       if (state.show === arch) state.show = "both";
       applyVisibility();
@@ -1307,7 +1367,8 @@ function refreshMetrics(arch: Arch): void {
   if (!seg) return;
   const before = new Set(seg.metrics.map((m) => m.fdi));
   seg.metrics = measureTeeth(seg.positions, seg.labels, orderOf(arch), seg.up, seg.spacing);
-  setup?.invalidate(arch); // cambió la segmentación: el setup anterior ya no corresponde
+  setup?.invalidate(arch);
+  andrews?.invalidate(arch); // cambió la segmentación: el setup anterior ya no corresponde
   const now = new Set(seg.metrics.map((m) => m.fdi));
   for (const t of before) if (!now.has(t)) delete state.widths[t];
   for (const m of seg.metrics) state.widths[m.fdi] = Math.round(m.width * 100) / 100;
@@ -1327,6 +1388,7 @@ function clearSegmentation(arch: Arch): void {
   viewer.clearToothLabels(arch);
   delete state.seg[arch];
   setup?.invalidate(arch);
+  andrews?.invalidate(arch);
 }
 
 // ---------- retoque manual con pincel ----------

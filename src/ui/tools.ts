@@ -1,8 +1,10 @@
 // Herramientas de DoryCast y los íconos de la interfaz (trazo simple, minimalista).
 
-export type Tool = "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "setup" | "articulador" | "cementado" | "seguimiento" | "cbct";
+export type Tool = "flujo" | "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "andrews" | "setup" | "articulador" | "cementado" | "seguimiento" | "cbct";
 
 export const ICONS: Record<string, string> = {
+  flujo: "M5 6h4v4H5z M15 14h4v4h-4z M9 8h3a3 3 0 0 1 3 3v3",
+  andrews: "M3 16 21 8 M6 20v-7 M12 20v-9 M18 20v-13 M6 13h.01 M12 11h.01 M18 7h.01",
   modelos: "M12 3 3 8v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8",
   medir: "M3 17 17 3l4 4L7 21z M8 12l2 2 M11 9l2 2 M14 6l2 2",
   bolton: "M5 20V10 M12 20V4 M19 20v-7",
@@ -33,6 +35,7 @@ export const svg = (name: string, extra = ""): string =>
   `<svg viewBox="0 0 24 24" ${extra}><path d="${ICONS[name]}"/></svg>`;
 
 export const TOOLS: { id: Tool; label: string; icon: string }[] = [
+  { id: "flujo", label: "Flujo guiado", icon: "flujo" },
   { id: "modelos", label: "Modelos", icon: "modelos" },
   { id: "segmentar", label: "Segmentar", icon: "segmentar" },
   { id: "medir", label: "Medir", icon: "medir" },
@@ -40,6 +43,7 @@ export const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "espacio", label: "Espacio", icon: "espacio" },
   { id: "oclusion", label: "Oclusión", icon: "oclusion" },
   { id: "arcada", label: "Arcada", icon: "arcada" },
+  { id: "andrews", label: "Andrews", icon: "andrews" },
   { id: "setup", label: "Setup", icon: "setup" },
   { id: "articulador", label: "Articulador", icon: "articulador" },
   { id: "cementado", label: "Cementado", icon: "cementado" },

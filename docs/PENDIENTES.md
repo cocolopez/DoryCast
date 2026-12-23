@@ -12,3 +12,8 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] El «tope de profundidad» es un collar, no un tope regulable (la profundidad se calcula y se informa).
 - [ ] El aviso de raíces depende de la estimación de raíces, no de una segmentación real.
 - [ ] Sin probar con modelos/CBCT reales ni impresa; falta validar el calce.
+
+## Etapa 3 — Flujo guiado, Andrews y ejes (ver `ETAPA12.md`)
+- [ ] El eje dentario y el punto FA salen de la corona: con coronas desgastadas o segmentación irregular el FA puede variar ~±1 mm y la angulación unos grados; hay que validarlo con escaneos reales.
+- [ ] El análisis de Andrews usa la posición inicial de los dientes (no recalcula con los movimientos del Setup).
+- [ ] Sin probar con casos reales ni en un teléfono real.

@@ -114,24 +114,50 @@ export class SetupController {
     if (s) s.group.visible = this.active && shown;
   }
 
+  /** Crea (si hace falta) la sesión de una arcada segmentada. */
+  private ensureSession(a: Arch): SetupSession | undefined {
+    if (this.sessions[a]) return this.sessions[a];
+    const input = this.d.input(a);
+    if (!input) return undefined;
+    const s = new SetupSession(input);
+    s.limits = this.limits;
+    s.rules = this.rules;
+    const saved = this.pending[a];
+    if (saved) {
+      s.importState(saved);
+      delete this.pending[a];
+    }
+    s.setGhost(this.ghost);
+    this.sessions[a] = s;
+    this.d.viewer.group.add(s.group);
+    return s;
+  }
+
+  /**
+   * Carga extrusiones sugeridas (mm) en el setup de una arcada sin pisar lo que ya se movió a mano:
+   * un diente con extrusión distinta de cero queda como estaba. Devuelve los dientes aplicados y los salteados.
+   */
+  applyExtrusions(arch: Arch, ext: Map<number, number>): { applied: number[]; skipped: number[] } {
+    const out = { applied: [] as number[], skipped: [] as number[] };
+    const s = this.ensureSession(arch);
+    if (!s) return out;
+    for (const [fdi, mm] of ext) {
+      if (!s.has(fdi)) continue;
+      if (Math.abs(s.getMove(fdi).extrusion) > 1e-6) out.skipped.push(fdi);
+      else {
+        s.setMove(fdi, "extrusion", Math.round(mm * 10) / 10);
+        out.applied.push(fdi);
+      }
+    }
+    if (out.applied.length) s.commit();
+    this.d.refreshVisibility();
+    if (this.active) this.d.rerender();
+    return out;
+  }
+
   enter(): void {
     this.active = true;
-    for (const a of ["upper", "lower"] as Arch[]) {
-      if (this.sessions[a]) continue;
-      const input = this.d.input(a);
-      if (!input) continue;
-      const s = new SetupSession(input);
-      s.limits = this.limits;
-      s.rules = this.rules;
-      const saved = this.pending[a];
-      if (saved) {
-        s.importState(saved);
-        delete this.pending[a];
-      }
-      s.setGhost(this.ghost);
-      this.sessions[a] = s;
-      this.d.viewer.group.add(s.group);
-    }
+    for (const a of ["upper", "lower"] as Arch[]) this.ensureSession(a);
     if (!this.sessions[this.arch]) this.arch = this.sessions.upper ? "upper" : "lower";
     this.d.refreshVisibility();
   }

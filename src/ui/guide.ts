@@ -84,6 +84,24 @@ export const GUIDES: Record<Tool, GuideInfo> = {
     ],
     tip: "Los brackets son genéricos; las alturas y prescripciones son valores de referencia que se pueden ajustar.",
   },
+  flujo: {
+    steps: [
+      "Es una lista de los pasos de un caso, en el orden habitual: orientación, plano oclusal, contactos, segmentación, ejes, plano de Andrews, posición final y secuencia.",
+      "Tocá <b>Siguiente paso</b> para abrir la herramienta que corresponde, o <b>Ir</b> en cualquier paso.",
+      "Los pasos que el programa puede detectar (modelos cargados, dientes segmentados, setup con movimientos) se tildan solos; los demás los tildás vos con «Hecho».",
+    ],
+    tip: "Es sólo una guía: no obliga a seguir el orden y se guarda con el caso.",
+  },
+  andrews: {
+    steps: [
+      "Necesita la arcada <b>segmentada</b> (herramienta Segmentar). Elegí la arcada.",
+      "<b>Plano oclusal</b>: se ajusta a las puntas de los dientes y se compara con el plano de referencia.",
+      "<b>Ejes y raíces</b>: mostrá el eje estimado de cada diente (y las raíces) y corregí angulación y torque con los deslizadores.",
+      "<b>Plano de Andrews</b>: el plano que mejor pasa por los puntos FA (centro de la cara vestibular de cada corona). La tabla dice cuánto se aparta cada diente.",
+      "«Pasar al Setup» carga la extrusión sugerida en los dientes fuera de la tolerancia, sin pisar lo que ya moviste a mano.",
+    ],
+    tip: "Son estimaciones de la corona: los dientes muy desgastados o con la corona incompleta dan puntos FA poco confiables.",
+  },
   seguimiento: {
     steps: [
       "Elegí la arcada y abrí el <b>escaneo posterior</b> (de otra fecha, la misma arcada).",

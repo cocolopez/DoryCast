@@ -40,6 +40,8 @@ export interface ReportData {
     rows: string[][];
     image?: { label: string; jpeg: Uint8Array; w: number; h: number };
   }[];
+  /** Plano de Andrews y ejes dentarios, una entrada por arcada analizada. */
+  andrews?: { arch: string; occlusal: string; summary: string; head: string[]; rows: string[][] }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
   /** Varias capturas (vistas) con su rótulo; si hay, se usan en lugar de `screenshot`. */
   screenshots?: { label: string; jpeg: Uint8Array; w: number; h: number }[];
@@ -271,6 +273,15 @@ export function buildCaseReport(d: ReportData): Uint8Array {
     if (fu.rows.length) {
       L.table(fu.head.map((t, i) => ({ t, w: i === 0 ? 0.8 : i === fu.head.length - 1 ? 1.1 : 1.2, right: i > 0 && i < fu.head.length - 1 })), fu.rows);
       L.para("Movimientos medidos en los ejes de cada diente entre las dos fechas. Calidad «dudosa»: el diente apoya mal en el escaneo posterior. Orientativo.", { size: 8, color: GRAY });
+    }
+  }
+  for (const an of d.andrews ?? []) {
+    L.heading(`Plano de Andrews y ejes — ${an.arch}`);
+    L.para(an.occlusal, { size: 8.5 });
+    L.para(an.summary, { size: 8.5, color: GRAY });
+    if (an.rows.length) {
+      L.table(an.head.map((t, i) => ({ t, w: i === 0 ? 0.7 : i === 2 ? 1.6 : 1.1, right: i !== 0 && i !== 2 })), an.rows);
+      L.para("Estimación geométrica a partir de la corona (punto FA a media altura de la cara vestibular). Orientativo.", { size: 8, color: GRAY });
     }
   }
   return doc.build();
