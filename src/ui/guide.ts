@@ -140,6 +140,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
       "En <b>Etapas</b> mirá cuántos alineadores hacen falta y recorré el tratamiento con el deslizador o el botón de reproducir.",
       "En <b>IPR</b> se listan los contactos donde los dientes se solapan en la posición final y cuánto desgaste haría falta.",
       "En <b>Ataches y rampas</b> agregá ataches o bite ramps al diente elegido, o pedí sugerencias según los movimientos.",
+      "En <b>Alineadores</b> elegí espesor y estilo del borde, mirá la línea de recorte (puntos rojos) y ajustala en general o por diente; después hacé una vista previa o exportá un ZIP con un STL por etapa.",
       "En <b>Pónticos</b> se detectan los dientes ausentes entre dos dientes presentes: agregá un póntico genérico y ajustá su tamaño y posición.",
     ],
     tip: "Con «Ver posición inicial» se dibuja en azul transparente la arcada original para comparar. Todo es orientativo: las decisiones clínicas son tuyas.",

@@ -22,3 +22,8 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] El póntico es genérico y no controla el espacio contra la arcada contraria.
 - [ ] La guía de corticotomía usa raíces estimadas; la cortical depende del registro del CBCT. Sin validar con casos reales.
 - [ ] Sin probar con escaneos/CBCT reales ni en un teléfono real.
+
+## Etapa 5 — Alineadores (ver `ETAPA14.md`)
+- [ ] Cáscara genérica: sin compensación de termoformado ni de contracción de la impresión; falta validar el calce real.
+- [ ] Lento con muchas etapas y archivos grandes (≈10 MB por etapa).
+- [ ] Sin probar con escaneos reales, impreso ni en un teléfono real.

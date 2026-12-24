@@ -344,7 +344,7 @@ async function buildTrayCore(
  * Malla de la superficie «campo = 0» (marching cubes) de un campo escalar sobre una grilla: positivo adentro.
  * Deja una sola malla orientada hacia afuera (la componente más grande), suavizada, con sus estadísticas.
  */
-export function meshFromField(field: Float32Array, dims: [number, number, number], org: Vec3, h: number, t0 = performance.now()): TrayResult | null {
+export function meshFromField(field: Float32Array, dims: [number, number, number], org: Vec3, h: number, t0 = performance.now(), keepFraction = 1): TrayResult | null {
   const [nx, ny, nz] = dims;
   const at = (i: number, j: number, k: number): number => i + nx * (j + ny * k);
   const vertPos: number[] = [];
@@ -388,7 +388,7 @@ export function meshFromField(field: Float32Array, dims: [number, number, number
   if (idxOut.length === 0) return null;
   if (signedVolume(vertPos, idxOut) < 0) for (let t = 0; t < idxOut.length; t += 3) { const x = idxOut[t + 1]; idxOut[t + 1] = idxOut[t + 2]; idxOut[t + 2] = x; }
 
-  const comp = largestComponent(vertPos, idxOut);
+  const comp = largestComponent(vertPos, idxOut, keepFraction);
   vertPos.length = 0;
   idxOut.length = 0;
   for (const v of comp.positions) vertPos.push(v);
@@ -412,8 +412,9 @@ export function meshFromField(field: Float32Array, dims: [number, number, number
   };
 }
 
-/** Deja solo la componente conexa más grande (descarta islas flotantes y burbujas del campo) y compacta los vértices. */
-export function largestComponent(pos: number[], index: number[]): { positions: number[]; index: number[] } {
+/** Deja solo la componente conexa más grande (descarta islas flotantes y burbujas del campo) y compacta los vértices.
+ *  Con `keepFraction` < 1 conserva también las que tengan al menos esa fracción de los triángulos de la mayor (piezas separadas reales). */
+export function largestComponent(pos: number[], index: number[], keepFraction = 1): { positions: number[]; index: number[] } {
   const n = pos.length / 3;
   const parent = new Int32Array(n).map((_, i) => i);
   const find = (a: number): number => {
@@ -431,7 +432,8 @@ export function largestComponent(pos: number[], index: number[]): { positions: n
   const map = new Int32Array(n).fill(-1);
   const outP: number[] = [], outI: number[] = [];
   for (let t = 0; t < index.length; t += 3) {
-    if (find(index[t]) !== best) continue;
+    const r = find(index[t]);
+    if (keepFraction >= 1 ? r !== best : (count.get(r) ?? 0) < keepFraction * bestN) continue;
     for (let k = 0; k < 3; k++) {
       const v = index[t + k];
       if (map[v] < 0) { map[v] = outP.length / 3; outP.push(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]); }

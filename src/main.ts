@@ -702,6 +702,8 @@ function collectReport(): ReportData {
   if (cr.length) data.corticotomy = cr;
   const pr = setup?.ponticReport() ?? [];
   if (pr.length) data.pontics = pr;
+  const alr = setup?.alignerReport() ?? [];
+  if (alr.length) data.aligners = alr;
   const ans = andrews.reportAll();
   if (ans.length) data.andrews = ans;
   if (fus.length) data.followups = fus.map((fu) => ({ arch: fu.arch, scan: fu.scan, info: fu.info, scale: fu.scale, signed: fu.signed, stats: fu.stats, head: ["FDI", "Mes. (mm)", "Vest. (mm)", "Ext. (mm)", "3D (mm)", "Rot. (°)", "Ang. (°)", "Torque (°)", "Calidad"], rows: fu.rows, image: fu.image }));

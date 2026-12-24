@@ -18,16 +18,19 @@ import { clickSlop } from "./chrome";
 /** Desplazamientos (px) alrededor del toque donde se busca una manija del gizmo si justo en el punto no hay ninguna. */
 const TOUCH_PROBES: [number, number][] = [[0, -14], [0, 14], [-14, 0], [14, 0], [-22, -22], [22, -22], [-22, 22], [22, 22]];
 import { bindExport, exportHtml } from "./exportTab";
+import { AlignerTab } from "./alignerTab";
+import type { AlignerSave } from "./alignerTab";
 import { PonticsTab } from "./ponticsTab";
 import type { PonticInput, PonticsSave } from "./ponticsTab";
 import type { ExportDeps } from "./exportTab";
 
-type Tab = "mover" | "etapas" | "ipr" | "ataches" | "pontics" | "exportar";
+type Tab = "mover" | "etapas" | "ipr" | "ataches" | "alineadores" | "pontics" | "exportar";
 const TABS: { id: Tab; label: string }[] = [
   { id: "mover", label: "Mover" },
   { id: "etapas", label: "Etapas" },
   { id: "ipr", label: "IPR" },
   { id: "ataches", label: "Ataches y rampas" },
+  { id: "alineadores", label: "Alineadores" },
   { id: "pontics", label: "Pónticos" },
   { id: "exportar", label: "Exportar" },
 ];
@@ -60,6 +63,7 @@ export interface SetupSave {
   limits: StageLimits;
   rules: SuggestionRules;
   pontics?: PonticsSave;
+  aligners?: AlignerSave;
 }
 
 export class SetupController {
@@ -70,6 +74,7 @@ export class SetupController {
   /** Setups leídos de un caso, a la espera de que se cree la sesión de su arcada. */
   private pending: Partial<Record<Arch, SessionState>> = {};
   private readonly pont: PonticsTab;
+  private readonly aln: AlignerTab;
   arch: Arch = "upper";
   tab: Tab = "mover";
   active = false;
@@ -87,6 +92,7 @@ export class SetupController {
   private suppressClick = false;
 
   constructor(private d: SetupDeps) {
+    this.aln = new AlignerTab({ sessions: this.sessions, status: d.status, save: d.save });
     this.pont = new PonticsTab({ input: (a) => d.ponticInput(a), apply: (a, l) => this.sessions[a]?.setPontics(l), status: d.status, rerender: d.rerender, save: d.save });
     // Que el grupo del setup siga el centrado del caso (el visor recentra al cargar o quitar modelos).
     d.viewer.beforeRender.push(() => {
@@ -183,6 +189,7 @@ export class SetupController {
   invalidate(arch: Arch): void {
     delete this.pending[arch];
     this.pont.reset(arch);
+    this.aln.clearScene();
     const s = this.sessions[arch];
     if (!s) return;
     if (s.hasMoves || s.features.length) this.d.status(`Se reinició el setup de la arcada ${ARCH_NAME[arch].toLowerCase()} porque cambió la segmentación.`);
@@ -199,6 +206,11 @@ export class SetupController {
     return this.pont.report();
   }
 
+  /** Alineadores configurados y exportados, para el informe. */
+  alignerReport(): { arch: string; opt: string; rows: string[][] }[] {
+    return this.aln.report();
+  }
+
   /** Estado para guardar en el caso (incluye setups que todavía no se abrieron). */
   exportState(): SetupSave {
     const arches: Partial<Record<Arch, SessionState>> = { ...this.pending };
@@ -206,12 +218,13 @@ export class SetupController {
       const s = this.sessions[a];
       if (s) arches[a] = s.exportState();
     }
-    return { arches, limits: { ...this.limits }, rules: { ...this.rules }, pontics: this.pont.exportState() };
+    return { arches, limits: { ...this.limits }, rules: { ...this.rules }, pontics: this.pont.exportState(), aligners: this.aln.exportState() };
   }
 
   /** Restaura un estado guardado. Se llama después de restaurar las segmentaciones. */
   importState(save: SetupSave | undefined): void {
     this.pont.importState(save?.pontics);
+    this.aln.importState(save?.aligners);
     if (!save) return;
     Object.assign(this.limits, save.limits ?? {});
     Object.assign(this.rules, save.rules ?? {});
@@ -358,6 +371,7 @@ export class SetupController {
     }
     if (!this.sessions[this.arch]) this.arch = have[0];
     const s = this.cur!;
+    if (this.tab !== "alineadores") this.aln.clearScene();
     if (this.tab === "mover") s.setStage(s.total);
     this.updateGizmos();
     const sel = s.selected;
@@ -399,6 +413,8 @@ export class SetupController {
         return `<div id="st-ipr"></div>`;
       case "ataches":
         return this.atachesHtml(s);
+      case "alineadores":
+        return this.aln.html(this.arch);
       case "pontics":
         return this.pont.html(this.arch);
       case "exportar":
@@ -416,6 +432,8 @@ export class SetupController {
         return this.bindIpr(s);
       case "ataches":
         return this.bindAtaches(s);
+      case "alineadores":
+        return this.aln.bind(this.d.host, this.arch, this.d.rerender);
       case "pontics":
         return this.pont.bind(this.d.host, this.arch);
       case "exportar":

@@ -44,6 +44,7 @@ export interface ReportData {
   corticotomy?: { arch: string; opt: string; head: string[]; rows: string[][]; warnings: string[]; triangles: number | null }[];
   /** Pónticos agregados en el Setup. */
   pontics?: { arch: string; rows: string[][] }[];
+  aligners?: { arch: string; opt: string; rows: string[][] }[];
   /** Plano de Andrews y ejes dentarios, una entrada por arcada analizada. */
   andrews?: { arch: string; occlusal: string; summary: string; head: string[]; rows: string[][] }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
@@ -283,6 +284,12 @@ export function buildCaseReport(d: ReportData): Uint8Array {
     L.heading(`Pónticos — ${p.arch}`);
     L.table([{ t: "Diente ausente", w: 1.2 }, { t: "Ancho (mm)", w: 1, right: true }, { t: "Profundidad (mm)", w: 1.2, right: true }, { t: "Alto (mm)", w: 1, right: true }], p.rows);
     L.para("Pónticos genéricos, orientativos: se ajustan a mano en el Setup.", { size: 8, color: GRAY });
+  }
+  for (const al of d.aligners ?? []) {
+    L.heading(`Alineadores — ${al.arch}`);
+    L.para(`Parámetros: ${al.opt}.`, { size: 8.5 });
+    if (al.rows.length) L.table([{ t: "Diente", w: 1 }, { t: "Ajuste propio del recorte (mm)", w: 2, right: true }], al.rows);
+    L.para("Cáscara genérica, sin compensación de termoformado ni de contracción de impresión. Orientativo.", { size: 8, color: GRAY });
   }
   for (const c of d.corticotomy ?? []) {
     L.heading(`Guía de corticotomía — ${c.arch}`);

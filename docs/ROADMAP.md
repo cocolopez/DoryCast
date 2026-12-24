@@ -18,6 +18,7 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 11 | Guía quirúrgica para microtornillos (plan de 8 etapas, etapa 2) | ✅ primera versión (ver `ETAPA11.md`) |
 | 12 | Flujo guiado, Andrews y ejes dentarios (plan de 8 etapas, etapa 3) | ✅ primera versión (ver `ETAPA12.md`) |
 | 13 | Pónticos y guía de corticotomía (plan de 8 etapas, etapa 4) | ✅ primera versión (ver `ETAPA13.md`) |
+| 14 | Exportación de alineadores (plan de 8 etapas, etapa 5) | ✅ primera versión (ver `ETAPA14.md`) |
 
 ## Mapa del pedido original
 
