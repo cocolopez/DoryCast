@@ -119,6 +119,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
       "Para <b>superponer</b> el CBCT a los modelos, marcá 3 o más pares de puntos (primero en el modelo, después el mismo punto en el CBCT) y tocá «Calcular». Después podés afinar con ICP o con los deslizadores.",
       "Para un <b>microtornillo</b>, elegí la medida, tocá «Colocar» y hacé clic en la entrada sobre el hueso. Ajustá la inclinación y mirá el recorrido en los cortes del eje.",
       "«Analizar recorrido» mide la cortical, la densidad y avisa si hay aire o una zona muy densa (posible raíz) cerca.",
+      "En <b>Cortes especiales</b> elegí panorámico o rotativo: marcá los puntos en el corte axial, regulá el espesor (y el giro en el rotativo) y usá «Pantalla completa y medir» o «Guardar PNG».",
       "En <b>Guía de corticotomía</b> elegí los espacios entre dientes donde irá el corte vertical: se muestran las líneas en rojo y se arma una guía con una ranura en cada uno (avisa si queda cerca de una raíz).",
     ],
     tip: "Es una ayuda para planificar: los HU del CBCT no están calibrados. Confirmá siempre en los cortes.",

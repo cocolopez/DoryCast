@@ -584,3 +584,10 @@ body.android .sv-hint { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0
 .an-tab tr.an-sel td { background: rgba(254, 198, 5, .25); }
 .an-tab th:nth-child(3), .an-tab td:nth-child(3) { text-align: left; }
 .an-tab th:last-child, .an-tab td:last-child { text-align: right; }
+
+/* Cortes especiales del CBCT (pantalla completa con regla) */
+.sp-full { position: fixed; inset: 0; z-index: 1000; background: #05080f; color: #e8eefc; display: flex; flex-direction: column; font-size: 13px; }
+.sp-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.sp-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.sp-stage canvas { max-width: 100%; max-height: 100%; cursor: crosshair; touch-action: none; }
+body.android #sp-ax { touch-action: none; }

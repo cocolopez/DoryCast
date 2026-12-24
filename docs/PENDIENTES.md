@@ -27,3 +27,9 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] Cáscara genérica: sin compensación de termoformado ni de contracción de la impresión; falta validar el calce real.
 - [ ] Lento con muchas etapas y archivos grandes (≈10 MB por etapa).
 - [ ] Sin probar con escaneos reales, impreso ni en un teléfono real.
+
+## Etapa 6 — Cortes panorámico y rotativo (ver `ETAPA15.md`)
+- [ ] Promedio del espesor sobre una curva, no una panorámica calibrada de un equipo real.
+- [ ] El rotativo gira solo alrededor de un eje vertical (el de los cortes del volumen).
+- [ ] «Usar la arcada» necesita el registro CBCT–modelos.
+- [ ] Sin probar con CBCT reales ni en un teléfono real.

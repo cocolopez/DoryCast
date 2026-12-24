@@ -13,6 +13,7 @@ import { fitRigid, icp, rmsError } from "../cbct/registration";
 import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
 } from "../cbct/screws";
+import { upAxis } from "../cbct/special";
 import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage, planeGeometry, sampleHU } from "../cbct/volume";
 import { ScrewGuideSection } from "./screwGuidePanel";
 import type { ScrewGuideReport, ScrewGuideState } from "./screwGuidePanel";
@@ -20,6 +21,8 @@ import type { IdbArch } from "../idb/placement";
 import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
+import { SpecialCutsSection } from "./specialCuts";
+import type { SpecialReport, SpecialState } from "./specialCuts";
 import { CorticotomySection } from "./corticotomyPanel";
 import type { CortReport, CortState } from "./corticotomyPanel";
 import { clickSlop, isAndroid } from "./chrome";
@@ -58,6 +61,7 @@ export interface CbctState {
   roots?: { show: boolean; refine: boolean };
   guide?: ScrewGuideState;
   cort?: CortState;
+  special?: SpecialState;
 }
 
 const fmt = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
@@ -111,6 +115,7 @@ export class CbctController {
   private readonly ray = new Raycaster();
   private readonly guide: ScrewGuideSection;
   private readonly cort: CorticotomySection;
+  private readonly special: SpecialCutsSection;
 
   constructor(private d: CbctDeps) {
     this.guide = new ScrewGuideSection({
@@ -143,6 +148,14 @@ export class CbctController {
         const v = new Vector3();
         return { sample: (p: V3) => { v.set(p[0], p[1], p[2]).applyMatrix4(inv); return sampleHU(vol, [v.x, v.y, v.z]); }, bone: this.th.bone, cortical: this.th.cortical };
       },
+      save: d.save,
+    });
+    this.special = new SpecialCutsSection({
+      vol: () => this.vol,
+      win: () => this.win,
+      status: d.status,
+      rerender: d.rerender,
+      archCurve: () => this.archCurve(),
       save: d.save,
     });
     this.reg.matrixAutoUpdate = false;
@@ -189,13 +202,14 @@ export class CbctController {
     this.markers.clear();
     this.guide.reset();
     this.cort.reset();
+    this.special.reset();
   }
 
   // ---------- estado del caso ----------
 
   exportState(): CbctState | undefined {
-    if (!this.vol && this.screws.length === 0 && !this.cort.exportState()) return undefined;
-    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine }, guide: this.guide.exportState(), cort: this.cort.exportState() };
+    if (!this.vol && this.screws.length === 0 && !this.cort.exportState() && !this.special.exportState()) return undefined;
+    return { base: this.base.toArray(), delta: { ...this.delta }, screws: this.screws.map((s) => ({ ...s })), nextId: this.nextId, volume: this.volName || undefined, thresholds: { ...this.th }, roots: { show: this.rootShow, refine: this.rootRefine }, guide: this.guide.exportState(), cort: this.cort.exportState(), special: this.special.exportState() };
   }
 
   importState(s: CbctState | undefined): void {
@@ -206,6 +220,7 @@ export class CbctController {
     this.analysis = null;
     this.guide.importState(undefined);
     this.cort.importState(undefined);
+    this.special.importState(undefined);
     if (!s) return;
     this.base.fromArray(s.base);
     this.delta = { ...ZERO, ...s.delta };
@@ -216,6 +231,7 @@ export class CbctController {
     this.rootRefine = !!s.roots?.refine;
     this.guide.importState(s.guide);
     this.cort.importState(s.cort);
+    this.special.importState(s.special);
     this.applyReg();
     for (const sc of this.screws) this.addScrewMesh(sc);
     this.anchor.visible = this.show3d && this.screws.length > 0;
@@ -759,12 +775,14 @@ export class CbctController {
         <label class="chk"><input type="checkbox" id="cb-rref" ${this.rootRefine ? "checked" : ""}/> Afinar con el CBCT (experimental)</label></div>
       <p class="sub">Ámbar: raíz típica según el diente. Verde: dirección y largo ajustados al CBCT. Siempre confirmalo en los cortes.</p>
       ${this.screwsHtml(sel)}
+      ${this.special.html()}
       ${this.guide.html()}
       ${this.cort.html()}
       <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. DoryCast no tiene respaldo médico.</p>`;
     this.bindLoad();
     bindGuide(host, "cbct", this.d.rerender);
     this.bindMain();
+    this.special.bind(host);
     this.guide.bind(host);
     this.cort.bind(host);
     this.drawAll();
@@ -1007,6 +1025,36 @@ export class CbctController {
   }
 
   /** Guías quirúrgicas generadas, para el informe. */
+  specialReport(): SpecialReport[] {
+    return this.special.reportData();
+  }
+
+  /** Curva de la arcada en mm del paciente (centros de los dientes de la arcada con más dientes), o null. */
+  private archCurve(): V3[] | null {
+    if (!this.vol) return null;
+    const inv = this.regMatrix().clone().invert();
+    let best: V3[] = [];
+    for (const { arch, data } of this.d.guideArchs()) {
+      const pts: V3[] = [];
+      for (const fdi of this.d.orderOf(arch)) {
+        const f = data.frames.get(fdi);
+        if (!f) continue;
+        const c = f.pivot;
+        const v = new Vector3(c[0], c[1], c[2]).applyMatrix4(inv);
+        pts.push([v.x, v.y, v.z]);
+      }
+      if (pts.length > best.length) best = pts;
+    }
+    if (best.length < 2) return null;
+    // plano horizontal del volumen: todos los puntos a la altura media sobre «arriba»
+    const up = upAxis(this.vol);
+    const h = best.reduce((s, p) => s + p[0] * up[0] + p[1] * up[1] + p[2] * up[2], 0) / best.length;
+    return best.map((p) => {
+      const d = h - (p[0] * up[0] + p[1] * up[1] + p[2] * up[2]);
+      return [p[0] + up[0] * d, p[1] + up[1] * d, p[2] + up[2] * d] as V3;
+    });
+  }
+
   corticotomyReport(): CortReport[] {
     return this.cort.reportData();
   }

@@ -45,6 +45,7 @@ export interface ReportData {
   /** Pónticos agregados en el Setup. */
   pontics?: { arch: string; rows: string[][] }[];
   aligners?: { arch: string; opt: string; rows: string[][] }[];
+  special?: { label: string; opt: string; image: { jpeg: Uint8Array; w: number; h: number } }[];
   /** Plano de Andrews y ejes dentarios, una entrada por arcada analizada. */
   andrews?: { arch: string; occlusal: string; summary: string; head: string[]; rows: string[][] }[];
   screenshot?: { jpeg: Uint8Array; w: number; h: number };
@@ -284,6 +285,15 @@ export function buildCaseReport(d: ReportData): Uint8Array {
     L.heading(`Pónticos — ${p.arch}`);
     L.table([{ t: "Diente ausente", w: 1.2 }, { t: "Ancho (mm)", w: 1, right: true }, { t: "Profundidad (mm)", w: 1.2, right: true }, { t: "Alto (mm)", w: 1, right: true }], p.rows);
     L.para("Pónticos genéricos, orientativos: se ajustan a mano en el Setup.", { size: 8, color: GRAY });
+  }
+  for (const sp of d.special ?? []) {
+    L.heading(`CBCT — ${sp.label}`);
+    L.para(`Parámetros: ${sp.opt}.`, { size: 8.5 });
+    const w = A4[0] - 2 * M, h = Math.min(200, (w * sp.image.h) / sp.image.w), ww = (h * sp.image.w) / sp.image.h;
+    L.need(h + 12);
+    L.page.image(sp.image.jpeg, sp.image.w, sp.image.h, M + (w - ww) / 2, L.y, ww, h);
+    L.y += h + 4;
+    L.para("Promedio del espesor indicado; orientativo, no es una panorámica calibrada.", { size: 8, color: GRAY });
   }
   for (const al of d.aligners ?? []) {
     L.heading(`Alineadores — ${al.arch}`);

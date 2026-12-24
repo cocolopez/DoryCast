@@ -700,6 +700,8 @@ function collectReport(): ReportData {
   const fus = followup.reportAll();
   const cr = cbct.corticotomyReport();
   if (cr.length) data.corticotomy = cr;
+  const spr = cbct.specialReport();
+  if (spr.length) data.special = spr;
   const pr = setup?.ponticReport() ?? [];
   if (pr.length) data.pontics = pr;
   const alr = setup?.alignerReport() ?? [];

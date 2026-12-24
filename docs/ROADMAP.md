@@ -19,6 +19,7 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 12 | Flujo guiado, Andrews y ejes dentarios (plan de 8 etapas, etapa 3) | ✅ primera versión (ver `ETAPA12.md`) |
 | 13 | Pónticos y guía de corticotomía (plan de 8 etapas, etapa 4) | ✅ primera versión (ver `ETAPA13.md`) |
 | 14 | Exportación de alineadores (plan de 8 etapas, etapa 5) | ✅ primera versión (ver `ETAPA14.md`) |
+| 15 | Cortes panorámico y rotativo del CBCT (plan de 8 etapas, etapa 6) | ✅ primera versión (ver `ETAPA15.md`) |
 
 ## Mapa del pedido original
 
