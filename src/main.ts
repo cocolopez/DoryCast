@@ -29,6 +29,7 @@ import {
 import { archForm, midpoint, speeDepth } from "./analysis/arch";
 import { overjetOverbite } from "./analysis/occlusion";
 import { runSegmentation } from "./analysis/segService";
+import { snapResult, snapSeeds } from "./analysis/snapLasso";
 import { autoSeeds, doubtfulTeeth } from "./analysis/autoSeeds";
 import type { Doubt } from "./analysis/autoSeeds";
 import { archLength, measureTeeth } from "./analysis/toothMetrics";
@@ -111,7 +112,7 @@ const state = {
   /** Dientes dudosos de la última segmentación automática (no se guardan en el caso). */
   segDoubt: { upper: [], lower: [] } as Record<Arch, Doubt[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
-  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" },
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo", snap: true },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -1548,17 +1549,37 @@ function applyBrushMode(arch: Arch): void {
   }
 }
 
-/** Pinta con el diente elegido todo lo que quedó dentro del lazo (un solo paso en el historial para deshacer). */
-function paintLasso(arch: Arch, vertices: number[]): void {
+/**
+ * Pinta con el diente elegido lo que quedó dentro del lazo (un solo paso en el historial para deshacer).
+ * Con «Ajustar al diente completo» (lazo inteligente) primero completa la zona hasta los surcos del diente.
+ */
+async function paintLasso(arch: Arch, vertices: number[]): Promise<void> {
   const s = state.seg[arch];
   if (!s) return;
+  let toPaint = vertices;
+  let snapped = false;
+  const tooth = state.brush.tooth;
+  if (state.brush.snap && tooth > 0 && vertices.length > 0) {
+    const arrays = geometryArrays(arch);
+    const seeds = arrays ? snapSeeds(s.positions, s.labels, vertices, tooth) : null;
+    if (arrays && seeds) {
+      try {
+        status("Ajustando al diente…");
+        const res = await runSegmentation({ positions: arrays.positions, index: arrays.index, seeds, occlusal: occlusalDir(arch) });
+        toPaint = snapResult(res.labels, s.labels, vertices, tooth);
+        snapped = true;
+      } catch {
+        toPaint = vertices; // si falla el ajuste, se pinta solo lo encerrado
+      }
+    }
+  }
   const backup = s.labels.slice();
-  const changed = paintVertices(s.labels, vertices, state.brush.tooth);
+  const changed = paintVertices(s.labels, toPaint, tooth);
   if (changed.length === 0) {
     status(vertices.length === 0 ? "El lazo no encerró nada visible del modelo." : "Todo lo encerrado ya tenía esa etiqueta.");
     return;
   }
-  const c = labelColor(arch, state.brush.tooth);
+  const c = labelColor(arch, tooth);
   for (const v of changed) {
     s.colors[3 * v] = c.r;
     s.colors[3 * v + 1] = c.g;
@@ -1567,7 +1588,7 @@ function paintLasso(arch: Arch, vertices: number[]): void {
   viewer.refreshColors(arch);
   s.history.push(backup);
   refreshMetrics(arch);
-  status(`Lazo: ${changed.length} puntos pintados (${state.brush.tooth === 0 ? "encía" : "diente " + state.brush.tooth}). Ctrl+Z deshace.`);
+  status(`Lazo${snapped ? " (ajustado al diente)" : ""}: ${changed.length} puntos pintados (${tooth === 0 ? "encía" : "diente " + tooth}). Ctrl+Z deshace.`);
   if (state.tool === "segmentar") renderPanel();
 }
 
@@ -1628,6 +1649,7 @@ function brushHtml(arch: Arch): string {
       b.mode === "pincel"
         ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>`
         : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
+           <label class="row" style="margin:6px 0;gap:8px"><input type="checkbox" id="lasso-snap" ${b.snap ? "checked" : ""}/><span class="grow">Ajustar al diente completo <span class="sub">(marcá solo una parte y se completa hasta los surcos)</span></span></label>
            <div class="row" style="margin:6px 0">
              <button class="btn primary" id="lasso-go" disabled title="Cerrar el lazo y pintar (Enter)">Pintar lo marcado</button>
              <button class="btn" id="lasso-back" disabled title="Quitar el último punto (Retroceso)">Quitar punto</button>
@@ -1660,6 +1682,7 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
     $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
     viewer.setBrushRadius(state.brush.radius);
   });
+  panel.querySelector<HTMLInputElement>("#lasso-snap")?.addEventListener("change", (e) => (state.brush.snap = (e.target as HTMLInputElement).checked));
   panel.querySelector("#lasso-go")?.addEventListener("click", () => viewer.lassoClose());
   panel.querySelector("#lasso-back")?.addEventListener("click", () => viewer.lassoUndoPoint());
   panel.querySelector("#lasso-cancel")?.addEventListener("click", () => viewer.lassoCancel());
