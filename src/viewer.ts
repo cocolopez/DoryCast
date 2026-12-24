@@ -457,6 +457,12 @@ export class Viewer {
     return [v.x, v.y, v.z];
   }
 
+  /** Dirección de la escena (Z arriba, el paciente mira hacia −Y) expresada en coordenadas del modelo. */
+  dirInModelSpace(x: number, y: number, z: number): Vec3 {
+    const v = new Vector3(x, y, z).applyQuaternion(this.group.quaternion.clone().invert());
+    return [v.x, v.y, v.z];
+  }
+
   setView(view: ViewName): void {
     const dirs: Record<ViewName, [number, number, number]> = {
       frontal: [0, -1, 0.12],

@@ -206,6 +206,11 @@ export class SetupController {
     return this.pont.report();
   }
 
+  /** Cantidad de etapas del setup (la mayor de las dos arcadas). */
+  maxStages(): number {
+    return Math.max(0, ...(["upper", "lower"] as Arch[]).map((a) => this.sessions[a]?.total ?? 0));
+  }
+
   /** Alineadores configurados y exportados, para el informe. */
   alignerReport(): { arch: string; opt: string; rows: string[][] }[] {
     return this.aln.report();

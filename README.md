@@ -131,6 +131,8 @@ guardado en *Descargas/DoryCast*) vive bajo `body.android` / `isAndroid()` y **n
 | Pónticos y guía de corticotomía | ✅ Etapa 13 (primera versión, ver `docs/ETAPA13.md`) |
 | Exportación de alineadores (recorte editable, ZIP por etapa) | ✅ Etapa 14 (primera versión, ver `docs/ETAPA14.md`) |
 | Cortes panorámico y rotativo del CBCT | ✅ Etapa 15 (primera versión, ver `docs/ETAPA15.md`) |
+| Segmentación automática de dientes | ✅ Etapa 16 (primera versión, ver `docs/ETAPA16.md`) |
+| Línea de tiempo del caso (citas, calendario, .ics) | ✅ Etapa 17 (ver `docs/ETAPA17.md`) |
 | Pantalla de configuración inicial (tema y tipo de barra), burbuja como disposición predeterminada | ✅ |
 | Segmentación manual con pincel o **lazo** (varios puntos o a mano alzada; pinta lo de adentro) | ✅ |
 | **Cubo de vistas** (como Fusion 360): caras, aristas y esquinas clicables, flechas de giro y casita | ✅ |
@@ -142,7 +144,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (348 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (361 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 
@@ -177,7 +179,7 @@ Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`doc
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Etapas planificadas |
 | [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) | Cómo está organizado el código |
 | [`docs/ANDROID.md`](docs/ANDROID.md) | Versión Android: diferencias, uso táctil, guardado de archivos |
-| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA15.md`](docs/ETAPA15.md) | Detalle de cada etapa |
+| [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA17.md`](docs/ETAPA17.md) | Detalle de cada etapa |
 | [`docs/PRUEBAS_REALES.md`](docs/PRUEBAS_REALES.md) | Lista para probar con casos reales |
 
 ## Aviso

@@ -45,6 +45,7 @@ export interface ReportData {
   /** Pónticos agregados en el Setup. */
   pontics?: { arch: string; rows: string[][] }[];
   aligners?: { arch: string; opt: string; rows: string[][] }[];
+  timeline?: { summary: string; rows: string[][] };
   special?: { label: string; opt: string; image: { jpeg: Uint8Array; w: number; h: number } }[];
   /** Plano de Andrews y ejes dentarios, una entrada por arcada analizada. */
   andrews?: { arch: string; occlusal: string; summary: string; head: string[]; rows: string[][] }[];
@@ -285,6 +286,11 @@ export function buildCaseReport(d: ReportData): Uint8Array {
     L.heading(`Pónticos — ${p.arch}`);
     L.table([{ t: "Diente ausente", w: 1.2 }, { t: "Ancho (mm)", w: 1, right: true }, { t: "Profundidad (mm)", w: 1.2, right: true }, { t: "Alto (mm)", w: 1, right: true }], p.rows);
     L.para("Pónticos genéricos, orientativos: se ajustan a mano en el Setup.", { size: 8, color: GRAY });
+  }
+  if (d.timeline) {
+    L.heading("Línea de tiempo del caso");
+    L.para(d.timeline.summary + ".", { size: 8.5 });
+    L.table([{ t: "Fecha", w: 1.2 }, { t: "Tipo", w: 2.2 }, { t: "Etapa", w: 0.8, right: true }, { t: "Nota", w: 3 }, { t: "Estado", w: 1.2 }], d.timeline.rows);
   }
   for (const sp of d.special ?? []) {
     L.heading(`CBCT — ${sp.label}`);

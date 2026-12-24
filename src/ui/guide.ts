@@ -25,6 +25,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
   segmentar: {
     steps: [
       "Elegí la arcada y destildá los dientes que el paciente no tiene.",
+      "Lo más rápido: tocá <b>Segmentar automáticamente</b>; DoryCast busca solo los dientes y marca los que conviene revisar. Si falla o querés hacerlo a mano, seguí con los pasos de abajo.",
       "Tocá <b>Marcar y segmentar</b>. La otra arcada se oculta y la cámara pasa a vista oclusal (desde arriba o desde abajo).",
       "Hacé un clic en el centro de cada diente, en el orden que indica la barra de arriba (de derecha a izquierda del paciente).",
       "Después hacé 4 clics sobre la encía, bien lejos de los dientes: adelante, atrás y a cada lado.",
@@ -104,6 +105,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
   },
   seguimiento: {
     steps: [
+      "Arriba está la <b>línea de tiempo del caso</b>: cargá las citas con fecha, marcá las hechas y, si querés, armá el calendario de cambios de alineador y guardalo como .ics para tu calendario.",
       "Elegí la arcada y abrí el <b>escaneo posterior</b> (de otra fecha, la misma arcada).",
       "<b>Alinealo</b> con el inicial: marcá 3 o más pares de puntos (primero en el inicial, después el mismo punto en el posterior) y tocá «Por puntos».",
       "Afinalo con <b>Paladar automático</b> o con un lazo sobre una zona que no se mueve (paladar, rugas) y tocá «Por zona estable». «Afinar (ICP)» usa toda la arcada.",

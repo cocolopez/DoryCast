@@ -29,6 +29,8 @@ import {
 import { archForm, midpoint, speeDepth } from "./analysis/arch";
 import { overjetOverbite } from "./analysis/occlusion";
 import { runSegmentation } from "./analysis/segService";
+import { autoSeeds, doubtfulTeeth } from "./analysis/autoSeeds";
+import type { Doubt } from "./analysis/autoSeeds";
 import { archLength, measureTeeth } from "./analysis/toothMetrics";
 import type { ToothMetric } from "./analysis/toothMetrics";
 import { polylineLength } from "./analysis/vec";
@@ -61,6 +63,7 @@ import type { RootInput } from "./cbct/roots";
 import { makeIdbArch } from "./idb/placement";
 import type { IdbArch } from "./idb/placement";
 import { FollowupController } from "./ui/followupPanel";
+import { TimelineController } from "./ui/timelinePanel";
 import { AndrewsController } from "./ui/andrewsPanel";
 import { FlowController } from "./ui/flowPanel";
 import type { AndrewsInput } from "./ui/andrewsPanel";
@@ -105,6 +108,8 @@ const state = {
   segArch: "upper" as Arch,
   // Por defecto, de primer molar a primer molar (los 12 dientes del análisis de Bolton).
   segTeeth: { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] } as Record<Arch, number[]>,
+  /** Dientes dudosos de la última segmentación automática (no se guardan en el caso). */
+  segDoubt: { upper: [], lower: [] } as Record<Arch, Doubt[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
   brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" },
   models: {} as Partial<Record<Arch, ModelInfo>>,
@@ -405,8 +410,20 @@ const cbct = new CbctController({
   save: saveFile,
 });
 
+const tlHost = document.createElement("div");
+const fuHost = document.createElement("div");
+hosts.seguimiento.append(tlHost, fuHost);
+const timeline = new TimelineController({
+  host: tlHost,
+  status,
+  rerender: renderPanel,
+  stages: () => setup?.maxStages() ?? 0,
+  caseName: () => "",
+  save: saveFile,
+});
+
 const followup = new FollowupController({
-  host: hosts.seguimiento,
+  host: fuHost,
   viewer,
   status,
   rerender: renderPanel,
@@ -697,6 +714,8 @@ function collectReport(): ReportData {
   const gr = cbct.guideReport();
   if (gr.length) data.screwGuides = gr;
   if (sc.length) data.screws = sc.map((s) => ({ ...s, analysis: s.analysis ? { ...s.analysis, rootNear: s.rootNear } : undefined }));
+  const tl = timeline.reportData();
+  if (tl) data.timeline = tl;
   const fus = followup.reportAll();
   const cr = cbct.corticotomyReport();
   if (cr.length) data.corticotomy = cr;
@@ -862,6 +881,7 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     idb.reset();
     cbct.reset();
     followup.reset();
+    timeline.reset();
     delete state.seg[arch];
     setup?.invalidate(arch);
     andrews?.invalidate(arch);
@@ -934,6 +954,7 @@ interface CaseData {
   followup?: ReturnType<FollowupController["exportState"]>;
   andrews?: ReturnType<AndrewsController["exportState"]>;
   flow?: ReturnType<FlowController["exportState"]>;
+  timeline?: ReturnType<TimelineController["exportState"]>;
   idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
@@ -957,6 +978,7 @@ async function saveCase(): Promise<void> {
       followup: followup.exportState(),
       andrews: andrews.exportState(),
       flow: flow.exportState(),
+      timeline: timeline.exportState(),
       idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
@@ -1026,6 +1048,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   idb.importState(data.idb);
   cbct.importState(data.cbct);
   followup.importState(data.followup, (k) => blobs[k]);
+  timeline.importState(data.timeline);
   andrews.importState(data.andrews);
   flow.importState(data.flow);
   applyVisibility();
@@ -1164,6 +1187,7 @@ function renderPanel(): void {
       idb.render();
       break;
     case "seguimiento":
+      timeline.render();
       followup.render();
       break;
     case "cbct":
@@ -1286,7 +1310,37 @@ function startSegmentation(arch: Arch): void {
   });
 }
 
-async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Promise<void> {
+/** Segmentación automática: las semillas se calculan solas y se corre la segmentación de siempre. */
+async function autoSegmentation(arch: Arch): Promise<void> {
+  const teeth = state.segTeeth[arch];
+  if (!viewer.has(arch)) {
+    status(`Primero abra la arcada ${arch === "upper" ? "superior" : "inferior"}.`);
+    return;
+  }
+  if (teeth.length === 0) {
+    status("Marque al menos un diente presente.");
+    return;
+  }
+  const arrays = geometryArrays(arch);
+  if (!arrays) return;
+  try {
+    status("Buscando dientes…");
+    await new Promise((r) => setTimeout(r, 30));
+    const seeds = autoSeeds({
+      positions: arrays.positions,
+      occlusal: occlusalDir(arch),
+      rightHint: viewer.dirInModelSpace(-1, 0, 0), // la derecha del paciente queda a −X de la escena
+      all: orderOf(arch),
+      present: teeth,
+    });
+    await applySegmentation(arch, teeth, [...seeds.teeth, ...seeds.gum], true);
+  } catch (err) {
+    status(`No se pudo segmentar automáticamente: ${(err as Error).message}. Probá con «Marcar y segmentar».`);
+    if (state.tool === "segmentar") renderPanel();
+  }
+}
+
+async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[], auto = false): Promise<void> {
   const arrays = geometryArrays(arch);
   if (!arrays) return;
   const { positions, index } = arrays;
@@ -1302,10 +1356,14 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[]): Prom
     const seg = installSegmentation(arch, res.labels, res.spacing, occlusal)!;
     const found = new Set(seg.metrics.map((m) => m.fdi));
     const missing = teeth.filter((t) => !found.has(t));
+    state.segDoubt[arch] = auto ? doubtfulTeeth(seg.metrics) : [];
+    const doubt = state.segDoubt[arch];
     status(
       missing.length
         ? `Segmentados ${seg.metrics.length} dientes. No se encontraron: ${missing.join(", ")}.`
-        : `Segmentados ${seg.metrics.length} dientes. Anchos cargados en Bolton.`,
+        : auto
+          ? `Listo: ${seg.metrics.length} dientes${doubt.length ? `; revisá los marcados (${doubt.map((d) => d.fdi).join(", ")})` : ""}. Anchos cargados en Bolton.`
+          : `Segmentados ${seg.metrics.length} dientes. Anchos cargados en Bolton.`,
     );
   } catch (err) {
     status(`No se pudo segmentar: ${(err as Error).message}`);
@@ -1400,6 +1458,7 @@ function clearSegmentation(arch: Arch): void {
   viewer.setVertexColors(arch, null);
   viewer.clearToothLabels(arch);
   delete state.seg[arch];
+  state.segDoubt[arch] = [];
   setup?.invalidate(arch);
   andrews?.invalidate(arch);
 }
@@ -1623,17 +1682,18 @@ function panelSegmentar(): void {
       <select id="seg-arch"><option value="upper" ${arch === "upper" ? "selected" : ""}>Superior</option><option value="lower" ${arch === "lower" ? "selected" : ""}>Inferior</option></select></div>
     <h3>Dientes presentes</h3>
     <div class="teeth7">${order.map((t) => `<label class="chk"><input type="checkbox" data-seg-tooth="${t}" ${sel.has(t) ? "checked" : ""}/>${t}</label>`).join("")}</div>
-    <div class="row" style="margin-top:14px"><button class="btn primary" id="seg-go">Marcar y segmentar</button></div>
+    <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn primary" id="seg-auto">Segmentar automáticamente</button><button class="btn" id="seg-go">Marcar y segmentar</button></div>
     ${
       seg
         ? `<h3>Resultado</h3>
            <div class="widths">${seg.metrics.map((m) => `<div class="row"><span class="grow">${m.fdi}</span><b>${mm(m.width, 1)}</b></div>`).join("")}</div>
+           ${state.segDoubt[arch].length ? `<p class="sub" id="seg-doubt"><b>Revisá cada diente:</b> ${state.segDoubt[arch].map((d) => `${d.fdi} (${d.reason})`).join(", ")}.</p>` : ""}
            <p class="sub">Los anchos ya están cargados en Bolton.</p>
            <div class="row"><button class="btn small danger" id="seg-clear">Quitar segmentación</button></div>
            ${brushHtml(arch)}`
         : ""
     }
-    <p class="note">Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. El ancho es una estimación: podés corregirlo a mano en Bolton. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
+    <p class="note">Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. La segmentación automática es orientativa: revisá cada diente y retocá con el pincel. El ancho es una estimación: podés corregirlo a mano en Bolton. DoryCast no tiene respaldo médico. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
   bindGuide(panel, "segmentar", renderPanel);
   $("#seg-arch", panel).addEventListener("change", () => {
     state.segArch = $<HTMLSelectElement>("#seg-arch", panel).value as Arch;
@@ -1646,6 +1706,7 @@ function panelSegmentar(): void {
     }),
   );
   $("#seg-go", panel).addEventListener("click", () => startSegmentation(arch));
+  $("#seg-auto", panel).addEventListener("click", () => void autoSegmentation(arch));
   panel.querySelector("#seg-clear")?.addEventListener("click", () => {
     clearSegmentation(arch);
     renderPanel();

@@ -591,3 +591,15 @@ body.android .sv-hint { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0
 .sp-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .sp-stage canvas { max-width: 100%; max-height: 100%; cursor: crosshair; touch-action: none; }
 body.android #sp-ax { touch-action: none; }
+
+/* Línea de tiempo del caso (panel Seguimiento) */
+.tl-list { margin: 6px 0 10px; border-left: 2px solid var(--line, #d5dbe8); padding-left: 12px; }
+.tl-item { position: relative; padding: 6px 0 8px; }
+.tl-dot { position: absolute; left: -19px; top: 11px; width: 10px; height: 10px; border-radius: 50%; background: #B0B0B0; }
+.tl-next .tl-dot { background: #0561FD; box-shadow: 0 0 0 3px rgba(5, 97, 253, .2); }
+.tl-late .tl-dot { background: #FEC605; }
+.tl-done .tl-dot { background: #2e9d5b; }
+.tl-done .tl-body { opacity: .65; }
+.tl-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.tl-over { color: #b36b00; }
+.tl-form { margin-top: 8px; }

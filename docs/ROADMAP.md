@@ -20,6 +20,8 @@ sola y documentada en el zip. Cada función del pedido está asignada a una etap
 | 13 | Pónticos y guía de corticotomía (plan de 8 etapas, etapa 4) | ✅ primera versión (ver `ETAPA13.md`) |
 | 14 | Exportación de alineadores (plan de 8 etapas, etapa 5) | ✅ primera versión (ver `ETAPA14.md`) |
 | 15 | Cortes panorámico y rotativo del CBCT (plan de 8 etapas, etapa 6) | ✅ primera versión (ver `ETAPA15.md`) |
+| 16 | Segmentación automática de dientes (plan de 8 etapas, etapa 7) | ✅ primera versión (ver `ETAPA16.md`) |
+| 17 | Línea de tiempo del caso (plan de 8 etapas, etapa 8) | ✅ (ver `ETAPA17.md`) |
 
 ## Mapa del pedido original
 

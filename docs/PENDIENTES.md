@@ -33,3 +33,13 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] El rotativo gira solo alrededor de un eje vertical (el de los cortes del volumen).
 - [ ] «Usar la arcada» necesita el registro CBCT–modelos.
 - [ ] Sin probar con CBCT reales ni en un teléfono real.
+
+## Etapa 7 — Segmentación automática (ver `ETAPA16.md`)
+- [ ] Necesita arcada en herradura bien orientada; con apiñamiento severo, rotaciones, ausencias no tildadas o desgaste puede equivocarse (se retoca con el pincel).
+- [ ] Probada solo con arcadas sintéticas; falta medir la calidad con escaneos reales.
+- [ ] Detecta anchos raros pero no dientes intercambiados de lugar.
+
+## Etapa 8 — Línea de tiempo (ver `ETAPA17.md`)
+- [ ] Solo registro: sin avisos ni notificaciones (el .ics se importa al calendario del dispositivo).
+- [ ] Fechas sin hora y sin sincronización entre dispositivos.
+- [ ] Sin vínculo automático entre una cita y el escaneo de seguimiento de esa fecha.
