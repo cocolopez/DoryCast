@@ -43,3 +43,8 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] Solo registro: sin avisos ni notificaciones (el .ics se importa al calendario del dispositivo).
 - [ ] Fechas sin hora y sin sincronización entre dispositivos.
 - [ ] Sin vínculo automático entre una cita y el escaneo de seguimiento de esa fecha.
+
+## Lazo y gestos táctiles (corrección 24/12)
+- El lazo marca una zona y pinta lo visible adentro con el diente elegido; **no** ajusta solo el contorno al diente completo («lazo inteligente» con las semillas de la segmentación automática): idea posible, no hecha.
+- Puntos del lazo que caen fuera del modelo se anclan a un plano por el centro de la malla (acompañan la cámara, pero no «pegan» a una superficie).
+- Gesto de dos dedos probado solo con toques simulados (CDP), no en un celular real.

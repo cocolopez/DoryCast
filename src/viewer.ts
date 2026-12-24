@@ -19,6 +19,7 @@ import {
   Group,
   Matrix3,
   Matrix4,
+  Plane,
   Mesh,
   MeshPhongMaterial,
   PerspectiveCamera,
@@ -112,6 +113,12 @@ export class Viewer {
   private lassoOn = false;
   private lassoHandlers: LassoHandlers | null = null;
   private lassoPts: P2[] = [];
+  /** Punto del modelo (coordenadas locales de la malla) al que está «pegado» cada punto del lazo; null si cayó fuera del modelo. */
+  private lassoAnchors: (Vector3 | null)[] = [];
+  private lassoCamKey = "";
+  /** Gesto de dos dedos propio (pellizco = zoom + mover, arrastre paralelo = rotar) cuando un dedo está ocupado en pintar o marcar. */
+  private touchPos = new Map<number, { x: number; y: number }>();
+  private gesture: { mode: "wait" | "zoom" | "rotate"; d0: number; mx0: number; my0: number; d: number; mx: number; my: number } | null = null;
   private lassoHover: P2 | null = null;
   private lassoPress: { x: number; y: number; drag: boolean; fresh: boolean } | null = null;
   private lassoSvg: SVGSVGElement | null = null;
@@ -154,6 +161,15 @@ export class Viewer {
     });
     this.renderer.domElement.addEventListener("dblclick", () => {
       if (this.brushArch && this.lassoOn) this.lassoClose();
+    });
+
+    this.beforeRender.push(() => {
+      if (!this.lassoOn || this.lassoPts.length === 0) return;
+      const m = this.camera.matrixWorld.elements;
+      const key = `${m[12].toFixed(3)},${m[13].toFixed(3)},${m[14].toFixed(3)},${m[0].toFixed(4)},${m[5].toFixed(4)},${m[10].toFixed(4)},${this.camera.zoom}`;
+      if (key === this.lassoCamKey) return;
+      this.lassoCamKey = key;
+      this.lassoDraw();
     });
 
     this.brushCursor = new Mesh(
@@ -523,6 +539,8 @@ export class Viewer {
     this.downPos.set(e.clientX, e.clientY);
     if (e.pointerType === "touch") {
       this.touchIds.add(e.pointerId);
+      this.touchPos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touchIds.size === 2) this.gestureStart();
       if (this.touchIds.size > 1) {
         // Segundo dedo: es un gesto de cámara (rotar/acercar), no una pincelada ni un punto.
         this.cancelTouchActions();
@@ -551,7 +569,11 @@ export class Viewer {
     }
   };
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerType === "touch") this.touchIds.delete(e.pointerId);
+    if (e.pointerType === "touch") {
+      this.touchIds.delete(e.pointerId);
+      this.touchPos.delete(e.pointerId);
+      this.gesture = null;
+    }
     if (this.lassoPress) {
       const pr = this.lassoPress;
       this.lassoPress = null;
@@ -564,7 +586,7 @@ export class Viewer {
         const last = this.lassoPts[this.lassoPts.length - 1];
         if (first && this.lassoPts.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 10) this.lassoClose();
         else if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 3) {
-          this.lassoPts.push(p);
+          this.lassoPush(p);
           this.lassoChanged();
         }
       }
@@ -589,8 +611,56 @@ export class Viewer {
   };
   private onPointerCancel = (e: PointerEvent): void => {
     this.touchIds.delete(e.pointerId);
+    this.touchPos.delete(e.pointerId);
+    this.gesture = null;
     this.cancelTouchActions();
   };
+
+  private gestureStart(): void {
+    const [a, b] = [...this.touchPos.values()];
+    if (!a || !b) return;
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    this.gesture = { mode: "wait", d0: d, mx0: mx, my0: my, d, mx, my };
+  }
+
+  /**
+   * Dos dedos con el pincel, el lazo o el marcado activos: si la distancia entre los dedos cambia es un pellizco
+   * (acerca/aleja y mueve la vista); si los dos dedos se desplazan juntos, rota la cámara alrededor del modelo.
+   * Una vez elegido el gesto no se mezcla con el otro hasta soltar un dedo (evita que la vista «baile»).
+   */
+  private twoFingerMove(): void {
+    const g = this.gesture;
+    if (!g || this.touchPos.size !== 2) return;
+    const [a, b] = [...this.touchPos.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (g.mode === "wait") {
+      const dd = Math.abs(d - g.d0), dm = Math.hypot(mx - g.mx0, my - g.my0);
+      if (Math.max(dd, dm) < 10) return;
+      g.mode = dd > dm * 0.8 ? "zoom" : "rotate";
+      g.d = d; g.mx = mx; g.my = my; // se empieza a contar desde acá (sin salto)
+      return;
+    }
+    const dx = mx - g.mx, dy = my - g.my;
+    const h = this.renderer.domElement.clientHeight || 600;
+    const t = this.controls.target;
+    if (g.mode === "rotate") {
+      this.orbitBy((360 * dx) / h, (360 * dy) / h);
+    } else {
+      const off = this.camera.position.clone().sub(t);
+      const nd = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, off.length() * (g.d / d)));
+      off.setLength(nd);
+      const wpp = (2 * nd * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
+      const right = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+      const up = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+      const shift = right.multiplyScalar(-dx * wpp).add(up.multiplyScalar(dy * wpp));
+      t.add(shift);
+      this.camera.position.copy(t).add(off);
+      this.controls.update();
+    }
+    g.d = d; g.mx = mx; g.my = my;
+  }
 
   /** Anula una pincelada o un marcado en curso hecho con un dedo. */
   private cancelTouchActions(): void {
@@ -656,8 +726,9 @@ export class Viewer {
 
   /** Con el dedo, mientras se marcan puntos un dedo maneja la mira y dos dedos mueven la cámara. */
   private updateTouchMode(): void {
+    // Con un dedo ocupado en pintar/marcar, los dos dedos los maneja el gesto propio (ver twoFingerMove).
     this.controls.touches = this.brushArch || this.pickEnabled
-      ? { ONE: -1 as unknown as TOUCH, TWO: TOUCH.DOLLY_ROTATE }
+      ? { ONE: -1 as unknown as TOUCH, TWO: -1 as unknown as TOUCH }
       : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
   }
 
@@ -687,6 +758,7 @@ export class Viewer {
     this.lassoOn = on && !!this.brushArch;
     this.lassoHandlers = this.lassoOn ? handlers : null;
     this.lassoPts = [];
+    this.lassoAnchors = [];
     this.lassoPress = null;
     this.lassoHover = null;
     this.brushCursor.visible = false;
@@ -701,25 +773,72 @@ export class Viewer {
   lassoCancel(): void {
     if (!this.lassoPts.length && !this.lassoPress) return;
     this.lassoPts = [];
+    this.lassoAnchors = [];
     this.lassoPress = null;
     this.lassoChanged();
   }
 
   lassoUndoPoint(): void {
     this.lassoPts.pop();
+    this.lassoAnchors.pop();
     this.lassoChanged();
   }
 
   /** Cierra el lazo con los puntos marcados y avisa qué vértices visibles quedaron adentro. */
   lassoClose(): number {
+    this.lassoReproject();
     const poly = thinPolyline(this.lassoPts, 2);
     this.lassoPts = [];
+    this.lassoAnchors = [];
     this.lassoPress = null;
     this.lassoChanged();
     if (!this.brushArch || poly.length < 3 || Math.abs(polygonArea(poly)) < 16) return 0;
     const sel = this.lassoSelect(this.brushArch, poly);
     this.lassoHandlers?.onSelect(sel);
     return sel.length;
+  }
+
+  /** Agrega un punto del lazo y lo «pega» al modelo: guarda el punto de la superficie que hay debajo (si hay). */
+  private lassoPush(p: P2): void {
+    this.lassoPts.push(p);
+    this.lassoAnchors.push(this.lassoAnchorAt(p));
+  }
+
+  private lassoAnchorAt(p: P2): Vector3 | null {
+    const mesh = this.brushArch ? this.meshes[this.brushArch] : undefined;
+    if (!mesh || !mesh.visible) return null;
+    const el = this.renderer.domElement;
+    const ndc = new Vector2((p[0] / el.clientWidth) * 2 - 1, -(p[1] / el.clientHeight) * 2 + 1);
+    this.camera.updateMatrixWorld(true);
+    mesh.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    (this.raycaster as any).firstHitOnly = true;
+    const hit = this.raycaster.intersectObject(mesh, false)[0];
+    if (hit) return mesh.worldToLocal(hit.point.clone());
+    // Fuera del modelo: se ancla en el plano (perpendicular a la cámara) que pasa por el centro del modelo,
+    // así el punto acompaña al modelo cuando se mueve la vista.
+    const box = new Box3().setFromObject(mesh);
+    if (box.isEmpty()) return null;
+    const c = box.getCenter(new Vector3());
+    const n = this.camera.getWorldDirection(new Vector3());
+    const plane = new Plane(n, -n.dot(c));
+    const q = this.raycaster.ray.intersectPlane(plane, new Vector3());
+    return q ? mesh.worldToLocal(q) : null;
+  }
+
+  /** Recalcula la posición en pantalla de los puntos pegados al modelo (la cámara pudo haberse movido). */
+  private lassoReproject(): void {
+    const mesh = this.brushArch ? this.meshes[this.brushArch] : undefined;
+    if (!mesh) return;
+    const el = this.renderer.domElement;
+    this.camera.updateMatrixWorld(true);
+    mesh.updateMatrixWorld(true);
+    const v = new Vector3();
+    this.lassoAnchors.forEach((a, i) => {
+      if (!a || !this.lassoPts[i]) return;
+      v.copy(a).applyMatrix4(mesh.matrixWorld).project(this.camera);
+      this.lassoPts[i] = [(v.x * 0.5 + 0.5) * el.clientWidth, (1 - (v.y * 0.5 + 0.5)) * el.clientHeight];
+    });
   }
 
   private lassoPoint(e: PointerEvent): P2 {
@@ -742,6 +861,7 @@ export class Viewer {
       this.lassoSvg = svg;
     }
     const svg = this.lassoSvg;
+    this.lassoReproject();
     if (!this.lassoOn || this.lassoPts.length === 0) {
       svg.innerHTML = "";
       return;
@@ -811,6 +931,13 @@ export class Viewer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === "touch" && this.touchPos.has(e.pointerId)) {
+      this.touchPos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touchPos.size >= 2) {
+        this.twoFingerMove();
+        return;
+      }
+    }
     if (this.precision && this.precision.id === e.pointerId) this.showReticle(e.clientX, e.clientY);
     if (this.brushArch && this.lassoOn) {
       const p = this.lassoPoint(e);
@@ -819,12 +946,12 @@ export class Viewer {
       if (pr) {
         if (!pr.drag && Math.hypot(p[0] - pr.x, p[1] - pr.y) > clickSlop(e)) {
           pr.drag = true;
-          if (this.lassoPts.length === 0) this.lassoPts.push([pr.x, pr.y]);
+          if (this.lassoPts.length === 0) this.lassoPush([pr.x, pr.y]);
         }
         if (pr.drag) {
           const last = this.lassoPts[this.lassoPts.length - 1];
           if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 3) {
-            this.lassoPts.push(p);
+            this.lassoPush(p);
             this.lassoChanged();
           }
         }
