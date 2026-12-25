@@ -1081,7 +1081,10 @@ setup = new SetupController({
   viewer,
   ponticInput: (arch) => {
     const i = andrewsInput(arch);
-    return i ? { arch: i.arch, order: orderOf(arch), widths: i.widths } : null;
+    if (!i) return null;
+    const other = viewer.getGeometry(arch === "upper" ? "lower" : "upper");
+    const opposing = other ? (other.getAttribute("position").array as ArrayLike<number>) : null;
+    return { arch: i.arch, order: orderOf(arch), widths: i.widths, opposing };
   },
   input: (arch): SessionInput | null => {
     const seg = state.seg[arch];
@@ -1122,6 +1125,7 @@ const andrews = new AndrewsController({
   status,
   rerender: renderPanel,
   input: andrewsInput,
+  plan: (arch) => (setup?.sessions[arch]?.hasMoves ? setup.sessions[arch]!.moves : null),
   applyToSetup: (arch, ext) => setup!.applyExtrusions(arch, ext),
   goSegmentar: () => selectTool("segmentar"),
   save: saveFile,
@@ -1334,19 +1338,22 @@ async function autoSegmentation(arch: Arch): Promise<void> {
       all: orderOf(arch),
       present: teeth,
     });
-    await applySegmentation(arch, teeth, [...seeds.teeth, ...seeds.gum], true);
+    // semillas extra de cada diente (±¼ del ancho) para que ocupe toda su corona
+    const extra = teeth.flatMap((t, i) => seeds.teethMulti[i].slice(1).map((point) => ({ label: t, point })));
+    await applySegmentation(arch, teeth, [...seeds.teeth, ...seeds.gum], true, extra);
   } catch (err) {
     status(`No se pudo segmentar automáticamente: ${(err as Error).message}. Probá con «Marcar y segmentar».`);
     if (state.tool === "segmentar") renderPanel();
   }
 }
 
-async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[], auto = false): Promise<void> {
+async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[], auto = false, extra: { label: number; point: Vec3 }[] = []): Promise<void> {
   const arrays = geometryArrays(arch);
   if (!arrays) return;
   const { positions, index } = arrays;
   const seeds = [
     ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
+    ...extra,
     ...pts.slice(teeth.length).map((p) => ({ label: 0, point: p })),
   ];
   const occlusal = occlusalDir(arch);
@@ -1566,7 +1573,7 @@ async function paintLasso(arch: Arch, vertices: number[]): Promise<void> {
       try {
         status("Ajustando al diente…");
         const res = await runSegmentation({ positions: arrays.positions, index: arrays.index, seeds, occlusal: occlusalDir(arch), options: { gumSpeed: 1 } });
-        toPaint = snapResult(res.labels, s.labels, vertices, tooth);
+        toPaint = snapResult(res.labels, s.labels, vertices, tooth, new Set(state.segDoubt[arch].map((d) => d.fdi)));
         snapped = true;
       } catch {
         toPaint = vertices; // si falla el ajuste, se pinta solo lo encerrado

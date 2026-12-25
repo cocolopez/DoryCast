@@ -6,7 +6,8 @@ import type { Arch } from "../loaders";
 import type { Viewer } from "../viewer";
 import { add, cross, dot, normalize, scale, sub } from "../analysis/vec";
 import type { Vec3 } from "../analysis/vec";
-import { ANDREWS_TOLERANCE, STATUS_LABEL, analyzeArch, andrewsRows, axisAngles, prepareArch, withTolerance } from "../analysis/andrews";
+import type { MoveSet } from "../analysis/setup";
+import { ANDREWS_TOLERANCE, STATUS_LABEL, analyzeArch, andrewsRows, axisAngles, plannedArch, prepareArch, withTolerance } from "../analysis/andrews";
 import type { AndrewsArch, AndrewsPrep, AndrewsResult, AxisEdit, Plane } from "../analysis/andrews";
 import { estimateRoots } from "../cbct/roots";
 import { bindGuide, guideHtml } from "./guide";
@@ -24,6 +25,8 @@ export interface AndrewsDeps {
   status(msg: string): void;
   rerender(): void;
   input(arch: Arch): AndrewsInput | null;
+  /** Movimientos finales del Setup de la arcada (null si no hay ninguno). */
+  plan(arch: Arch): MoveSet | null;
   /** Carga extrusiones (mm) en el Setup sin pisar lo movido a mano. */
   applyToSetup(arch: Arch, ext: Map<number, number>): { applied: number[]; skipped: number[] };
   goSegmentar(): void;
@@ -67,6 +70,9 @@ export class AndrewsController {
   private showRoots = false;
   private showAndrews = true;
   private confirm = false;
+  /** Analizar la posición planificada en el Setup en vez de la inicial. */
+  usePlan: Partial<Record<Arch, boolean>> = {};
+  private planKey: Partial<Record<Arch, string>> = {};
   private readonly groups: Partial<Record<Arch, Group>> = {};
 
   constructor(private d: AndrewsDeps) {
@@ -79,7 +85,7 @@ export class AndrewsController {
 
   enter(): void {
     this.active = true;
-    const ok = ARCHES.filter((a) => this.d.input(a));
+    const ok = ARCHES.filter((a) => this.inp(a));
     if (!ok.includes(this.arch) && ok.length) this.arch = ok[0];
     this.refreshScene();
   }
@@ -133,8 +139,27 @@ export class AndrewsController {
 
   // ---------- cálculo ----------
 
+  /** Entrada de la arcada: la posición inicial o, si se pidió, la planificada en el Setup. */
+  private inp(a: Arch): AndrewsInput | null {
+    const base = this.d.input(a);
+    const moves = this.usePlan[a] ? this.d.plan(a) : null;
+    const key = moves ? JSON.stringify(moves) : "";
+    if ((this.planKey[a] ?? "") !== key) {
+      // cambió el plan (o se activó/desactivó): los cálculos guardados ya no corresponden
+      this.planKey[a] = key;
+      delete this.prep[a];
+      delete this.base[a];
+    }
+    return base && moves ? { ...base, arch: plannedArch(base.arch, moves) } : base;
+  }
+
+  /** ¿Se está analizando el plan del Setup de esta arcada? */
+  planned(a: Arch): boolean {
+    return !!this.usePlan[a] && !!this.d.plan(a);
+  }
+
   private compute(a: Arch): AndrewsResult | null {
-    const inp = this.d.input(a);
+    const inp = this.inp(a);
     if (!inp) return null;
     let p = this.prep[a];
     if (!p) p = this.prep[a] = prepareArch(inp.arch);
@@ -158,7 +183,7 @@ export class AndrewsController {
       const rows = andrewsRows(withTolerance(r, this.tolerance)).map((x) => [String(x.fdi), x.distance, x.status, x.extrusion, x.angulation, x.torque]);
       const o = r.occlusal;
       out.push({
-        arch: archName(a),
+        arch: archName(a) + (this.planned(a) ? " (posición planificada en el Setup)" : ""),
         occlusal: o ? `Plano oclusal: inclinación ${fmt(o.inclination)}° respecto de la referencia (sagital ${sg(o.sagittal)}°, frontal ${sg(o.frontal)}°), ${o.count} dientes, desvío máximo ${fmt(o.maxDeviation)} mm.` : "Plano oclusal: datos insuficientes.",
         summary: r.andrews ? `Plano de Andrews ajustado con los puntos FA (desvío medio ${fmt(r.rms, 2)} mm, tolerancia ±${fmt(this.tolerance)} mm). Distancia con signo: + hacia oclusal (sobreerupcionado), − hacia apical.` : "Plano de Andrews: faltan dientes.",
         head: ANDREWS_HEAD,
@@ -212,7 +237,7 @@ export class AndrewsController {
     this.clearScene();
     if (!this.active) return;
     for (const a of ARCHES) {
-      const inp = this.d.input(a);
+      const inp = this.inp(a);
       const r = inp ? this.result(a) : null;
       if (!inp || !r || a !== this.arch) continue;
       const g = new Group();
@@ -258,7 +283,7 @@ export class AndrewsController {
     const h = this.d.host;
     const intro = `<h3>Plano de Andrews y ejes dentarios</h3>
       <p class="lead">Planos y ejes estimados a partir de la corona de cada diente.</p>${guideHtml("andrews")}`;
-    const avail = ARCHES.filter((a) => this.d.input(a));
+    const avail = ARCHES.filter((a) => this.inp(a));
     if (avail.length === 0) {
       h.innerHTML = `${intro}<p class="note">Necesita la arcada segmentada, con cada diente numerado.</p><div class="row"><button class="btn small primary" id="an-seg">Ir a Segmentar</button></div>`;
       bindGuide(h, "andrews", this.d.rerender);
@@ -282,6 +307,7 @@ export class AndrewsController {
       .join("");
     h.innerHTML = `${intro}
       <h3>Arcada</h3><div class="chips" style="grid-template-columns:repeat(2,1fr)">${chips}</div>
+      ${this.d.plan(this.arch) ? chk("an-plan", "Analizar la posición planificada en el Setup (con los movimientos cargados)", !!this.usePlan[this.arch]) : ""}
       <h3>1. Plano oclusal</h3>
       ${chk("an-occ-show", "Mostrar el plano oclusal (celeste)", this.showOcc)}${occ}
       <h3>2. Ejes y raíces</h3>
@@ -301,7 +327,7 @@ export class AndrewsController {
   private slidersHtml(r: AndrewsResult): string {
     const t = r.teeth.find((x) => x.fdi === this.selected);
     if (!t) return `<div class="sub">Con un diente elegido (acá o tocando su fila de la tabla) podés corregir la angulación y el torque del eje.</div>`;
-    const inp = this.d.input(this.arch);
+    const inp = this.inp(this.arch);
     const fr = inp?.arch.frames.get(t.fdi);
     const est = fr ? axisAngles(t.axisEstimated, fr) : { angulation: 0, torque: 0 };
     const e = this.edits[this.arch]?.[t.fdi] ?? { angulation: 0, torque: 0 };
@@ -356,6 +382,11 @@ export class AndrewsController {
         this.d.rerender();
       }),
     );
+    $<HTMLInputElement>("#an-plan")?.addEventListener("change", (e) => {
+      this.usePlan[this.arch] = (e.target as HTMLInputElement).checked;
+      this.confirm = false;
+      this.d.rerender();
+    });
     const flag = (id: string, set: (v: boolean) => void): void => {
       $<HTMLInputElement>(id)?.addEventListener("change", (e) => {
         set((e.target as HTMLInputElement).checked);

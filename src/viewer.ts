@@ -823,7 +823,12 @@ export class Viewer {
     const n = this.camera.getWorldDirection(new Vector3());
     const plane = new Plane(n, -n.dot(c));
     const q = this.raycaster.ray.intersectPlane(plane, new Vector3());
-    return q ? mesh.worldToLocal(q) : null;
+    if (!q) return null;
+    const local = mesh.worldToLocal(q);
+    // Si el plano cae cerca del modelo, el punto se pega a la superficie más cercana (hasta 6 mm).
+    const tree = (mesh.geometry as { boundsTree?: { closestPointToPoint(p: Vector3): { point: Vector3; distance: number } | null } }).boundsTree;
+    const near = tree?.closestPointToPoint(local);
+    return near && near.distance <= 6 ? near.point.clone() : local;
   }
 
   /** Recalcula la posición en pantalla de los puntos pegados al modelo (la cámara pudo haberse movido). */

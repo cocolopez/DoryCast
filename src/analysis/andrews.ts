@@ -5,7 +5,8 @@
 
 import { add, cross, dot, normalize, scale, sub } from "./vec";
 import type { Vec3 } from "./vec";
-import type { ToothFrame } from "./setup";
+import { applyTransform, moveTransform } from "./setup";
+import type { MoveSet, ToothFrame } from "./setup";
 
 // ---------- ajuste de planos ----------
 
@@ -447,3 +448,34 @@ export function andrewsRows(r: AndrewsResult): AndrewsRow[] {
 }
 
 export const fmtDeg = (x: number): string => f1(x) + "°";
+
+/**
+ * La misma arcada con cada diente en la posición que le da el Setup (movimientos finales): se mueven sus vértices y su
+ * marco (pivote y ejes), así el análisis de Andrews, los ejes y el plano oclusal se calculan sobre el resultado planificado.
+ * No modifica la arcada original. Sin movimientos devuelve la misma arcada.
+ */
+export function plannedArch(arch: AndrewsArch, moves: MoveSet): AndrewsArch {
+  const fdis = Object.keys(moves).map(Number).filter((f) => arch.frames.has(f));
+  if (fdis.length === 0) return arch;
+  const pos = Float32Array.from(arch.positions as ArrayLike<number>);
+  const frames = new Map(arch.frames);
+  const trs = new Map<number, ReturnType<typeof moveTransform>>();
+  for (const f of fdis) {
+    const tr = moveTransform(arch.frames.get(f)!, moves[f]);
+    trs.set(f, tr);
+    const fr = arch.frames.get(f)!;
+    const rot = (d: Vec3): Vec3 => [
+      tr.r[0] * d[0] + tr.r[1] * d[1] + tr.r[2] * d[2],
+      tr.r[3] * d[0] + tr.r[4] * d[1] + tr.r[5] * d[2],
+      tr.r[6] * d[0] + tr.r[7] * d[1] + tr.r[8] * d[2],
+    ];
+    frames.set(f, { pivot: applyTransform(tr, fr.pivot), m: rot(fr.m), b: rot(fr.b), v: rot(fr.v) });
+  }
+  for (let i = 0; i < arch.labels.length; i++) {
+    const tr = trs.get(arch.labels[i]);
+    if (!tr) continue;
+    const q = applyTransform(tr, [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]);
+    pos[3 * i] = q[0]; pos[3 * i + 1] = q[1]; pos[3 * i + 2] = q[2];
+  }
+  return { ...arch, positions: pos, frames };
+}

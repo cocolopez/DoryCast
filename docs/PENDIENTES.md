@@ -45,9 +45,16 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - [ ] Sin vínculo automático entre una cita y el escaneo de seguimiento de esa fecha.
 
 ## Lazo y gestos táctiles (corrección 24/12)
-- Lazo inteligente hecho (casilla «Ajustar al diente completo»). Límites: solo completa hacia encía o el propio diente (no corrige un diente vecino mal segmentado: para eso se marca con ese diente y sin la casilla); necesita que el resto de la arcada ya esté segmentado y algo de encía a más de 7 mm; probado solo con arcada sintética.
-- Puntos del lazo que caen fuera del modelo se anclan a un plano por el centro de la malla (acompañan la cámara, pero no «pegan» a una superficie).
+- Lazo inteligente hecho (casilla «Ajustar al diente completo»). Límites: solo completa hacia encía o el propio diente (a un vecino solo le quita superficie si el programa lo marcó como dudoso; si no, se marca con ese diente y sin la casilla); necesita que el resto de la arcada ya esté segmentado y algo de encía a más de 7 mm; probado solo con arcada sintética.
+- Puntos del lazo que caen a más de 6 mm del modelo se anclan a un plano por el centro de la malla (acompañan la cámara, pero no «pegan» a una superficie).
 - Gesto de dos dedos probado solo con toques simulados (CDP), no en un celular real.
 
 ## Escaneos reales (25/12)
-- [ ] Segmentación automática en escaneos reales: mejoró mucho con semillas de encía densas, pero los premolares 34/44 salen ~11 mm (deberían ser ~7) y los incisivos superiores quedan chicos. Falta ubicar las semillas con la topografía real de las coronas (cúspides) y no solo con anchos estándar.
+- [ ] Segmentación automática en escaneos reales: mejoró mucho con semillas de encía densas, pero con semillas múltiples los premolares inferiores bajaron a ~8,4 mm (reales ~7); en la superior 15/25 siguen grandes (~11 mm) y 11/21 irregulares. Falta ubicar las semillas con la topografía real de las coronas (cúspides) y no solo con anchos estándar.
+
+## Póntico y contraria (25/12)
+- [ ] El límite de altura supone que las dos arcadas están en el mismo sistema de coordenadas (mordida registrada, como salen del escáner con la mordida). Si se abrieron por separado sin alinear, el programa lo detecta solo cuando la distancia es absurda (>40 mm); una desalineación chica daría una luz equivocada. Solo limita la altura; no la sube para tocar a la contraria. Probado con arcadas sintéticas y una placa plana como contraria.
+
+## Alineadores (25/12)
+- [ ] La aceleración por varias etapas a la vez no se pudo medir (el entorno de prueba tiene 2 núcleos: arma de a una; 7 etapas ≈ 108 s). En un equipo con más núcleos debería acercarse a dividir el tiempo por 2–3.
+- [ ] Tamaño: ~4,5 MB por etapa comprimida (≈190 mil triángulos a 0,22 mm). Para bajarlo sin perder detalle hace falta simplificar la malla (colapso de aristas), no hecho; mientras tanto se puede subir la resolución del voxel.

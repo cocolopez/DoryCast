@@ -100,6 +100,27 @@ export function findGaps(order: readonly number[], teeth: { fdi: number; centroi
   return out;
 }
 
+export const OPPOSING_CLEARANCE = 0.3; // mm de luz entre la punta del póntico y la arcada contraria
+
+/**
+ * Distancia (mm, a lo largo de la dirección oclusal) desde la base del póntico hasta la superficie de la arcada
+ * contraria sobre el hueco. null si la contraria no tiene superficie encima (también si está desalineada).
+ */
+function opposingRoom(opp: ArrayLike<number>, g: Gap, v: Vec3, depth: number, base: number): number | null {
+  const hs: number[] = [];
+  const halfT = g.width / 2 + 0.5, halfB = depth / 2 + 1;
+  for (let i = 0; i < opp.length; i += 3) {
+    const p: Vec3 = [opp[i], opp[i + 1], opp[i + 2]];
+    const d = sub(p, g.center);
+    if (Math.abs(dot(d, g.t)) > halfT || Math.abs(dot(d, g.b)) > halfB) continue;
+    const h = dot(p, v);
+    if (h > base) hs.push(h);
+  }
+  if (hs.length < 30) return null;
+  const room = pct(hs, 0.02) - base;
+  return room > 40 ? null : room; // más de 4 cm: la arcada contraria no está en posición de mordida
+}
+
 /** Percentil `q` de una lista. */
 function pct(xs: number[], q: number): number {
   const s = xs.slice().sort((p, r) => p - r);
@@ -109,8 +130,10 @@ function pct(xs: number[], q: number): number {
 /**
  * Pónticos propuestos para todos los huecos de al menos MIN_GAP mm. Ancho = hueco − 0,2 mm; alto y profundidad
  * (vestíbulo-lingual) = promedio de los dos vecinos; la base apoya a la altura del margen gingival de los vecinos.
+ * Con `opposing` (vértices de la arcada contraria, en las mismas coordenadas) la altura se limita para dejar
+ * `OPPOSING_CLEARANCE` mm de luz y se anota el espacio libre.
  */
-export function proposePontics(arch: AndrewsArch, order: readonly number[], widths: Record<number, number>): { specs: PonticSpec[]; small: Gap[] } {
+export function proposePontics(arch: AndrewsArch, order: readonly number[], widths: Record<number, number>, opposing?: ArrayLike<number> | null): { specs: PonticSpec[]; small: Gap[] } {
   const teeth = [...arch.frames.entries()].map(([fdi, fr]) => ({ fdi, centroid: fr.pivot, width: widths[fdi] ?? 7 }));
   const gaps = findGaps(order, teeth, arch.occlusal);
   const prep = gaps.length ? prepareArch(arch) : { verts: new Map<number, number[]>(), infos: [] };
@@ -134,7 +157,19 @@ export function proposePontics(arch: AndrewsArch, order: readonly number[], widt
     if (hs.length === 0) { small.push(g); continue; }
     const avg = (xs: number[]): number => xs.reduce((s, x) => s + x, 0) / xs.length;
     const base = avg(bases) - EMBED;
-    const height = avg(tips) - base;
+    let height = avg(tips) - base;
+    const depthMm = Math.max(4, avg(ds));
+    let note: string | undefined;
+    if (opposing) {
+      const room = opposingRoom(opposing, g, v, depthMm, base);
+      if (room !== null) {
+        if (room < 2) note = `la arcada contraria queda a ${room.toFixed(1).replace(".", ",")} mm de la base: revisar (¿mordida registrada?)`;
+        else if (height > room - OPPOSING_CLEARANCE) {
+          height = room - OPPOSING_CLEARANCE;
+          note = `altura limitada por la arcada contraria (luz ${OPPOSING_CLEARANCE.toString().replace(".", ",")} mm)`;
+        } else note = `espacio libre hasta la arcada contraria: ${(room - height).toFixed(1).replace(".", ",")} mm`;
+      }
+    }
     const depth = Math.max(4, avg(ds));
     const c = sub(g.center, scale(v, dot(g.center, v)));
     // el centro vestibulo-lingual se acerca al de los vecinos: promedio de los centros de las coronas en b
@@ -147,6 +182,7 @@ export function proposePontics(arch: AndrewsArch, order: readonly number[], widt
       depth,
       height: Math.max(3, height),
       shift: 0, buccal: 0, raise: 0,
+      note,
     });
   }
   return { specs, small };
@@ -220,5 +256,5 @@ export function buildPontic(s: PonticSpec): PonticMesh {
 /** Texto corto para el informe y el panel. */
 export function ponticSummary(s: PonticSpec): string {
   const f = (x: number): string => x.toFixed(1).replace(".", ",");
-  return `${s.fdi}: ${f(s.width)} × ${f(s.depth)} × ${f(s.height)} mm (ancho × profundidad × alto)`;
+  return `${s.fdi}: ${f(s.width)} × ${f(s.depth)} × ${f(s.height)} mm (ancho × profundidad × alto)${s.note ? " · " + s.note : ""}`;
 }

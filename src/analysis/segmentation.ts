@@ -363,7 +363,7 @@ export function segmentTeeth(input: SegInput): SegResult {
   const opt: SegOptions = { ...DEFAULT_SEG_OPTIONS, ...(input.options ?? {}) };
   const teethSeeds = input.seeds.filter((s) => s.label > 0);
   if (teethSeeds.length === 0) throw new Error("Falta al menos una semilla de diente");
-  if (new Set(teethSeeds.map((s) => s.label)).size !== teethSeeds.length) throw new Error("Hay dientes repetidos entre las semillas");
+  // Un diente puede tener varias semillas (puntos de la misma corona); cada una debe quedar conectada a su región.
   if (!input.seeds.some((s) => s.label === 0)) throw new Error("Falta al menos una semilla de encía");
 
   const { graph: g, map } = buildGraph(input.positions, input.index);

@@ -6,6 +6,8 @@ import type { Arch } from "../loaders";
 import type { SetupSession } from "../setup/session";
 import { DEFAULT_ALIGNER, marginPoints, type AlignerOptions, type TrimStyle } from "../export/aligner";
 import { alignerSolids, buildAlignerStage } from "../export/alignerSession";
+import { mapPool, suggestedConcurrency } from "../export/alignerService";
+import * as chrome from "./chrome";
 import { toBinaryStl } from "../export/stl";
 import { makeZip, type ZipEntry } from "../export/zip";
 import { loadPref, savePref } from "./prefs";
@@ -309,17 +311,29 @@ export class AlignerTab {
         const prefix = (loadPref<{ prefix?: string }>("exportar", {}).prefix ?? "").trim().replace(/[^\p{L}\p{N}_-]+/gu, "_") || "dorycast";
         const entries: ZipEntry[] = [];
         const warns = new Set<string>();
-        for (let i = 0; i < stages.length; i++) {
-          const st = stages[i];
-          const res = await buildAlignerStage(s, st, o, { attachments: this.attachments, pontics: this.pontics }, (f, m) => (out.textContent = `Etapa ${st} (${i + 1} de ${stages.length}): ${m} ${Math.round(f * 100)} %`), sig);
-          if (!res) {
-            out.textContent = sig.cancelled ? "Cancelado: no se guardó nada." : "No hay dientes para armar el alineador.";
-            return;
-          }
-          res.warnings.forEach((w) => warns.add(w));
-          entries.push({ name: `${prefix}_alineador_${ARCH_FILE[arch]}_etapa_${pad(st)}.stl`, data: toBinaryStl([{ positions: res.positions, index: res.index }], "DoryCast alineador") });
-          await tick();
+        // varias etapas a la vez (cada una en su propio proceso); los resultados quedan en orden
+        const frac = new Array<number>(stages.length).fill(0);
+        let done = 0;
+        const report = (): void => {
+          const total = frac.reduce((x, y) => x + y, 0) / stages.length;
+          out.textContent = `Armando ${stages.length} etapa${stages.length > 1 ? "s" : ""}: ${done} de ${stages.length} listas · ${Math.round(total * 100)} %`;
+        };
+        report();
+        const results = await mapPool(stages, suggestedConcurrency(chrome.isAndroid()), async (st, i) => {
+          const res = await buildAlignerStage(s, st, o, { attachments: this.attachments, pontics: this.pontics }, (f) => { frac[i] = f; report(); }, sig);
+          frac[i] = 1;
+          if (res) done++;
+          report();
+          return res;
+        });
+        if (results.some((r) => !r)) {
+          out.textContent = sig.cancelled ? "Cancelado: no se guardó nada." : "No hay dientes para armar el alineador.";
+          return;
         }
+        results.forEach((res, i) => {
+          res!.warnings.forEach((w) => warns.add(w));
+          entries.push({ name: `${prefix}_alineador_${ARCH_FILE[arch]}_etapa_${pad(stages[i])}.stl`, data: toBinaryStl([{ positions: res!.positions, index: res!.index }], "DoryCast alineador") });
+        });
         const name = `${prefix}_alineadores_${ARCH_FILE[arch]}.zip`;
         const bytes = entries.length === 1 ? entries[0].data : await makeZip(entries);
         const fname = entries.length === 1 ? entries[0].name : name;

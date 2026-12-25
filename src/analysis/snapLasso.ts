@@ -94,12 +94,13 @@ export function snapSeeds(positions: ArrayLike<number>, labels: ArrayLike<number
 
 /**
  * Vértices que hay que pintar con `tooth`: los que la segmentación asignó a ese diente y eran
- * encía o ya eran suyos, más todo lo que el usuario encerró.
+ * encía o ya eran suyos, más todo lo que el usuario encerró. `stealable`: dientes mal segmentados (los que el
+ * programa marcó como dudosos) a los que sí se les puede quitar superficie.
  */
-export function snapResult(newLabels: ArrayLike<number>, oldLabels: ArrayLike<number>, selected: readonly number[], tooth: number): number[] {
+export function snapResult(newLabels: ArrayLike<number>, oldLabels: ArrayLike<number>, selected: readonly number[], tooth: number, stealable: ReadonlySet<number> = new Set()): number[] {
   const out = new Set<number>(selected);
   for (let v = 0; v < newLabels.length; v++) {
-    if (newLabels[v] === tooth && (oldLabels[v] === 0 || oldLabels[v] === tooth)) out.add(v);
+    if (newLabels[v] === tooth && (oldLabels[v] === 0 || oldLabels[v] === tooth || stealable.has(oldLabels[v]))) out.add(v);
   }
   return [...out];
 }

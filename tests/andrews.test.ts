@@ -4,8 +4,9 @@ import { LOWER_ORDER } from "../src/analysis/bolton";
 import { measureTeeth } from "../src/analysis/toothMetrics";
 import { normalize, dot, add, sub, scale } from "../src/analysis/vec";
 import type { Vec3 } from "../src/analysis/vec";
-import { computeFrames } from "../src/analysis/setup";
-import { ANDREWS_TOLERANCE, EXTRUSION_LIMIT, analyzeArch, andrewsRows, axisAngles, axisFromAngles, capTilt, editedAxis, eigenSym3, fitPlane, fitPlaneTrimmed, signedDistance, statusOf, suggestExtrusion, robustCenter, toothAxisInfo, withTolerance } from "../src/analysis/andrews";
+import { ZERO_MOVE, computeFrames } from "../src/analysis/setup";
+import type { ToothMove } from "../src/analysis/setup";
+import { ANDREWS_TOLERANCE, EXTRUSION_LIMIT, analyzeArch, andrewsRows, axisAngles, axisFromAngles, capTilt, editedAxis, eigenSym3, fitPlane, fitPlaneTrimmed, signedDistance, statusOf, suggestExtrusion, robustCenter, toothAxisInfo, withTolerance, plannedArch } from "../src/analysis/andrews";
 import type { AndrewsArch } from "../src/analysis/andrews";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -200,5 +201,37 @@ describe("plano oclusal", () => {
     expect(Math.abs(r.occlusal!.inclination)).toBeGreaterThan(5);
     expect(Math.abs(r.occlusal!.inclination)).toBeLessThan(11);
     expect(Math.abs(r.occlusal!.sagittal) + Math.abs(r.occlusal!.frontal)).toBeGreaterThan(5);
+  });
+});
+
+describe("Andrews sobre la posición planificada en el Setup", () => {
+  it("sin movimientos devuelve la misma arcada", () => {
+    const a = archWith();
+    expect(plannedArch(a, {})).toBe(a);
+  });
+
+  it("extruir un diente 2 mm en el plan equivale a haberlo movido 2 mm en el modelo", () => {
+    const moved = archWith({ 44: 2 });
+    const planned = plannedArch(archWith(), { 44: { ...(ZERO_MOVE as ToothMove), extrusion: 2 } });
+    const r1 = analyzeArch(moved), r2 = analyzeArch(planned);
+    const d1 = r1.teeth.find((t) => t.fdi === 44)!.distance, d2 = r2.teeth.find((t) => t.fdi === 44)!.distance;
+    expect(d2).toBeCloseTo(d1 as number, 1);
+    expect(d2 as number).toBeGreaterThan(0.8);
+  });
+
+  it("intruir en el plan un diente sobreerupcionado lo deja en el plano", () => {
+    const base = archWith({ 44: 2 });
+    expect(analyzeArch(base).teeth.find((t) => t.fdi === 44)!.status).toBe("sobre");
+    const fixed = plannedArch(base, { 44: { ...(ZERO_MOVE as ToothMove), extrusion: -2 } });
+    expect(analyzeArch(fixed).teeth.find((t) => t.fdi === 44)!.status).toBe("ok");
+  });
+
+  it("no modifica la arcada original ni los marcos originales", () => {
+    const a = archWith();
+    const before = Array.from(a.positions as Float32Array).slice(0, 300);
+    const f0 = [...frames.get(44)!.pivot];
+    plannedArch(a, { 44: { ...(ZERO_MOVE as ToothMove), mesial: 1.5, torque: 10 } });
+    expect(Array.from(a.positions as Float32Array).slice(0, 300)).toEqual(before);
+    expect(frames.get(44)!.pivot).toEqual(f0);
   });
 });

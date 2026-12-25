@@ -12,6 +12,8 @@ export interface PonticInput {
   arch: AndrewsArch;
   order: readonly number[];
   widths: Record<number, number>;
+  /** Vértices de la arcada contraria (mismas coordenadas), para limitar la altura. */
+  opposing?: ArrayLike<number> | null;
 }
 
 export interface PonticsDeps {
@@ -78,7 +80,7 @@ export class PonticsTab {
     if (this.cache[arch]) return this.cache[arch]!;
     const inp = this.d.input(arch);
     if (!inp) return null;
-    return (this.cache[arch] = proposePontics(inp.arch, inp.order, inp.widths));
+    return (this.cache[arch] = proposePontics(inp.arch, inp.order, inp.widths, inp.opposing));
   }
 
   report(): { arch: string; rows: string[][] }[] {

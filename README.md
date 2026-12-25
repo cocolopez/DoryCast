@@ -144,7 +144,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (364 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (378 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 

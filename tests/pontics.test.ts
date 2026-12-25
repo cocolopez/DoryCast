@@ -106,3 +106,34 @@ describe("póntico propuesto", () => {
     expect(MIN_GAP).toBe(3);
   });
 });
+
+describe("póntico y arcada contraria", () => {
+  /** Placa de puntos horizontal a la altura `z` sobre toda la zona de la arcada. */
+  const slab = (z: number): number[] => {
+    const out: number[] = [];
+    for (let x = -45; x <= 45; x += 0.5) for (let y = -45; y <= 45; y += 0.5) out.push(x, y, z);
+    return out;
+  };
+  it("limita la altura cuando la contraria deja poco espacio y lo anota", () => {
+    const { arch, widths } = archWithout([43]);
+    const free = proposePontics(arch, LOWER_ORDER, widths).specs[0];
+    const base = free.center[2];
+    const lim = proposePontics(arch, LOWER_ORDER, widths, slab(base + 3.4)).specs[0];
+    expect(lim.height).toBeCloseTo(3.1, 1);
+    expect(lim.height).toBeLessThan(free.height);
+    expect(lim.note).toMatch(/limitada/);
+  });
+  it("con mucho espacio no cambia la altura y anota el espacio libre", () => {
+    const { arch, widths } = archWithout([43]);
+    const free = proposePontics(arch, LOWER_ORDER, widths).specs[0];
+    const r = proposePontics(arch, LOWER_ORDER, widths, slab(free.center[2] + free.height + 5)).specs[0];
+    expect(r.height).toBeCloseTo(free.height, 5);
+    expect(r.note).toMatch(/espacio libre/);
+  });
+  it("si la contraria está lejos o no está, no hace nada", () => {
+    const { arch, widths } = archWithout([43]);
+    const free = proposePontics(arch, LOWER_ORDER, widths).specs[0];
+    expect(proposePontics(arch, LOWER_ORDER, widths, slab(free.center[2] + 80)).specs[0].note).toBeUndefined();
+    expect(proposePontics(arch, LOWER_ORDER, widths, []).specs[0].note).toBeUndefined();
+  });
+});

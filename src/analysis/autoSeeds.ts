@@ -30,6 +30,8 @@ export interface AutoSeedInput {
 export interface AutoSeeds {
   /** Una semilla por diente presente, en el orden de `present`. */
   teeth: Vec3[];
+  /** Por diente: la semilla central y dos más a ±¼ del ancho (para ocupar toda la corona). */
+  teethMulti: Vec3[][];
   gum: Vec3[];
   /** Largo de la línea de la arcada (mm). */
   archLength: number;
@@ -173,11 +175,8 @@ export function autoSeeds(inp: AutoSeedInput): AutoSeeds {
   bounds[bounds.length - 1] = Math.max(bounds[bounds.length - 1], bounds[bounds.length - 2] + sc * widths[widths.length - 1] * 0.8);
   const centers = new Map<number, number>();
   span.forEach((f, i) => centers.set(f, (bounds[i] + bounds[i + 1]) / 2));
-  const toothSeeds: Vec3[] = inp.present.map((f) => {
-    const s = centers.get(f);
-    if (s === undefined) throw new Error(`el diente ${f} no está en la arcada`);
-    const q = at(poly, cum, s);
-    const rad = 0.35 * sc * stdWidth(f);
+  const seedNear = (q: [number, number], widthMm: number): Vec3 => {
+    const rad = 0.35 * widthMm;
     let best = top[0], bd = Infinity, ma = 0, mb = 0, cnt = 0;
     for (const p of top) {
       const d = Math.hypot(p.a - q[0], p.b - q[1]);
@@ -193,7 +192,20 @@ export function autoSeeds(inp: AutoSeedInput): AutoSeeds {
       }
     }
     return [inp.positions[3 * best.i], inp.positions[3 * best.i + 1], inp.positions[3 * best.i + 2]] as Vec3;
-  });
+  };
+  const toothSeeds: Vec3[] = [];
+  const toothMulti: Vec3[][] = [];
+  for (const f of inp.present) {
+    const s = centers.get(f);
+    if (s === undefined) throw new Error(`el diente ${f} no está en la arcada`);
+    const w = sc * stdWidth(f);
+    const c = seedNear(at(poly, cum, s), w);
+    toothSeeds.push(c);
+    // semillas extra a ±¼ del ancho: el diente ocupa toda su corona antes de que la encía o el vecino la invadan
+    const extra = [-0.25, 0.25].map((k) => seedNear(at(poly, cum, Math.min(L, Math.max(0, s + k * w))), 0.5 * w));
+    // las muelas son grandes y su centro estimado es el menos fiable: con ellas una sola semilla
+    toothMulti.push(f % 10 >= 6 ? [c] : [c, ...extra]);
+  }
 
   // encía
   const lowCut = hMin + 0.4 * range;
@@ -236,7 +248,7 @@ export function autoSeeds(inp: AutoSeedInput): AutoSeeds {
   // se desbordan sobre ella. Se agregan semillas cada ~3 mm a lo largo de la arcada, a cada lado (vestibular y lingual),
   // bien por debajo del margen gingival (un diente mide como mucho ~10 mm de corona).
   const dense = denseGum(P, poly, cum, hMax, inp.positions);
-  return { teeth: toothSeeds, gum: [...gum, ...dense], archLength: L };
+  return { teeth: toothSeeds, teethMulti: toothMulti, gum: [...gum, ...dense], archLength: L };
 }
 
 export interface Doubt {

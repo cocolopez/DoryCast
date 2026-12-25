@@ -17,6 +17,17 @@ function run(curved: boolean, present = teeth) {
 }
 
 describe("segmentación automática: semillas", () => {
+  it("las semillas extra: 3 por diente salvo muelas (1), y hay encía", () => {
+    const { s } = run(true);
+    expect(s.teethMulti).toHaveLength(s.teeth.length);
+    s.teethMulti.forEach((m, i) => {
+      expect([1, 3]).toContain(m.length);
+      expect(m[0]).toEqual(s.teeth[i]);
+    });
+    expect(s.teethMulti.some((m) => m.length === 3)).toBe(true);
+    expect(s.gum.length).toBeGreaterThanOrEqual(3);
+  });
+
   for (const curved of [true]) {
     it(`cada semilla cae dentro de su diente (arcada en herradura)`, () => {
       const { syn, s } = run(curved);
@@ -38,7 +49,7 @@ describe("segmentación automática: semillas", () => {
   }
   it("con las semillas automáticas la segmentación acierta casi todo", () => {
     const { syn, s } = run(true);
-    const res = segmentTeeth({ positions: syn.positions, index: syn.index, occlusal: UP, options: { gumSpeed: 1 }, seeds: [...teeth.map((t, i) => ({ label: t, point: s.teeth[i] })), ...s.gum.map((p) => ({ label: 0, point: p }))] });
+    const res = segmentTeeth({ positions: syn.positions, index: syn.index, occlusal: UP, options: { gumSpeed: 1 }, seeds: [...teeth.flatMap((t, i) => s.teethMulti[i].map((point) => ({ label: t, point }))), ...s.gum.map((p) => ({ label: 0, point: p }))] });
     let ok = 0, all2 = 0;
     for (let v = 0; v < res.labels.length; v++) {
       if (syn.ambiguous[v]) continue;

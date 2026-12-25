@@ -46,4 +46,11 @@ describe("lazo inteligente", () => {
     expect(snapSeeds(syn.positions, labels, inTooth(45), 0)).toBeNull();
     expect(snapSeeds(syn.positions, new Int16Array(n).fill(44), inTooth(45), 45)).toBeNull();
   });
+
+  it("solo roba superficie de dientes marcados como robables", () => {
+    const newL = Int16Array.from([45, 45, 45, 45]);
+    const oldL = Int16Array.from([0, 44, 46, 45]);
+    expect(snapResult(newL, oldL, [], 45).sort()).toEqual([0, 3]);
+    expect(snapResult(newL, oldL, [], 45, new Set([44])).sort()).toEqual([0, 1, 3]);
+  });
 });

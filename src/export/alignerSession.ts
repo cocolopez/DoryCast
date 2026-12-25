@@ -2,7 +2,8 @@
 
 import { Matrix4 } from "three";
 import type { SetupSession } from "../setup/session";
-import { buildAligner, orientOpen, outward } from "./aligner";
+import { orientOpen, outward } from "./aligner";
+import { runAligner } from "./alignerService";
 import type { AlignerOptions, AlignerResult, AlignerSolid, Progress } from "./aligner";
 
 function transform(positions: ArrayLike<number>, m: Matrix4): number[] {
@@ -36,5 +37,5 @@ export function alignerSolids(s: SetupSession, stage: number, o: { attachments: 
 }
 
 export function buildAlignerStage(s: SetupSession, stage: number, opt: AlignerOptions, inc: { attachments: boolean; pontics: boolean }, onProgress?: (f: number, m: string) => void, signal?: Progress): Promise<AlignerResult | null> {
-  return buildAligner(alignerSolids(s, stage, inc), s.occlusal, opt, onProgress, signal);
+  return runAligner(alignerSolids(s, stage, inc), s.occlusal, opt, onProgress, signal);
 }
