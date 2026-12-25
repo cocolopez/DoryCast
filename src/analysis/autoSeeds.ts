@@ -231,7 +231,12 @@ export function autoSeeds(inp: AutoSeedInput): AutoSeeds {
     if (gum.length >= 3) break;
   }
   if (gum.length < 2) throw new Error("no se encontró encía alrededor de los dientes");
-  return { teeth: toothSeeds, gum, archLength: L };
+
+  // Encía junto a las coronas: en escaneos reales la encía es una franja ancha y con pocas semillas lejanas los dientes
+  // se desbordan sobre ella. Se agregan semillas cada ~3 mm a lo largo de la arcada, a cada lado (vestibular y lingual),
+  // bien por debajo del margen gingival (un diente mide como mucho ~10 mm de corona).
+  const dense = denseGum(P, poly, cum, hMax, inp.positions);
+  return { teeth: toothSeeds, gum: [...gum, ...dense], archLength: L };
 }
 
 export interface Doubt {
@@ -250,6 +255,43 @@ export function doubtfulTeeth(metrics: readonly ToothMetric[]): Doubt[] {
     if (r < 0.6) out.push({ fdi: m.fdi, reason: "ancho muy chico" });
     else if (r > 1.5) out.push({ fdi: m.fdi, reason: "ancho muy grande" });
     else if (med > 0 && m.vertexCount < 0.25 * med) out.push({ fdi: m.fdi, reason: "muy pocos puntos" });
+  }
+  return out;
+}
+
+/** Semillas de encía a lo largo de la arcada, a ambos lados y por debajo del margen gingival. */
+function denseGum(P: { a: number; b: number; h: number; i: number }[], poly: [number, number][], cum: number[], hMax: number, positions: ArrayLike<number>): Vec3[] {
+  const L = cum[cum.length - 1];
+  const out: Vec3[] = [];
+  const STEP = 3;
+  for (let s0 = 1; s0 < L - 1; s0 += STEP) {
+    const [qa, qb] = at(poly, cum, s0);
+    const [ra, rb] = at(poly, cum, Math.min(L, s0 + 1));
+    const [la, lb] = at(poly, cum, Math.max(0, s0 - 1));
+    let ta = ra - la, tb = rb - lb;
+    const tn = Math.hypot(ta, tb) || 1;
+    ta /= tn; tb /= tn;
+    for (const side of [-1, 1]) {
+      // normal lateral = tangente girada 90°
+      const na = -tb * side, nb = ta * side;
+      let best = -1, bs = Infinity;
+      for (let k = 0; k < P.length; k++) {
+        const p = P[k];
+        if (p.h > hMax - 8) continue;
+        const da = p.a - qa, db = p.b - qb;
+        const along = da * ta + db * tb;
+        if (along < -1.5 || along > 1.5) continue;
+        const lat = da * na + db * nb;
+        if (lat < 4 || lat > 10) continue;
+        // preferimos lo más cercano a ~6 mm y a ~10 mm bajo el borde: encía segura sin irse al borde del modelo
+        const score = Math.abs(lat - 6) + 0.3 * Math.abs(p.h - (hMax - 10));
+        if (score < bs) { bs = score; best = k; }
+      }
+      if (best >= 0) {
+        const i = P[best].i;
+        out.push([positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]]);
+      }
+    }
   }
   return out;
 }

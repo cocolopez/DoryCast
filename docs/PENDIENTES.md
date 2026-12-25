@@ -48,3 +48,6 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 - Lazo inteligente hecho (casilla «Ajustar al diente completo»). Límites: solo completa hacia encía o el propio diente (no corrige un diente vecino mal segmentado: para eso se marca con ese diente y sin la casilla); necesita que el resto de la arcada ya esté segmentado y algo de encía a más de 7 mm; probado solo con arcada sintética.
 - Puntos del lazo que caen fuera del modelo se anclan a un plano por el centro de la malla (acompañan la cámara, pero no «pegan» a una superficie).
 - Gesto de dos dedos probado solo con toques simulados (CDP), no en un celular real.
+
+## Escaneos reales (25/12)
+- [ ] Segmentación automática en escaneos reales: mejoró mucho con semillas de encía densas, pero los premolares 34/44 salen ~11 mm (deberían ser ~7) y los incisivos superiores quedan chicos. Falta ubicar las semillas con la topografía real de las coronas (cúspides) y no solo con anchos estándar.

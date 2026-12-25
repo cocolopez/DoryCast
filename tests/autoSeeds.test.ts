@@ -38,7 +38,7 @@ describe("segmentación automática: semillas", () => {
   }
   it("con las semillas automáticas la segmentación acierta casi todo", () => {
     const { syn, s } = run(true);
-    const res = segmentTeeth({ positions: syn.positions, index: syn.index, occlusal: UP, seeds: [...teeth.map((t, i) => ({ label: t, point: s.teeth[i] })), ...s.gum.map((p) => ({ label: 0, point: p }))] });
+    const res = segmentTeeth({ positions: syn.positions, index: syn.index, occlusal: UP, options: { gumSpeed: 1 }, seeds: [...teeth.map((t, i) => ({ label: t, point: s.teeth[i] })), ...s.gum.map((p) => ({ label: 0, point: p }))] });
     let ok = 0, all2 = 0;
     for (let v = 0; v < res.labels.length; v++) {
       if (syn.ambiguous[v]) continue;
