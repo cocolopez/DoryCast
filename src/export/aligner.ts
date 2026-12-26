@@ -9,7 +9,8 @@
 
 import { Vector3 } from "three";
 import { Vec3 } from "../analysis/vec";
-import { boundaryLoops, signedVolume } from "./geometry";
+import { boundaryLoops, openEdges, signedVolume } from "./geometry";
+import { decimate } from "./decimate";
 import { buildBvh, dilateAxis, meshFromField, signed } from "../idb/tray";
 import type { TrayResult } from "../idb/tray";
 
@@ -21,6 +22,8 @@ export interface AlignerOptions {
   /** Holgura entre el diente y el alineador (mm). */
   clearance: number;
   voxel: number;
+  /** Error máximo (mm) al simplificar la malla final; 0 = sin simplificar. */
+  simplify?: number;
   /** Cuánto se sube el recorte sobre el margen gingival (mm; negativo = baja sobre la encía). */
   offset: number;
   style: TrimStyle;
@@ -28,7 +31,7 @@ export interface AlignerOptions {
   toothOffset: Record<number, number>;
 }
 
-export const DEFAULT_ALIGNER: AlignerOptions = { thickness: 0.5, clearance: 0.05, voxel: 0.22, offset: 0.5, style: "festoneado", toothOffset: {} };
+export const DEFAULT_ALIGNER: AlignerOptions = { thickness: 0.5, clearance: 0.05, voxel: 0.22, simplify: 0.02, offset: 0.5, style: "festoneado", toothOffset: {} };
 
 export interface AlignerSolid {
   /** Diente al que pertenece (0 = póntico, sin margen propio). */
@@ -161,6 +164,7 @@ export async function buildAligner(solids: AlignerSolid[], occlusal: Vec3, opt: 
   }
   const fallback = allH.length ? allH.reduce((a, b) => a + b, 0) / allH.length : 0;
   const warnings: string[] = [];
+  const warnings0 = warnings;
   const noMargin = solids.filter((s) => s.tooth && (margins.get(s.fdi)?.h.length ?? 0) === 0).map((s) => s.fdi);
   if (noMargin.length) warnings.push(`Sin borde gingival detectado en ${noMargin.join(", ")}: se usó la altura media de los demás.`);
 
@@ -217,6 +221,21 @@ export async function buildAligner(solids: AlignerSolid[], occlusal: Vec3, opt: 
   await tick();
   const result = meshFromField(field, [nx, ny, nz], org, h, t0, 0.02);
   if (!result) return null;
+  if ((opt.simplify ?? 0) > 0) {
+    onProgress?.(0.94, "Simplificando la malla…");
+    await tick();
+    const before = result.stats.triangles;
+    const d = decimate(result.positions, result.index, { maxError: opt.simplify!, minRatio: 0.1 });
+    // se acepta solo si no abrió la malla
+    const open = openEdges(d.index, d.positions.length / 3);
+    if (open <= result.stats.openEdges) {
+      result.positions = d.positions;
+      result.index = d.index;
+      result.stats.triangles = d.after;
+      result.stats.openEdges = open;
+      result.stats.volume = signedVolume(d.positions, d.index);
+    } else warnings0.push(`No se simplificó la malla (${before} triángulos).`);
+  }
   let minH = Infinity;
   for (let i = 0; i < result.positions.length; i += 3) minH = Math.min(minH, result.positions[i] * v[0] + result.positions[i + 1] * v[1] + result.positions[i + 2] * v[2]);
   if (result.stats.openEdges > result.stats.triangles * 0.002) warnings.push(`La malla tiene ${result.stats.openEdges} aristas abiertas: revisala antes de imprimir.`);

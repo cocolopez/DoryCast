@@ -603,3 +603,7 @@ body.android #sp-ax { touch-action: none; }
 .tl-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .tl-over { color: #b36b00; }
 .tl-form { margin-top: 8px; }
+
+/* Foto del paciente sobre el visor (alinear modelos con la cara) */
+#photo-overlay { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; z-index: 4; user-select: none; touch-action: none; transform-origin: center; }
+#photo-overlay.moving { cursor: move; outline: 2px dashed #FEC605; }

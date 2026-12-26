@@ -520,6 +520,33 @@ export class Viewer {
     this.controls.update();
   }
 
+  /** Punto del mundo del modelo visible bajo (clientX, clientY), o null. */
+  worldPointAt(clientX: number, clientY: number): [number, number, number] | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    (this.raycaster as any).firstHitOnly = true;
+    const targets = Object.values(this.meshes).filter((m) => m!.visible) as Mesh[];
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    return hit ? [hit.point.x, hit.point.y, hit.point.z] : null;
+  }
+
+  /** Posición en px del visor (respecto del lienzo) de un punto del mundo; null si queda detrás de la cámara. */
+  projectWorld(p: [number, number, number]): [number, number] | null {
+    const v = new Vector3(p[0], p[1], p[2]).project(this.camera);
+    if (v.z > 1) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height];
+  }
+
+  /** Coloca la cámara (arriba = Z) en `pos` mirando a `target`. */
+  setCameraPose(pos: [number, number, number], target: [number, number, number]): void {
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(...pos);
+    this.controls.target.set(...target);
+    this.controls.update();
+  }
+
   /** Gira la cámara alrededor del objetivo: `az` grados sobre el eje vertical y `el` hacia arriba/abajo. */
   orbitBy(az: number, el: number): void {
     const t = this.controls.target;

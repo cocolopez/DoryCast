@@ -48,6 +48,7 @@ export function cleanOptions(o: Partial<AlignerOptions> | undefined): AlignerOpt
     thickness: num(o?.thickness, 0.3, 1.5, DEFAULT_ALIGNER.thickness),
     clearance: num(o?.clearance, 0, 0.3, DEFAULT_ALIGNER.clearance),
     voxel: DEFAULT_ALIGNER.voxel,
+    simplify: DEFAULT_ALIGNER.simplify,
     offset: num(o?.offset, -2, 3, DEFAULT_ALIGNER.offset),
     style: o?.style === "recto" ? "recto" : "festoneado",
     toothOffset: t,

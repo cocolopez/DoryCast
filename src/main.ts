@@ -65,6 +65,8 @@ import { makeIdbArch } from "./idb/placement";
 import type { IdbArch } from "./idb/placement";
 import { FollowupController } from "./ui/followupPanel";
 import { TimelineController } from "./ui/timelinePanel";
+import { PhotoOverlay } from "./ui/photoOverlay";
+import { MAX_PAIRS, MIN_PAIRS, PhotoFit, pointName } from "./ui/photoFit";
 import { AndrewsController } from "./ui/andrewsPanel";
 import { FlowController } from "./ui/flowPanel";
 import type { AndrewsInput } from "./ui/andrewsPanel";
@@ -191,6 +193,13 @@ $("#app").innerHTML = `
 `;
 
 const viewer = new Viewer($("#viewport"));
+const photo = new PhotoOverlay($("#stage"), () => { /* sin acción */ });
+const photoFit = new PhotoFit($("#stage"), viewer, () => photo.element, () => { if (state.tool === "modelos") renderPanel(); },
+  (r) => {
+    // el balanceo de la cámara es 0: se compensa girando la foto; el campo de visión estimado se aplica a la cámara del visor
+    photo.set({ rot: -r.rollDeg });
+    if (Math.abs(r.fov - viewer.camera.fov) > 0.01) { viewer.camera.fov = r.fov; viewer.camera.updateProjectionMatrix(); }
+  });
 let toastTimer = 0;
 const status = (msg: string): void => {
   $("#status").textContent = msg;
@@ -884,6 +893,8 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     cbct.reset();
     followup.reset();
     timeline.reset();
+    photoFit.cancel();
+    photo.remove();
     delete state.seg[arch];
     setup?.invalidate(arch);
     andrews?.invalidate(arch);
@@ -957,6 +968,7 @@ interface CaseData {
   andrews?: ReturnType<AndrewsController["exportState"]>;
   flow?: ReturnType<FlowController["exportState"]>;
   timeline?: ReturnType<TimelineController["exportState"]>;
+  photo?: ReturnType<PhotoOverlay["exportState"]>;
   idbCustom?: ReturnType<IdbController["exportCustom"]>;
 }
 
@@ -981,6 +993,7 @@ async function saveCase(): Promise<void> {
       andrews: andrews.exportState(),
       flow: flow.exportState(),
       timeline: timeline.exportState(),
+      photo: photo.exportState(),
       idbCustom: idb.exportCustom(),
     };
     const blobs: Record<string, Uint8Array> = {};
@@ -1051,6 +1064,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   cbct.importState(data.cbct);
   followup.importState(data.followup, (k) => blobs[k]);
   timeline.importState(data.timeline);
+  photo.importState(data.photo);
   andrews.importState(data.andrews);
   flow.importState(data.flow);
   applyVisibility();
@@ -1204,6 +1218,28 @@ function renderPanel(): void {
   shownTool = state.tool;
 }
 
+function photoFitHtml(): string {
+  const f = photoFit;
+  const undo = (n: number): string => `<button class="btn small" id="pf-undo" ${n ? "" : "disabled"}>Deshacer último</button>`;
+  if (f.phase === "photo") {
+    const n = f.photoPts.length;
+    return `<h3>Alinear por puntos</h3>
+      <p class="sub"><b>Paso 1 de 2 · en la FOTO.</b> ${n < MAX_PAIRS ? `Tocá: ${pointName(n)} (punto ${n + 1}).` : "Llegaste al máximo de puntos."} Marcá entre ${MIN_PAIRS} y ${MAX_PAIRS}; cuanto más separados, mejor. Con 6 o más también se estima el campo de visión.</p>
+      <div class="row"><button class="btn small" id="pf-next" ${n < MIN_PAIRS ? "disabled" : ""}>Seguir con el modelo (${n})</button>${undo(n)}<button class="btn small" id="pf-cancel">Cancelar</button></div>`;
+  }
+  if (f.phase === "model") {
+    const n = f.modelPts.length, total = f.photoPts.length;
+    return `<h3>Alinear por puntos</h3>
+      <p class="sub"><b>Paso 2 de 2 · en el MODELO.</b> ${n < total ? `Tocá el mismo punto: ${pointName(n)} (punto ${n + 1} de ${total}). Podés mover la cámara para verlo mejor.` : "Listo: calculá la posición."}</p>
+      <div class="row"><button class="btn small" id="pf-calc" ${n < total ? "disabled" : ""}>Calcular</button>${undo(n)}<button class="btn small" id="pf-cancel">Cancelar</button></div>`;
+  }
+  const e = f.lastError;
+  return `<h3>Alinear por puntos</h3>
+    <p class="sub">Marcás ${MIN_PAIRS}–${MAX_PAIRS} puntos reconocibles en la foto (bordes incisales, puntas de caninos, línea media…) y los mismos en el modelo; el programa coloca la cámara para que coincidan y gira la foto si estaba inclinada.</p>
+    ${e ? `<p class="sub">Último ajuste: error medio ${e.mean.toFixed(1)} px, máximo ${e.max.toFixed(1)} px · giro de la foto ${(-e.roll).toFixed(1)}° · campo de visión ${e.fov.toFixed(0)}°.${e.mean > 15 ? ` Es alto: el punto ${e.worst + 1} es el que peor coincide (${e.worstErr.toFixed(0)} px); revisalo o repetí el marcado.` : ""}</p>` : ""}
+    <div class="row"><button class="btn small" id="pf-start">${e ? "Repetir" : "Marcar puntos"}</button></div>`;
+}
+
 function panelModelos(): void {
   const panel = hosts.modelos;
   const archRow = (arch: Arch, label: string): string => {
@@ -1228,8 +1264,46 @@ function panelModelos(): void {
     <div class="row"><span class="grow sub">Eje vertical del archivo</span>
       <select id="up-axis"><option value="Z" ${o.upAxis === "Z" ? "selected" : ""}>Z</option><option value="Y" ${o.upAxis === "Y" ? "selected" : ""}>Y</option></select></div>
     <div class="row"><label class="grow sub" for="flip">Invertir arriba/abajo</label><input type="checkbox" id="flip" ${o.flip ? "checked" : ""}/></div>
-    <p class="note">La superior debe verse arriba en la vista frontal. Las medidas se asumen en milímetros (los archivos STL/PLY no guardan unidades).</p>`;
+    <p class="note">La superior debe verse arriba en la vista frontal. Las medidas se asumen en milímetros (los archivos STL/PLY no guardan unidades).</p>
+    <h3>Foto del paciente</h3>
+    ${photo.hasPhoto ? `
+      <p class="sub">${esc(photo.fileName)} · se ve encima del visor. Poné la vista frontal y acomodá los modelos con la cámara (órbita y zoom) hasta que coincidan.</p>
+      <div class="row"><label class="grow sub" for="ph-vis">Mostrar la foto</label><input type="checkbox" id="ph-vis" ${photo.state.visible ? "checked" : ""}/></div>
+      ${([["opacity", "Transparencia", 0.05, 1, 0.05], ["scale", "Tamaño", 0.1, 3, 0.01], ["rot", "Giro (°)", -45, 45, 0.5]] as const).map(([k, l, mn, mx, st]) => `<div class="row"><span class="sub" style="width:92px">${l}</span><input type="range" class="grow" data-ph="${k}" min="${mn}" max="${mx}" step="${st}" value="${photo.state[k]}"/></div>`).join("")}
+      <div class="row"><label class="grow sub" for="ph-flip">Espejar</label><input type="checkbox" id="ph-flip" ${photo.state.flip ? "checked" : ""}/></div>
+      <div class="row"><label class="grow sub" for="ph-move">Mover la foto con el mouse/dedo (rueda = tamaño)</label><input type="checkbox" id="ph-move" ${photo.moving ? "checked" : ""}/></div>
+      <div class="row"><button class="btn small" id="ph-reset">Reiniciar la foto</button><button class="btn small" id="ph-change">Cambiar</button><button class="btn small danger" id="ph-del">Quitar</button></div>
+      ${photoFitHtml()}
+      <p class="note">La foto se guarda reducida dentro del caso (.dory) y no sale en los informes.</p>`
+    : `<p class="sub">Cargá una foto de frente (rostro o sonrisa) para compararla con los modelos.</p>
+      <div class="row"><button class="btn small" id="ph-open">Cargar foto</button></div>`}`;
   bindGuide(panel, "modelos", renderPanel);
+  const pickPhoto = (): void => {
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = "image/*";
+    inp.addEventListener("change", () => {
+      const f = inp.files?.[0];
+      if (!f) return;
+      photo.load(f);
+      viewer.setView("frontal");
+      renderPanel();
+    });
+    inp.click();
+  };
+  panel.querySelector("#pf-start")?.addEventListener("click", () => { viewer.setView("frontal"); photo.setMoving(false); photoFit.start(); });
+  panel.querySelector("#pf-next")?.addEventListener("click", () => photoFit.toModel());
+  panel.querySelector("#pf-cancel")?.addEventListener("click", () => photoFit.cancel());
+  panel.querySelector("#pf-undo")?.addEventListener("click", () => photoFit.undo());
+  panel.querySelector("#pf-calc")?.addEventListener("click", () => { if (!photoFit.compute()) status("No se pudo calcular la posición."); });
+  panel.querySelector("#ph-open")?.addEventListener("click", pickPhoto);
+  panel.querySelector("#ph-change")?.addEventListener("click", pickPhoto);
+  panel.querySelector("#ph-del")?.addEventListener("click", () => { photoFit.cancel(); photo.remove(); viewer.camera.fov = 35; viewer.camera.updateProjectionMatrix(); renderPanel(); });
+  panel.querySelector("#ph-reset")?.addEventListener("click", () => { photo.reset(); photo.setMoving(false); renderPanel(); });
+  panel.querySelector("#ph-vis")?.addEventListener("change", (e) => photo.set({ visible: (e.target as HTMLInputElement).checked }));
+  panel.querySelector("#ph-flip")?.addEventListener("change", (e) => photo.set({ flip: (e.target as HTMLInputElement).checked }));
+  panel.querySelector("#ph-move")?.addEventListener("change", (e) => photo.setMoving((e.target as HTMLInputElement).checked));
+  panel.querySelectorAll<HTMLInputElement>("[data-ph]").forEach((r) => r.addEventListener("input", () => photo.set({ [r.dataset.ph as string]: Number(r.value) })));
   panel.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => b.addEventListener("click", () => askFile(b.dataset.open as Arch)));
   panel.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => {

@@ -67,3 +67,5 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 
 - Segmentación automática en escaneos reales: los anchos de algunos dientes (14, 15, 21, 26) siguen siendo poco confiables porque dependen de la posición de las semillas; falta ubicarlas por cúspide/surco. Revisar con el lazo.
 - Superficie CBCT y alineador: mejoras hechas sin ver un DICOM real ni el resultado en el teléfono; falta validar con datos reales.
+
+- Foto del paciente: no sirven las fotos oclusales (la cámara del visor mantiene «arriba = Z» y mirando desde arriba se degenera); el cálculo no se probó con una foto de rostro real dentro de la app.
