@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KIND_LABEL, addDays, applySuggested, cleanTimeline, daysBetween, formatDate, parseISO, relative, reportRows, sortVisits, suggestChanges, summarize, toIcs, type Visit } from "../src/analysis/timeline";
+import { KIND_LABEL, addDays, applySuggested, cleanTimeline, daysBetween, formatDate, parseISO, relative, reportRows, scanLinks, sortVisits, suggestChanges, summarize, toIcs, visitFromScan, type ScanRef, type Visit } from "../src/analysis/timeline";
 
 const v = (id: string, date: string, extra: Partial<Visit> = {}): Visit => ({ id, date, kind: "control", note: "", done: false, ...extra });
 
@@ -74,5 +74,22 @@ describe("línea de tiempo del caso", () => {
     expect(r[0]).toEqual(["01/01/2026", "Control", "", "", "Pendiente"]);
     expect(r[1]).toEqual(["01/02/2026", "Control", "3", "ok", "Hecha"]);
     expect(sortVisits([v("b", "2026-02-01"), v("a", "2026-01-01")])[0].id).toBe("a");
+  });
+});
+
+describe("vínculo con escaneos de seguimiento", () => {
+  const v = (id: string, date: string, kind: Visit["kind"] = "control"): Visit => ({ id, date, kind, note: "", done: false });
+  const sc = (date: string, arch = "Inferior"): ScanRef => ({ arch, name: "control.stl", date });
+  it("vincula por fecha, prefiere la cita de estudio y deja sin vincular el resto", () => {
+    const visits = [v("a", "2026-12-01"), v("b", "2026-12-01", "estudio"), v("c", "2026-12-20")];
+    const r = scanLinks(visits, [sc("2026-12-01"), sc("2026-12-05"), sc("")]);
+    expect(r.linked.get("b")).toHaveLength(1);
+    expect(r.linked.has("a")).toBe(false);
+    expect(r.missing.map((x) => x.date)).toEqual(["2026-12-05"]);
+  });
+  it("crea la cita del escaneo: hecha si ya pasó, pendiente si es futura", () => {
+    expect(visitFromScan([], sc("2026-12-05"), "2026-12-25")).toMatchObject({ kind: "estudio", date: "2026-12-05", done: true });
+    expect(visitFromScan([], sc("2027-01-05"), "2026-12-25").done).toBe(false);
+    expect(visitFromScan([], sc("2026-12-05", "Superior"), "2026-12-25").note).toContain("Superior");
   });
 });

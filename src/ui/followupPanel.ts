@@ -17,6 +17,7 @@ import type { V3 } from "../cbct/volume";
 import { guideHtml, bindGuide } from "./guide";
 import { isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
+import { isoDate, parseISO } from "../analysis/timeline";
 
 export interface FollowupInput {
   /** Etiqueta por vértice (FDI o 0 = encía). */
@@ -47,6 +48,8 @@ type View = "initial" | "follow" | "both" | "map";
 export interface FollowupState {
   arch: Arch;
   name: string;
+  /** Fecha del escaneo (YYYY-MM-DD); vacía si no se sabe. */
+  date?: string;
   /** Inicial → posterior (columnas). Null si todavía no se alineó. */
   matrix: number[] | null;
   pairs: { a: Vec3; b: Vec3 }[];
@@ -81,6 +84,7 @@ const ARCHES: Arch[] = ["upper", "lower"];
 /** Estado de seguimiento de una arcada (la que no está en pantalla se guarda acá). */
 interface Slot {
   name: string;
+  date: string;
   raw: ArrayBuffer;
   bvh: MeshBVH | null;
   mif: Matrix4 | null;
@@ -102,6 +106,8 @@ export class FollowupController {
   active = false;
   private arch: Arch = "upper";
   private name = "";
+  /** Fecha del escaneo posterior (YYYY-MM-DD), por defecto la del archivo; editable. */
+  private date = "";
   private raw: ArrayBuffer | null = null;
   private bvh: MeshBVH | null = null;
   private mif: Matrix4 | null = null;
@@ -168,18 +174,19 @@ export class FollowupController {
     this.zone = null;
     this.zoneKind = null;
     this.name = "";
+    this.date = "";
     this.view = "both";
   }
 
   private capture(): Slot | undefined {
     if (!this.raw) return undefined;
-    return { name: this.name, raw: this.raw, bvh: this.bvh, mif: this.mif, pairs: this.pairs, info: this.info, rows: this.rows, values: this.values, stats: this.stats, zone: this.zone, zoneKind: this.zoneKind, view: this.view };
+    return { name: this.name, date: this.date, raw: this.raw, bvh: this.bvh, mif: this.mif, pairs: this.pairs, info: this.info, rows: this.rows, values: this.values, stats: this.stats, zone: this.zone, zoneKind: this.zoneKind, view: this.view };
   }
 
   private apply(sl: Slot | undefined): void {
     this.clearFields();
     if (!sl) return;
-    Object.assign(this, { name: sl.name, raw: sl.raw, bvh: sl.bvh, mif: sl.mif, pairs: sl.pairs, info: sl.info, rows: sl.rows, values: sl.values, stats: sl.stats, zone: sl.zone, zoneKind: sl.zoneKind, view: sl.view });
+    Object.assign(this, { name: sl.name, date: sl.date, raw: sl.raw, bvh: sl.bvh, mif: sl.mif, pairs: sl.pairs, info: sl.info, rows: sl.rows, values: sl.values, stats: sl.stats, zone: sl.zone, zoneKind: sl.zoneKind, view: sl.view });
   }
 
   /** Pasa a trabajar con la otra arcada, conservando lo hecho en la actual. */
@@ -201,7 +208,7 @@ export class FollowupController {
 
   private stateOf(a: Arch, sl: Slot): FollowupState {
     return {
-      arch: a, name: sl.name, matrix: sl.mif ? sl.mif.toArray() : null, pairs: sl.pairs.map((p) => ({ a: [...p.a] as Vec3, b: [...p.b] as Vec3 })),
+      arch: a, name: sl.name, date: sl.date || undefined, matrix: sl.mif ? sl.mif.toArray() : null, pairs: sl.pairs.map((p) => ({ a: [...p.a] as Vec3, b: [...p.b] as Vec3 })),
       info: sl.info, view: sl.view, scale: this.scale, signed: this.signed, rows: sl.rows, zoneKind: sl.zone ? sl.zoneKind : null,
     };
   }
@@ -212,6 +219,11 @@ export class FollowupController {
     if (cur) m[this.arch] = cur;
     else delete m[this.arch];
     return ARCHES.filter((a) => m[a]).map((a) => [a, m[a]!]);
+  }
+
+  /** Escaneos de seguimiento cargados con su fecha (para vincularlos con las citas). */
+  scans(): { arch: Arch; name: string; date: string }[] {
+    return this.allSlots().map(([a, sl]) => ({ arch: a, name: sl.name, date: sl.date }));
   }
 
   /** Estado de todas las arcadas con escaneo posterior (una entrada por arcada). */
@@ -249,6 +261,7 @@ export class FollowupController {
         this.clearFields();
         const raw = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength) as ArrayBuffer;
         this.install(raw, st.name);
+        this.date = parseISO(st.date ?? "") ? st.date! : "";
         this.mif = st.matrix ? new Matrix4().fromArray(st.matrix) : null;
         this.pairs = st.pairs ?? [];
         this.info = st.info ?? "";
@@ -296,7 +309,7 @@ export class FollowupController {
     if (!this.raw || !this.mif) return null;
     this.ensureMap();
     const rep: FollowupReport = {
-      arch: archName(this.arch), scan: this.name, info: this.info, scale: this.scale, signed: this.signed, stats: this.stats,
+      arch: archName(this.arch), scan: this.name + (this.date ? ` (${this.date.split("-").reverse().join("/")})` : ""), info: this.info, scale: this.scale, signed: this.signed, stats: this.stats,
       rows: this.rows ? movementRows(this.rows) : [],
     };
     if (this.values) {
@@ -341,6 +354,8 @@ export class FollowupController {
       this.stats = null;
       this.info = "";
       this.install(raw, file.name);
+      // la fecha del archivo es, casi siempre, la del escaneo (se puede corregir)
+      this.date = file.lastModified ? isoDate(new Date(file.lastModified)) : "";
       this.view = "both";
       this.d.viewer.setFollowupPose(this.arch, new Matrix4());
       this.d.status(`Escaneo posterior: ${file.name}. Alinealo con el inicial (paso 3).`);
@@ -600,6 +615,7 @@ export class FollowupController {
       <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="fu-open">Abrir escaneo posterior…</button>
         <input type="file" id="fu-file" hidden /><button class="btn small" id="fu-del" ${has ? "" : "disabled"}>Quitar el escaneo posterior</button></div>
       <div class="sub">${has ? esc(this.name) : "Todavía no hay escaneo posterior."}</div>
+      ${has ? `<div class="row"><span class="grow sub">Fecha del escaneo</span><input type="date" id="fu-date" value="${this.date}" style="width:150px"/></div>` : ""}
       ${has ? this.alignHtml(aligned, seg, zoneTxt) : ""}
       ${has ? `<h3>4. Ver</h3><div class="chips" style="grid-template-columns:repeat(2,1fr)">${viewBtns}</div>
         ${this.view === "map" ? this.mapHtml(stats) : ""}` : ""}
@@ -666,6 +682,11 @@ export class FollowupController {
       const f = file.files?.[0];
       file.value = "";
       if (f) void this.openScan(f);
+    });
+    q<HTMLInputElement>("#fu-date")?.addEventListener("change", (e) => {
+      const v = (e.target as HTMLInputElement).value;
+      this.date = parseISO(v) ? v : "";
+      this.d.rerender();
     });
     on("#fu-del", () => this.remove());
     on("#fu-pair", () => this.pairFlow());

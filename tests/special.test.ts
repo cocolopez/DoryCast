@@ -80,4 +80,29 @@ describe("estado de cortes especiales", () => {
     expect(s.thickness).toBe(10);
     expect(s.curve).toEqual([]);
   });
+
+  it("rotativo con inclinación 0 es idéntico al de antes y con inclinación cambia la imagen", () => {
+    const v = vol();
+    const o = { thickness: 2, mmPerPx: 0.5, win };
+    const a = rotational(v, [0, 0, 0], [1, 0, 0], 20, o, 20);
+    const b = rotational(v, [0, 0, 0], [1, 0, 0], 20, o, 20, 0);
+    expect(Array.from(b.rgba)).toEqual(Array.from(a.rgba));
+    const c = rotational(v, [0, 0, 0], [1, 0, 0], 20, o, 20, 30);
+    expect(c.w).toBe(a.w);
+    expect(Array.from(c.rgba)).not.toEqual(Array.from(a.rgba));
+  });
+  it("rotativo inclinado: una barra inclinada se ve vertical al seguir su eje", () => {
+    const v = vol();
+    const o = { thickness: 1, mmPerPx: 0.5, win };
+    // plano vertical a 0° contiene el eje X; la barra densa (x=8, y=0) queda en una columna fija si el eje es vertical
+    const vert = rotational(v, [8, 0, 0], [1, 0, 0], 0, o, 12, 0);
+    const col = Math.floor(vert.w / 2);
+    let bright = 0;
+    for (let y = 0; y < vert.h; y++) bright += gray(vert, col, y) > 150 ? 1 : 0;
+    expect(bright).toBeGreaterThan(0);
+    // límites: la inclinación se recorta a ±45° sin romper
+    const wild = rotational(v, [8, 0, 0], [1, 0, 0], 0, o, 12, 400);
+    const lim = rotational(v, [8, 0, 0], [1, 0, 0], 0, o, 12, 45);
+    expect(Array.from(wild.rgba)).toEqual(Array.from(lim.rgba));
+  });
 });

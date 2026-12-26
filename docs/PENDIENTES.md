@@ -58,3 +58,12 @@ Lista viva de límites que quedaron sin resolver. Al terminar todas las etapas s
 ## Alineadores (25/12)
 - [ ] La aceleración por varias etapas a la vez no se pudo medir (el entorno de prueba tiene 2 núcleos: arma de a una; 7 etapas ≈ 108 s). En un equipo con más núcleos debería acercarse a dividir el tiempo por 2–3.
 - [ ] Tamaño: ~4,5 MB por etapa comprimida (≈190 mil triángulos a 0,22 mm). Para bajarlo sin perder detalle hace falta simplificar la malla (colapso de aristas), no hecho; mientras tanto se puede subir la resolución del voxel.
+
+## Citas y escaneos (25/12)
+- [ ] El vínculo es por fecha exacta (mismo día); no hay vínculo explícito cita↔escaneo ni hora de la cita. La fecha por defecto es la del archivo, que puede no ser la del escaneo si el archivo se copió o descargó (por eso es editable).
+
+## Corte rotativo inclinado (25/12)
+- [ ] La inclinación es un número (grados hacia el punto 0°), no se marca el eje del diente con dos puntos en 3D ni se toma del eje del diente segmentado. Probado con el fantoma sintético, no con un CBCT real.
+
+- Segmentación automática en escaneos reales: los anchos de algunos dientes (14, 15, 21, 26) siguen siendo poco confiables porque dependen de la posición de las semillas; falta ubicarlas por cúspide/surco. Revisar con el lazo.
+- Superficie CBCT y alineador: mejoras hechas sin ver un DICOM real ni el resultado en el teléfono; falta validar con datos reales.

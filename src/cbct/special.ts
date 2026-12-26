@@ -41,8 +41,7 @@ export function upAxis(v: Volume): V3 {
 }
 
 /** Rango del volumen proyectado sobre `up` (mm). */
-export function upRange(v: Volume): [number, number] {
-  const up = upAxis(v);
+export function upRange(v: Volume, up: V3 = upAxis(v)): [number, number] {
   let lo = Infinity, hi = -Infinity;
   for (const i of [0, v.nx - 1]) for (const j of [0, v.ny - 1]) for (const k of [0, v.nz - 1]) {
     const d = dot(applyM(v.toPatient, [i, j, k]), up);
@@ -171,12 +170,22 @@ export function rotateAboutUp(dir0: V3, up: V3, deg: number): V3 {
   return norm([d[0] * Math.cos(a) + w[0] * Math.sin(a), d[1] * Math.cos(a) + w[1] * Math.sin(a), d[2] * Math.cos(a) + w[2] * Math.sin(a)]);
 }
 
-/** Rotativo: plano vertical que contiene el eje (vertical por `center`) y la dirección `dir0` girada `angle` grados. */
-export function rotational(v: Volume, center: V3, dir0: V3, angle: number, o: SpecialOptions, widthMm?: number): SpecialImage {
-  const up = upAxis(v);
-  const d = rotateAboutUp(dir0, up, angle);
+export const MAX_TILT = 45;
+
+/**
+ * Rotativo: el corte contiene un eje que pasa por `center` y se gira `angle` grados alrededor de él.
+ * El eje es vertical (`tilt` = 0) o está inclinado `tilt` grados desde la vertical hacia `dir0` (p. ej. el eje de un diente
+ * inclinado). A 0° el plano es el que contiene el eje y la dirección `dir0` (en el plano inclinado).
+ */
+export function rotational(v: Volume, center: V3, dir0: V3, angle: number, o: SpecialOptions, widthMm?: number, tilt = 0): SpecialImage {
+  const up0 = upAxis(v);
+  const t = (Math.max(-MAX_TILT, Math.min(MAX_TILT, Number.isFinite(tilt) ? tilt : 0)) * Math.PI) / 180;
+  const h0 = norm(add(dir0, up0, -dot(dir0, up0)));
+  const up = norm([up0[0] * Math.cos(t) + h0[0] * Math.sin(t), up0[1] * Math.cos(t) + h0[1] * Math.sin(t), up0[2] * Math.cos(t) + h0[2] * Math.sin(t)]);
+  const ref = norm([h0[0] * Math.cos(t) - up0[0] * Math.sin(t), h0[1] * Math.cos(t) - up0[1] * Math.sin(t), h0[2] * Math.cos(t) - up0[2] * Math.sin(t)]);
+  const d = rotateAboutUp(ref, up, angle);
   const n = norm(cross(up, d));
-  const [lo, hi] = upRange(v);
+  const [lo, hi] = upRange(v, up);
   const ext = Math.hypot(v.max[0] - v.min[0], v.max[1] - v.min[1]);
   const width = widthMm ?? Math.min(ext, 120);
   const wPx = Math.max(1, Math.round(width / o.mmPerPx));

@@ -14,6 +14,7 @@
 // No depende del DOM ni de three.js: corre igual en un Web Worker o en Node.
 
 import type { Vec3 } from "./vec";
+import { normalize } from "./vec";
 
 /** label > 0: número FDI del diente; label 0: encía. */
 export interface SegSeed {
@@ -34,7 +35,12 @@ export interface SegOptions {
   smoothIterations: number;
   /** Pasadas de suavizado de normales antes de medir la concavidad. */
   normalSmoothing: number;
+  /** Recorta cada diente a una altura de corona razonable sobre su borde incisal/oclusal (el resto pasa a encía). */
+  crownClip: boolean;
 }
+
+/** Superficie máxima (mm²) de un parche de encía rodeado por un solo diente para considerarlo un hueco. */
+const MAX_HOLE_MM2 = 30;
 
 export const DEFAULT_SEG_OPTIONS: SegOptions = {
   concavityWeight: 25,
@@ -43,7 +49,14 @@ export const DEFAULT_SEG_OPTIONS: SegOptions = {
   reachMm: 16,
   smoothIterations: 2,
   normalSmoothing: 1,
+  crownClip: false,
 };
+
+/** Altura clínica máxima de la corona (mm) según el tipo de diente FDI, con un poco de margen. */
+export function maxCrownHeight(fdi: number): number {
+  const k = fdi % 10;
+  return k <= 2 ? 10.5 : k === 3 ? 11 : k <= 5 ? 9 : 8.5;
+}
 
 export interface SegInput {
   /** xyz de cada vértice original. */
@@ -426,6 +439,58 @@ export function segmentTeeth(input: SegInput): SegResult {
   // Cierra los huecos finos: un vértice de "encía" rodeado por dos dientes distintos
   // es el fondo de un surco interdental, no encía; pasa al diente con más vecinos.
   out = closeInterdentalGaps(out, g);
+
+  // Huecos: un parche de «encía» chico rodeado por un solo diente (una mancha en medio de la corona) es parte del diente.
+  if (opt.crownClip) {
+    const maxVerts = Math.max(20, Math.round(MAX_HOLE_MM2 / (area / g.n)));
+    const seen = new Uint8Array(g.n);
+    const stack: number[] = [];
+    for (let s0 = 0; s0 < g.n; s0++) {
+      if (out[s0] !== 0 || seen[s0]) continue;
+      const comp: number[] = [s0];
+      seen[s0] = 1;
+      stack.push(s0);
+      let owner = -1, mixed = false;
+      while (stack.length) {
+        const v = stack.pop()!;
+        for (let e = adjStart[v]; e < adjStart[v + 1]; e++) {
+          const u = adj[e];
+          if (out[u] === 0) {
+            if (!seen[u]) {
+              seen[u] = 1;
+              comp.push(u);
+              stack.push(u);
+            }
+          } else if (owner === -1) owner = out[u];
+          else if (owner !== out[u]) mixed = true;
+        }
+      }
+      if (comp.length > maxVerts) continue; // demasiado grande: es la encía de verdad
+      if (!mixed && owner > 0) for (const v of comp) out[v] = owner;
+    }
+  }
+
+  // Corona: en escaneos reales la encía vestibular sube mucho y el diente se desborda sobre ella aunque haya un surco.
+  // Se mide la altura de cada diente sobre su borde incisal/oclusal (percentil 97, resistente a picos) y lo que quede
+  // más abajo que la corona clínica máxima vuelve a ser encía.
+  if (opt.crownClip) {
+    const ou = normalize(input.occlusal);
+    const byLabel = new Map<number, number[]>();
+    for (let v = 0; v < g.n; v++) {
+      const L = out[v];
+      if (L <= 0) continue;
+      let a = byLabel.get(L);
+      if (!a) byLabel.set(L, (a = []));
+      a.push(v);
+    }
+    const hOf = (v: number): number => pos[3 * v] * ou[0] + pos[3 * v + 1] * ou[1] + pos[3 * v + 2] * ou[2];
+    for (const [L, ids] of byLabel) {
+      const hs = ids.map(hOf).sort((a, b) => a - b);
+      const top = hs[Math.min(hs.length - 1, Math.floor(hs.length * 0.97))];
+      const cut = top - maxCrownHeight(L);
+      for (const v of ids) if (hOf(v) < cut) out[v] = 0;
+    }
+  }
 
   // Cada diente conserva solo la parte conectada a su semilla.
   const queue = new Int32Array(g.n);

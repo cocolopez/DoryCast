@@ -2,8 +2,8 @@
 // La lógica (orden, resumen, calendario, .ics) está en src/analysis/timeline.ts. Se guarda en el .dory (campo `timeline`).
 
 import {
-  KINDS, KIND_LABEL, applySuggested, cleanTimeline, formatDate, isoDate, newId, parseISO, relative, reportRows, sortVisits, suggestChanges, summarize, toIcs,
-  type Visit, type VisitKind,
+  KINDS, KIND_LABEL, applySuggested, cleanTimeline, formatDate, isoDate, newId, parseISO, relative, reportRows, scanLinks, sortVisits, suggestChanges, summarize, toIcs, visitFromScan,
+  type ScanRef, type Visit, type VisitKind,
 } from "../analysis/timeline";
 
 export interface TimelineDeps {
@@ -12,6 +12,8 @@ export interface TimelineDeps {
   rerender(): void;
   /** Cantidad de etapas del setup (0 si no hay). */
   stages(): number;
+  /** Escaneos de seguimiento cargados, con su fecha. */
+  scans(): ScanRef[];
   caseName(): string;
   save(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
 }
@@ -62,12 +64,14 @@ export class TimelineController {
         ? "No hay citas pendientes por delante."
         : "Todavía no hay citas cargadas.";
     const over = s.overdue.length ? `<div class="sub tl-over">Atrasadas: ${s.overdue.length} (${s.overdue.map((v) => formatDate(v.date)).join(", ")}).</div>` : "";
+    const links = scanLinks(this.visits, this.d.scans());
     const list = sortVisits(this.visits)
       .map((v) => {
         const cls = v.done ? "tl-done" : v.date < today ? "tl-late" : v.date === s.next?.date && v.id === s.next?.id ? "tl-next" : "";
         return `<div class="tl-item ${cls}" data-vid="${esc(v.id)}"><span class="tl-dot"></span>
           <div class="tl-body"><div><b>${formatDate(v.date)}</b> · ${esc(KIND_LABEL[v.kind])}${v.stage !== undefined ? ` · etapa ${v.stage}` : ""}${v.auto ? " · auto" : ""}</div>
           ${v.note ? `<div class="sub">${esc(v.note)}</div>` : ""}
+          ${(links.linked.get(v.id) ?? []).filter((sc) => !v.note.includes(sc.name)).map((sc) => `<div class="sub">Escaneo de seguimiento (${esc(sc.arch)}): ${esc(sc.name)}</div>`).join("")}
           <div class="tl-acts"><label class="chk"><input type="checkbox" data-tl-done="${esc(v.id)}" ${v.done ? "checked" : ""}/> Hecha</label>
             <button class="btn small" data-tl-edit="${esc(v.id)}">Editar</button><button class="btn small" data-tl-del="${esc(v.id)}">Quitar</button></div></div></div>`;
       })
@@ -75,6 +79,7 @@ export class TimelineController {
     h.innerHTML = `<h3>Línea de tiempo del caso</h3>
       <div class="sub" id="tl-head">${head}</div>${over}
       <div class="tl-list">${list || ""}</div>
+      ${links.missing.map((sc, i) => `<div class="row"><button class="btn small" data-tl-scan="${i}">Agregar cita del escaneo del ${formatDate(sc.date)} (${esc(sc.arch)})</button></div>`).join("")}
       <div class="card tl-form"><div class="label">${ed ? "Editar cita" : "Nueva cita"}</div>
         <div class="row"><input type="date" id="tl-date" class="grow" value="${ed?.date ?? today}"/></div>
         <div class="row"><select id="tl-kind" class="grow">${KINDS.map((k) => `<option value="${k}" ${(ed?.kind ?? "control") === k ? "selected" : ""}>${esc(KIND_LABEL[k])}</option>`).join("")}</select>
@@ -114,6 +119,15 @@ export class TimelineController {
       this.d.status("Cita guardada.");
       this.render();
     });
+    h.querySelectorAll<HTMLButtonElement>("[data-tl-scan]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const sc = scanLinks(this.visits, this.d.scans()).missing[Number(b.dataset.tlScan)];
+        if (!sc) return;
+        this.visits = sortVisits([...this.visits, visitFromScan(this.visits, sc, isoDate(new Date()))]);
+        this.d.status("Cita del escaneo agregada.");
+        this.render();
+      }),
+    );
     q("#tl-cancel")?.addEventListener("click", () => {
       this.editing = null;
       this.render();

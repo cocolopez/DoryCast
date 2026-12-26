@@ -176,3 +176,36 @@ export function toIcs(visits: readonly Visit[], caso: string, stamp = new Date()
 export function reportRows(visits: readonly Visit[]): string[][] {
   return sortVisits(visits).map((v) => [formatDate(v.date), KIND_LABEL[v.kind], v.stage !== undefined ? String(v.stage) : "", v.note, v.done ? "Hecha" : "Pendiente"]);
 }
+
+export interface ScanRef {
+  /** «Superior» / «Inferior» */
+  arch: string;
+  name: string;
+  /** YYYY-MM-DD (puede venir vacía si no se sabe) */
+  date: string;
+}
+
+/**
+ * Vincula los escaneos de seguimiento con las citas por fecha: `linked` = escaneos que caen el mismo día de una cita
+ * (por id de cita); `missing` = escaneos con fecha válida que no tienen cita ese día.
+ */
+export function scanLinks(visits: readonly Visit[], scans: readonly ScanRef[]): { linked: Map<string, ScanRef[]>; missing: ScanRef[] } {
+  const linked = new Map<string, ScanRef[]>();
+  const missing: ScanRef[] = [];
+  for (const sc of scans) {
+    if (!parseISO(sc.date)) continue;
+    const hits = visits.filter((v) => v.date === sc.date);
+    if (!hits.length) missing.push(sc);
+    // si hay varias citas el mismo día, se vincula con una de estudio (o la primera)
+    else {
+      const v = hits.find((x) => x.kind === "estudio") ?? hits[0];
+      linked.set(v.id, [...(linked.get(v.id) ?? []), sc]);
+    }
+  }
+  return { linked, missing };
+}
+
+/** Cita «Estudio» creada a partir de un escaneo de seguimiento (hecha si la fecha ya pasó). */
+export function visitFromScan(existing: readonly Visit[], sc: ScanRef, today: string): Visit {
+  return { id: newId(existing), date: sc.date, kind: "estudio", note: `Escaneo de seguimiento (${sc.arch}): ${sc.name}`.slice(0, 300), done: sc.date <= today };
+}

@@ -66,6 +66,8 @@ export interface Margin {
 
 /** Radio horizontal (mm) del aplanado: colapsa los bordes verticales de contacto entre dientes sin perder el festoneado. */
 export const HORIZ = 1.0;
+/** Radio (mm) del promedio que suaviza la altura del borde gingival. */
+export const SMOOTH_R = 1.5;
 
 /** Puntos del margen (xyz, en la posición dada) de cada diente. */
 export function marginPoints(solids: AlignerSolid[], v: Vec3 = [0, 0, 1]): Map<number, Margin> {
@@ -94,7 +96,18 @@ export function marginPoints(solids: AlignerSolid[], v: Vec3 = [0, 0, 1]): Map<n
       }
       h[i] = m;
     }
-    out.set(s.fdi, { pts, h });
+    // suavizado del festoneado: promedio de las alturas vecinas (≤ SMOOTH_R mm) para que un borde irregular no deje dientes o picos en el recorte
+    const hs = new Float32Array(n);
+    const s2 = SMOOTH_R * SMOOTH_R;
+    for (let i = 0; i < n; i++) {
+      let sum = 0, cnt = 0;
+      for (let j = 0; j < n; j++) {
+        const dx = pts[3 * j] - pts[3 * i], dy = pts[3 * j + 1] - pts[3 * i + 1], dz = pts[3 * j + 2] - pts[3 * i + 2];
+        if (dx * dx + dy * dy + dz * dz <= s2) { sum += h[j]; cnt++; }
+      }
+      hs[i] = cnt ? sum / cnt : h[i];
+    }
+    out.set(s.fdi, { pts, h: hs });
   }
   return out;
 }

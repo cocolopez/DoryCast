@@ -21,7 +21,7 @@ export interface IsoOptions {
   keepFraction: number;
   smoothing: number;
 }
-export const DEFAULT_ISO: IsoOptions = { threshold: 400, step: 0, keepFraction: 0.02, smoothing: 4 };
+export const DEFAULT_ISO: IsoOptions = { threshold: 400, step: 0, keepFraction: 0.08, smoothing: 8 };
 
 export interface IsoResult {
   positions: number[];
@@ -66,7 +66,24 @@ export async function buildIsosurface(vol: Volume, opt: IsoOptions = DEFAULT_ISO
   if (gx < 1 || gy < 1 || gz < 1) return null;
   const thr = opt.threshold;
   const d = vol.data, nx = vol.nx, nxy = vol.nx * vol.ny;
-  const val = (i: number, j: number, k: number): number => d[i * step + nx * (j * step) + nxy * (k * step)] - thr;
+  // Campo suavizado: promedio de cada vóxel muestreado con sus vecinos (caja 3×3×3 a escala de `step`), para que el ruido del CBCT
+  // no deje agujeros ni rugosidad en el hueso. Se precalcula una vez en la grilla de muestreo.
+  const sx0 = gx + 1, sy0 = gy + 1, sz0 = gz + 1;
+  const grid = new Float32Array(sx0 * sy0 * sz0);
+  const r = Math.max(1, Math.floor(step / 2));
+  for (let k = 0; k < sz0; k++)
+    for (let j = 0; j < sy0; j++)
+      for (let i = 0; i < sx0; i++) {
+        let sum = 0, cnt = 0;
+        for (let dk = -r; dk <= r; dk += r)
+          for (let dj = -r; dj <= r; dj += r)
+            for (let di = -r; di <= r; di += r) {
+              const x = Math.min(vol.nx - 1, Math.max(0, i * step + di)), y = Math.min(vol.ny - 1, Math.max(0, j * step + dj)), z = Math.min(vol.nz - 1, Math.max(0, k * step + dk));
+              sum += d[x + nx * y + nxy * z]; cnt++;
+            }
+        grid[i + sx0 * j + sx0 * sy0 * k] = sum / cnt;
+      }
+  const val = (i: number, j: number, k: number): number => grid[i + sx0 * j + sx0 * sy0 * k] - thr;
   const posOut: number[] = [];
   const idxOut: number[] = [];
   const cache = new Map<number, number>();

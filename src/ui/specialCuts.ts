@@ -2,7 +2,7 @@
 // La matemática está en src/cbct/special.ts (con pruebas). Todo es orientativo.
 
 import { Volume, V3, WINDOWS, applyM, mprImage } from "../cbct/volume";
-import { DEFAULT_SPECIAL, MAX_THICKNESS, MIN_THICKNESS, SpecialImage, panoramic, rotational } from "../cbct/special";
+import { DEFAULT_SPECIAL, MAX_THICKNESS, MAX_TILT, MIN_THICKNESS, SpecialImage, panoramic, rotational } from "../cbct/special";
 
 export interface SpecialDeps {
   vol(): Volume | null;
@@ -19,6 +19,8 @@ export interface SpecialState {
   mode: SpecialMode;
   thickness: number;
   angle: number;
+  /** Rotativo: inclinación del eje respecto de la vertical, hacia el punto 0° (°, −45…45). */
+  tilt: number;
   /** Curva del panorámico (mm del paciente). */
   curve: V3[];
   /** Rotativo: centro del eje y punto que marca el 0°. */
@@ -45,7 +47,8 @@ export function cleanSpecial(s: Partial<SpecialState> | undefined): SpecialState
   const axis = s?.axis && pt(s.axis.a) && pt(s.axis.b) ? { a: pt(s.axis.a)!, b: pt(s.axis.b)! } : undefined;
   const th = typeof s?.thickness === "number" && Number.isFinite(s.thickness) ? Math.min(MAX_THICKNESS, Math.max(MIN_THICKNESS, s.thickness)) : DEFAULT_SPECIAL.thickness;
   const an = typeof s?.angle === "number" && Number.isFinite(s.angle) ? Math.min(180, Math.max(0, s.angle)) : 0;
-  return { mode: s?.mode === "rot" ? "rot" : "pano", thickness: th, angle: an, curve: (Array.isArray(s?.curve) ? s!.curve : []).map(pt).filter((p): p is V3 => !!p), axis };
+  const tl = typeof s?.tilt === "number" && Number.isFinite(s.tilt) ? Math.min(MAX_TILT, Math.max(-MAX_TILT, s.tilt)) : 0;
+  return { mode: s?.mode === "rot" ? "rot" : "pano", thickness: th, angle: an, tilt: tl, curve: (Array.isArray(s?.curve) ? s!.curve : []).map(pt).filter((p): p is V3 => !!p), axis };
 }
 
 export class SpecialCutsSection {
@@ -65,7 +68,7 @@ export class SpecialCutsSection {
   exportState(): SpecialState | undefined {
     const s = this.st;
     if (!s.curve.length && !s.axis) return undefined;
-    return { mode: s.mode, thickness: s.thickness, angle: s.angle, curve: s.curve.map((p) => [...p] as V3), axis: s.axis ? { a: [...s.axis.a] as V3, b: [...s.axis.b] as V3 } : undefined };
+    return { mode: s.mode, thickness: s.thickness, angle: s.angle, tilt: s.tilt, curve: s.curve.map((p) => [...p] as V3), axis: s.axis ? { a: [...s.axis.a] as V3, b: [...s.axis.b] as V3 } : undefined };
   }
 
   importState(s: SpecialState | undefined): void {
@@ -88,7 +91,7 @@ export class SpecialCutsSection {
     if (!ax) return null;
     const dir: V3 = [ax.b[0] - ax.a[0], ax.b[1] - ax.a[1], ax.b[2] - ax.a[2]];
     if (Math.hypot(...dir) < 1e-6) return null;
-    return rotational(v, ax.a, dir, this.st.angle, o);
+    return rotational(v, ax.a, dir, this.st.angle, o, undefined, this.st.tilt);
   }
 
   private toCanvas(img: SpecialImage): HTMLCanvasElement {
@@ -108,7 +111,7 @@ export class SpecialCutsSection {
     const jpeg = dataUrlBytes(c.toDataURL("image/jpeg", 0.9));
     const pano = this.st.mode === "pano";
     return [{
-      label: pano ? "Corte panorámico" : `Corte rotativo a ${fmt(this.st.angle, 0)}°`,
+      label: pano ? "Corte panorámico" : `Corte rotativo a ${fmt(this.st.angle, 0)}°${this.st.tilt ? ` (eje inclinado ${fmt(this.st.tilt, 0)}°)` : ""}`,
       opt: `espesor ${fmt(this.st.thickness)} mm${pano ? `, curva de ${this.st.curve.length} puntos (${fmt(img.lengthMm ?? 0)} mm)` : ""}, ${fmt(img.mmPerPx, 2)} mm por píxel`,
       image: { jpeg, w: img.w, h: img.h },
     }];
@@ -129,7 +132,8 @@ export class SpecialCutsSection {
         ${pano ? `<button class="btn small" id="sp-arch">Usar la arcada</button>` : ""}</div>
       <div class="row"><span class="grow sub">Espesor <span id="sp-thv">${fmt(s.thickness)}</span> mm</span></div>
       <div class="row"><input type="range" id="sp-th" class="grow" min="${MIN_THICKNESS}" max="${MAX_THICKNESS}" step="0.5" value="${s.thickness}"/></div>
-      ${pano ? "" : `<div class="row"><span class="grow sub">Giro <span id="sp-anv">${fmt(s.angle, 0)}</span>°</span></div><div class="row"><input type="range" id="sp-an" class="grow" min="0" max="180" step="1" value="${s.angle}"/></div>`}
+      ${pano ? "" : `<div class="row"><span class="grow sub">Giro <span id="sp-anv">${fmt(s.angle, 0)}</span>°</span></div><div class="row"><input type="range" id="sp-an" class="grow" min="0" max="180" step="1" value="${s.angle}"/></div>
+        <div class="row"><span class="grow sub">Inclinación del eje <span id="sp-tiv">${fmt(s.tilt, 0)}</span>° (0 = vertical)</span></div><div class="row"><input type="range" id="sp-ti" class="grow" min="${-MAX_TILT}" max="${MAX_TILT}" step="1" value="${s.tilt}"/></div>`}
       <canvas id="sp-out" class="cbcv" style="max-width:100%;cursor:default"></canvas>
       <div class="sub" id="sp-info"></div>
       <div class="row" style="flex-wrap:wrap"><button class="btn small" id="sp-full">Pantalla completa y medir</button><button class="btn small" id="sp-png">Guardar PNG</button></div>
@@ -242,6 +246,11 @@ export class SpecialCutsSection {
     q<HTMLInputElement>("#sp-an")?.addEventListener("input", (e) => {
       this.st.angle = Number((e.target as HTMLInputElement).value);
       q("#sp-anv")!.textContent = fmt(this.st.angle, 0);
+      later();
+    });
+    q<HTMLInputElement>("#sp-ti")?.addEventListener("input", (e) => {
+      this.st.tilt = Number((e.target as HTMLInputElement).value);
+      q("#sp-tiv")!.textContent = fmt(this.st.tilt, 0);
       later();
     });
     q("#sp-undo")!.addEventListener("click", () => {

@@ -151,3 +151,11 @@ describe("medidas por diente", () => {
     expect(measureTeeth(straight.positions, labels, teeth, UP)).toEqual([]);
   });
 });
+
+import { maxCrownHeight } from "../src/analysis/segmentation";
+describe("corona máxima", () => {
+  it("la altura máxima depende del tipo de diente", () => {
+    expect(maxCrownHeight(11)).toBeGreaterThan(maxCrownHeight(16));
+    expect(maxCrownHeight(13)).toBeGreaterThan(maxCrownHeight(14));
+  });
+});

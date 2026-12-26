@@ -435,6 +435,7 @@ export class CbctController {
         this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles).`;
         this.show3d = true;
         this.anchor.visible = true;
+        this.d.viewer.frameObject(this.iso);
       }
     } catch (e) {
       this.isoInfo = `Error: ${(e as Error).message}`;

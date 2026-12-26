@@ -419,6 +419,7 @@ const timeline = new TimelineController({
   status,
   rerender: renderPanel,
   stages: () => setup?.maxStages() ?? 0,
+  scans: () => followup.scans().map((x) => ({ arch: x.arch === "upper" ? "Superior" : "Inferior", name: x.name, date: x.date })),
   caseName: () => "",
   save: saveFile,
 });
@@ -1360,7 +1361,7 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[], auto 
   try {
     status("Segmentando…");
     if (state.brush.arch === arch) stopBrush();
-    const res = await runSegmentation({ positions, index, seeds, occlusal, options: auto ? { gumSpeed: 1 } : undefined });
+    const res = await runSegmentation({ positions, index, seeds, occlusal, options: auto ? { gumSpeed: 1, crownClip: true } : undefined });
     const seg = installSegmentation(arch, res.labels, res.spacing, occlusal)!;
     const found = new Set(seg.metrics.map((m) => m.fdi));
     const missing = teeth.filter((t) => !found.has(t));
@@ -1572,7 +1573,7 @@ async function paintLasso(arch: Arch, vertices: number[]): Promise<void> {
     if (arrays && seeds) {
       try {
         status("Ajustando al diente…");
-        const res = await runSegmentation({ positions: arrays.positions, index: arrays.index, seeds, occlusal: occlusalDir(arch), options: { gumSpeed: 1 } });
+        const res = await runSegmentation({ positions: arrays.positions, index: arrays.index, seeds, occlusal: occlusalDir(arch), options: { gumSpeed: 1, crownClip: true } });
         toPaint = snapResult(res.labels, s.labels, vertices, tooth, new Set(state.segDoubt[arch].map((d) => d.fdi)));
         snapped = true;
       } catch {

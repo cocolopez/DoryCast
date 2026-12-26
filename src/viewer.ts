@@ -20,6 +20,7 @@ import {
   Matrix3,
   Matrix4,
   Plane,
+  Object3D,
   Mesh,
   MeshPhongMaterial,
   PerspectiveCamera,
@@ -499,6 +500,21 @@ export class Viewer {
     const target = box.isEmpty() ? new Vector3() : box.getCenter(new Vector3());
     const dir = new Vector3(...dirIn).normalize();
     this.camera.up.set(0, 0, 1);
+    this.camera.position.copy(target).addScaledVector(dir, d);
+    this.controls.target.copy(target);
+    this.controls.update();
+  }
+
+  /** Encuadra un objeto (p. ej. la superficie del CBCT) manteniendo la dirección de mirada actual. */
+  frameObject(obj: Object3D): void {
+    obj.updateWorldMatrix(true, true);
+    const box = new Box3().setFromObject(obj);
+    if (box.isEmpty()) return;
+    const target = box.getCenter(new Vector3());
+    const dir = this.camera.position.clone().sub(this.controls.target);
+    if (dir.lengthSq() < 1e-9) dir.set(0, -1, 0.12);
+    dir.normalize();
+    const d = Math.max(box.getSize(new Vector3()).length() * 1.1, 40);
     this.camera.position.copy(target).addScaledVector(dir, d);
     this.controls.target.copy(target);
     this.controls.update();
