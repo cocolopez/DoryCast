@@ -35,6 +35,13 @@ export interface ScrewState {
   /** Inclinaciones sumadas a la dirección inicial (°) alrededor de dos ejes perpendiculares. */
   tiltA: number;
   tiltB: number;
+  /** Tope regulable: profundidad (mm desde la entrada) a la que un collar frena el tornillo; ausente o 0 = sin tope. */
+  stop?: number;
+}
+
+/** Profundidad máxima de inserción (mm): el tope si existe (entre 1 mm y el largo), si no el largo completo. */
+export function insertDepth(s: Pick<ScrewState, "length" | "stop">): number {
+  return s.stop && s.stop > 0 ? Math.min(s.length, Math.max(1, s.stop)) : s.length;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -85,7 +92,13 @@ export function screwGeometry(s: ScrewState, segments = 20): ScrewMesh {
   const r = s.diameter / 2, rh = r + 0.7;
   const tipLen = Math.min(1.2, s.length / 4);
   // perfil (radio, posición a lo largo del eje): de la parte superior de la cabeza a la punta
-  const prof: [number, number][] = [[rh, -1.2], [rh, -0.4], [r, -0.4], [r, s.length - tipLen], [Math.min(0.25, r / 2), s.length - 0.1]];
+  const prof: [number, number][] = [[rh, -1.2], [rh, -0.4], [r, -0.4]];
+  if (s.stop && s.stop > 0 && s.stop < s.length - 0.5) {
+    // collar del tope: disco fino de radio r + 1,2 mm justo en la profundidad regulada
+    const d = Math.max(1, s.stop);
+    prof.push([r, d - 0.4], [r + 1.2, d - 0.4], [r + 1.2, d], [r, d]);
+  }
+  prof.push([r, s.length - tipLen], [Math.min(0.25, r / 2), s.length - 0.1]);
   const pos: number[] = [];
   const idx: number[] = [];
   const ring = (rad: number, t: number): number[] => {
@@ -150,11 +163,12 @@ export function analyzeScrew(vol: Volume, s: ScrewState, th: ScrewThresholds = D
   const dir = screwDirection(s);
   const step = 0.25;
   const profile: { t: number; hu: number }[] = [];
+  const depth = insertDepth(s);
   for (let t = -2; t <= s.length + 1e-6; t += step) profile.push({ t, hu: sampleHU(vol, add(s.entry, mul(dir, t))) });
   let cort = 0, started = false;
   let sum = 0, nIn = 0, bone = 0, air = 0;
   for (const p of profile) {
-    if (p.t < 0) continue;
+    if (p.t < 0 || p.t > depth + 1e-6) continue;
     sum += p.hu; nIn++;
     if (p.hu >= th.bone) bone += step;
     if (p.hu <= th.air) air += step;
@@ -165,7 +179,7 @@ export function analyzeScrew(vol: Volume, s: ScrewState, th: ScrewThresholds = D
     if (p.hu >= th.cortical) cort += step; else break;
   }
   // zona muy densa cerca: voxeles ≥ dense dentro de un cajón alrededor del eje
-  const tip = screwTip(s);
+  const tip = add(s.entry, mul(dir, depth));
   const r = s.diameter / 2;
   const pad = r + searchMm;
   const lo: V3 = [Math.min(s.entry[0], tip[0]) - pad, Math.min(s.entry[1], tip[1]) - pad, Math.min(s.entry[2], tip[2]) - pad];
@@ -178,7 +192,7 @@ export function analyzeScrew(vol: Volume, s: ScrewState, th: ScrewThresholds = D
   const i0 = Math.max(0, Math.floor(minV[0])), i1 = Math.min(vol.nx - 1, Math.ceil(maxV[0]));
   const j0 = Math.max(0, Math.floor(minV[1])), j1 = Math.min(vol.ny - 1, Math.ceil(maxV[1]));
   const k0 = Math.max(0, Math.floor(minV[2])), k1 = Math.min(vol.nz - 1, Math.ceil(maxV[2]));
-  const axisLen = s.length;
+  const axisLen = depth;
   let best = Infinity;
   const d = vol.data;
   for (let k = k0; k <= k1; k++)
@@ -194,7 +208,8 @@ export function analyzeScrew(vol: Volume, s: ScrewState, th: ScrewThresholds = D
   const denseDistance = best <= searchMm ? Math.max(0, best) : null;
   const warnings: string[] = [];
   if (air > 0.5) warnings.push(`El recorrido atraviesa ${air.toFixed(1)} mm de aire/cavidad (seno, fosa nasal o fuera del hueso): revisá el largo y la dirección.`);
-  if (bone < s.length * 0.5) warnings.push("Menos de la mitad del tornillo queda dentro de hueso en este recorrido.");
+  if (bone < depth * 0.5) warnings.push("Menos de la mitad del tornillo queda dentro de hueso en este recorrido.");
+  if (depth < s.length) warnings.push(`Con el tope a ${depth.toFixed(1)} mm solo entran ${depth.toFixed(1)} de los ${s.length} mm del tornillo.`);
   if (denseDistance !== null && denseDistance < 1) warnings.push(`Hay una estructura muy densa (raíz, esmalte o cortical) a ${denseDistance.toFixed(1)} mm del tornillo: confirmalo en los cortes. Se recomiendan ≥ 1 mm de margen a las raíces.`);
   if (corticalLow(cort, started)) warnings.push("No se detecta cortical en la entrada: el anclaje inicial puede ser pobre.");
   return { profile, corticalMm: cort, meanHU: nIn ? sum / nIn : 0, boneMm: bone, airMm: air, denseDistance, warnings };

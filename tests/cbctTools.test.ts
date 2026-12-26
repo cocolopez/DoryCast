@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry, Matrix4, Vector3 } from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { buildIsosurface } from "../src/cbct/isosurface";
 import { fitRigid, icp, rmsError } from "../src/cbct/registration";
-import { DEFAULT_THRESHOLDS, ScrewState, analyzeScrew, screwDirection, screwGeometry, screwTip } from "../src/cbct/screws";
+import { DEFAULT_THRESHOLDS, ScrewState, analyzeScrew, insertDepth, screwDirection, screwGeometry, screwTip } from "../src/cbct/screws";
 import { buildVolume, V3 } from "../src/cbct/volume";
 import { openEdges, signedVolume } from "../src/export/geometry";
 import { phantomSlices } from "./helpers/cbctPhantom";
@@ -98,6 +98,16 @@ describe("microtornillos", () => {
     expect(a.meanHU).toBeGreaterThan(350);
     expect(a.denseDistance).toBeNull();
     expect(a.warnings.length).toBe(0);
+  });
+  it("el tope limita la inserción: malla cerrada con collar y análisis solo hasta el tope", () => {
+    const g = screwGeometry(screw({ stop: 4 }));
+    expect(openEdges(g.index, g.positions.length / 3)).toBe(0);
+    expect(insertDepth(screw({ stop: 4 }))).toBe(4);
+    expect(insertDepth(screw({ stop: 0 }))).toBe(8);
+    expect(insertDepth(screw({ stop: 50 }))).toBe(8);
+    const a = analyzeScrew(vol, screw({ entry: [-6, 0, 0], stop: 4 }), DEFAULT_THRESHOLDS);
+    expect(a.boneMm).toBeLessThan(4.1);
+    expect(a.warnings.join(" ")).toMatch(/tope/);
   });
   it("detecta la raíz cercana (cilindro en x=8) con la distancia correcta", () => {
     // eje en x=4,9: radio 0,8 → superficie a 5,7; raíz a 8−2 = 6 → distancia ≈ 0,3 mm

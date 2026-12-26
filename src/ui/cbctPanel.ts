@@ -816,6 +816,7 @@ export class CbctController {
       card = `<h3>${esc(sel.name)} · ${fmt(sel.diameter, 1)} × ${fmt(sel.length, 0)} mm</h3>
         <div class="row"><span class="grow sub">Medida</span><select id="cb-size">${SCREW_PRESETS.map((p) => `<option value="${p.id}" ${p.diameter === sel.diameter && p.length === sel.length ? "selected" : ""}>${fmt(p.diameter, 1)} × ${p.length} mm</option>`).join("")}</select></div>
         ${row("tiltA", "Inclinación A")}${row("tiltB", "Inclinación B")}
+        <div class="row"><span class="grow sub">Tope (mm, 0 = sin tope)</span><input type="number" id="cb-stop" min="0" max="${sel.length}" step="0.5" value="${sel.stop ?? 0}" style="width:70px"/></div>
         <div class="row" style="flex-wrap:wrap"><button class="btn small" id="cb-reloc">Reubicar entrada</button><button class="btn small" id="cb-del">Quitar</button></div>
         <div id="cb-an">${this.analysisHtml(a)}</div>
         <details class="sub"><summary>Umbrales del análisis (HU)</summary>
@@ -975,6 +976,15 @@ export class CbctController {
         this.colorScrews();
         this.analysis = null;
         this.d.rerender();
+      });
+      q<HTMLInputElement>("#cb-stop")!.addEventListener("change", (e) => {
+        const v = Number((e.target as HTMLInputElement).value) || 0;
+        s.stop = v > 0 ? Math.min(s.length, v) : undefined;
+        this.refreshScrew(s);
+        this.colorScrews();
+        this.runAnalysis();
+        this.updateAnalysis();
+        this.drawAll();
       });
       q("#cb-reloc")!.addEventListener("click", () => this.setMode("relocate", "Hacé clic en la nueva entrada sobre la superficie 3D."));
       q("#cb-del")!.addEventListener("click", () => {
