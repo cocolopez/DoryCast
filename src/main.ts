@@ -888,7 +888,9 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
 function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
   {
     const model = parseModel(buf, name);
-    if (state.brush.arch === arch) stopBrush();
+    // Si se reemplaza un modelo, no puede quedar nada de la segmentación ni de las medidas del anterior.
+    if (viewer.has(arch)) discardArchData(arch);
+    else if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     articulator.reset();
     idb.reset();
@@ -1032,12 +1034,9 @@ async function openCase(bytes: Uint8Array): Promise<void> {
     const raw = blobs[`modelo.${a}`];
     if (!info || !raw) {
       if (viewer.has(a)) {
+        discardArchData(a);
         viewer.removeModel(a);
-        viewer.clearToothLabels(a);
-        delete state.seg[a];
         delete state.models[a];
-        setup?.invalidate(a);
-        andrews?.invalidate(a);
       }
       continue;
     }
@@ -1310,12 +1309,10 @@ function panelModelos(): void {
   panel.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => {
       const arch = b.dataset.remove as Arch;
-      if (state.brush.arch === arch) stopBrush();
+      discardArchData(arch);
       viewer.removeModel(arch);
-      viewer.clearToothLabels(arch);
-      delete state.seg[arch];
-      setup?.invalidate(arch);
-    andrews?.invalidate(arch);
+      articulator.reset();
+      idb.reset();
       delete state.models[arch];
       if (state.show === arch) state.show = "both";
       applyVisibility();
@@ -1538,10 +1535,23 @@ function refreshMetrics(arch: Arch): void {
   );
 }
 
+/**
+ * Saca todo lo que salió de un modelo que se quita o se reemplaza: segmentación, números, dientes dudosos,
+ * anchos de Bolton, largo de arco y relación entre arcadas.
+ */
+function discardArchData(arch: Arch): void {
+  clearSegmentation(arch);
+  for (const t of orderOf(arch)) delete state.widths[t];
+  delete state.arcLength[arch];
+  state.occlusion = null;
+}
+
+/** Quita la segmentación (y los anchos que se calcularon con ella) sin quitar el modelo. */
 function clearSegmentation(arch: Arch): void {
   if (state.brush.arch === arch) stopBrush();
   viewer.setVertexColors(arch, null);
   viewer.clearToothLabels(arch);
+  for (const m of state.seg[arch]?.metrics ?? []) delete state.widths[m.fdi];
   delete state.seg[arch];
   state.segDoubt[arch] = [];
   setup?.invalidate(arch);
