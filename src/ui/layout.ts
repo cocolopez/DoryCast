@@ -53,6 +53,10 @@ export class LayoutManager {
   /** Centro de la burbuja como fracción del visor (0..1), para que sobreviva a cambios de tamaño. */
   private bubbleFrac: Pos = loadPref<Pos>("burbuja", { x: 0.05, y: 0.45 });
   private winPos: Record<string, Pos> = loadPref<Record<string, Pos>>("ventanasPos", {});
+  /** Herramientas cuya ventana está enrollada sobre su barra de título. */
+  private rolled: Record<string, boolean> = loadPref<Record<string, boolean>>("ventanasEnrolladas", {});
+  private rollBusy = false;
+  private savedHeight = "";
   private readonly bubble: HTMLButtonElement;
   private readonly radial: HTMLElement;
   private readonly win: HTMLElement;
@@ -84,6 +88,7 @@ export class LayoutManager {
     this.win.querySelector(".fwin-close")!.addEventListener("click", () => this.closeWindow());
     this.setupBubbleDrag();
     this.setupWindowDrag();
+    this.setupWindowRoll();
     refs.drawerHandle.addEventListener("click", () => this.toggleDrawer());
     new ResizeObserver(() => {
       this.placeBubble();
@@ -311,7 +316,85 @@ export class LayoutManager {
     this.win.style.left = `${p.x}px`;
     this.win.style.top = `${p.y}px`;
     this.winTitle.textContent = toolLabel(tool);
+    this.applyRolledNow(tool);
     requestAnimationFrame(() => this.clampWindow());
+  }
+
+  // ---------- enrollar la ventana con la rueda del mouse ----------
+
+  /** Estado enrollado de la herramienta actual, sin animación (al abrir o cambiar de herramienta). */
+  private applyRolledNow(tool: Tool): void {
+    const on = !!this.rolled[tool];
+    this.win.classList.toggle("rolled", on);
+    this.win.classList.remove("rolling");
+    if (on) {
+      this.savedHeight = this.win.style.height;
+      this.win.style.height = `${this.headHeight()}px`;
+    } else if (this.win.style.height === `${this.headHeight()}px`) {
+      this.win.style.height = this.savedHeight;
+    }
+  }
+
+  private headHeight(): number {
+    return this.win.querySelector<HTMLElement>(".fwin-head")!.offsetHeight + 2; // + bordes de la ventana
+  }
+
+  /**
+   * Enrolla (true) o desenrolla (false) la ventana de la herramienta actual con una animación de altura:
+   * la barra de título queda y el contenido se recoge hacia ella.
+   */
+  private setRolled(on: boolean): void {
+    const tool = this.hooks.currentTool();
+    if (this.rollBusy || !!this.rolled[tool] === on || this.mode !== "burbuja" || !this.winOpen) return;
+    this.rollBusy = true;
+    const win = this.win;
+    const head = this.headHeight();
+    const done = (): void => {
+      win.classList.remove("rolling");
+      this.rollBusy = false;
+    };
+    this.rolled[tool] = on;
+    savePref("ventanasEnrolladas", this.rolled);
+    win.classList.add("rolling");
+    if (on) {
+      this.savedHeight = win.style.height;
+      win.style.height = `${win.offsetHeight}px`;
+      void win.offsetHeight; // fija la altura de partida antes de animar
+      win.classList.add("rolled");
+      win.style.height = `${head}px`;
+    } else {
+      // altura natural: la guardada si la persona había estirado la ventana, si no la que pide el contenido (tope: el alto de la ventana)
+      win.style.height = "auto";
+      const natural = this.savedHeight ? parseFloat(this.savedHeight) : win.offsetHeight;
+      win.style.height = `${head}px`;
+      void win.offsetHeight;
+      win.classList.remove("rolled");
+      win.style.height = `${natural}px`;
+    }
+    const end = (e?: TransitionEvent): void => {
+      if (e && (e.target !== win || e.propertyName !== "height")) return;
+      win.removeEventListener("transitionend", end);
+      window.clearTimeout(timer);
+      if (!on) win.style.height = this.savedHeight; // vuelve a automático (o a lo que había estirado la persona)
+      this.clampWindow();
+      done();
+    };
+    const timer = window.setTimeout(() => end(), 450);
+    win.addEventListener("transitionend", end);
+  }
+
+  private setupWindowRoll(): void {
+    const head = this.win.querySelector<HTMLElement>(".fwin-head")!;
+    head.title = "Rueda del mouse sobre la barra: arriba enrolla, abajo desenrolla";
+    head.addEventListener(
+      "wheel",
+      (e) => {
+        if (this.mode !== "burbuja" || e.deltaY === 0) return;
+        e.preventDefault();
+        this.setRolled(e.deltaY < 0);
+      },
+      { passive: false },
+    );
   }
 
   private clampWindow(): void {

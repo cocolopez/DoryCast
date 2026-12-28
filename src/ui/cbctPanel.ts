@@ -419,6 +419,7 @@ export class CbctController {
   private async buildSurface(): Promise<void> {
     if (!this.vol || this.busy) return;
     this.busy = true;
+    const t0 = performance.now();
     try {
       const r = await buildIsosurface(this.vol, { ...DEFAULT_ISO, threshold: this.isoThreshold }, (f) => this.msg(`Generando la superficie… ${Math.round(f * 100)} %`));
       if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
@@ -432,13 +433,15 @@ export class CbctController {
         (g as unknown as { computeBoundsTree(): void }).computeBoundsTree();
         this.iso = new Mesh(g, new MeshPhongMaterial({ color: "#e9e2cf", shininess: 25, specular: 0x222222, transparent: this.isoOpacity < 1, opacity: this.isoOpacity }));
         this.reg.add(this.iso);
-        this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles).`;
+        this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles) · ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+        this.msg(this.isoInfo);
         this.show3d = true;
         this.anchor.visible = true;
         this.d.viewer.frameObject(this.iso);
       }
     } catch (e) {
       this.isoInfo = `Error: ${(e as Error).message}`;
+      this.msg(this.isoInfo);
     } finally {
       this.busy = false;
       this.d.rerender();

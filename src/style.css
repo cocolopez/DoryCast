@@ -310,6 +310,11 @@ body[data-layout="burbuja"] .radial, body[data-layout="burbuja"] .fwin { display
   display: none; flex-direction: column; overflow: hidden; resize: both; transition: opacity .15s, transform .15s;
 }
 body[data-layout="burbuja"] .fwin { display: flex; }
+.fwin.rolling { transition: opacity .15s, transform .15s, height .32s cubic-bezier(.45, 0, .25, 1); }
+.fwin.rolling .fwin-body { transition: opacity .25s; }
+.fwin.rolled { resize: none; min-height: 0; }
+.fwin.rolled .fwin-body { opacity: 0; pointer-events: none; }
+.fwin.rolled .fwin-head { border-bottom-color: transparent; }
 .fwin.hidden { opacity: 0; transform: scale(.96); pointer-events: none; visibility: hidden; }
 .fwin-head {
   display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; cursor: move;

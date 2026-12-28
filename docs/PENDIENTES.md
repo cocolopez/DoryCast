@@ -3,7 +3,7 @@
 Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se resolvió se quitó; el detalle de cada cambio está en `CLAUDE.md`.
 
 ## Falta probar con datos reales (lo más importante)
-- [ ] **CBCT/DICOM real**: nada se probó con uno (superficie 3D, cortes panorámico y rotativo, microtornillos con tope, corticotomía, registro CBCT–modelos). Todo se validó con un fantoma sintético.
+- [ ] **CBCT/DICOM real**: ya se probó la carga, los cortes y la superficie 3D con uno real (Planmeca, 570 MB). Falta probar con datos reales el registro CBCT–modelos, los cortes panorámico y rotativo, los microtornillos con tope y la corticotomía. La carga se redujo a 1/2 en el plano (334×334×668): vóxeles de 0,3×0,3×0,15 mm.
 - [ ] **Celular real**: gestos de dos dedos, lazo, foto del paciente y paneles solo se probaron con emulación en Chrome de escritorio. El APK nunca se compiló fuera de GitHub y `tauri build` no se corrió en Windows.
 - [ ] **Impresión**: validar el calce de alineadores, guías de microtornillos, corticotomía y pónticos impresos.
 - [ ] **Foto del paciente**: probar con una foto de rostro real dentro de la app (solo se verificó el cálculo con un STL real + foto intraoral, fuera de la app).
