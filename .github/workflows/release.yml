@@ -1,0 +1,179 @@
+# DoryCast - publicación de versiones (Release) en GitHub.
+#
+# Cómo publicar una versión:
+#   1. En GitHub: Releases > "Draft a new release" > crear una etiqueta nueva con formato vX.Y.Z (por ejemplo v0.2.0)
+#      > "Publish release". También sirve desde la pestaña Actions > "Publicar versión" > Run workflow, escribiendo la etiqueta.
+#      (O desde una terminal:  git tag v0.2.0 && git push origin v0.2.0)
+#   2. El flujo compila el instalador de Windows (firmado para las actualizaciones automáticas) y el APK de Android,
+#      y los adjunta a la publicación junto con latest.json, que es lo que consultan los DoryCast ya instalados.
+#
+# Requisito (una sola vez): crear en Settings > Secrets and variables > Actions el secreto
+#   TAURI_SIGNING_PRIVATE_KEY   con el contenido del archivo dorycast-updater.key (la clave privada de actualizaciones).
+# Sin ese secreto el instalador se compila igual, pero no se generan los archivos de actualización automática.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta de la versión (por ejemplo v0.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # Pone en todos lados el número de versión de la etiqueta y el repositorio real para las actualizaciones.
+      - name: Preparar versión y repositorio
+        shell: bash
+        run: |
+          V="${TAG#v}"
+          echo "Versión: $V · repositorio: ${{ github.repository }}"
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1], repo = process.argv[2];
+            const p = "src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.version = v;
+            c.bundle.createUpdaterArtifacts = true;
+            c.plugins.updater.endpoints = c.plugins.updater.endpoints.map((e) => e.replace("OWNER/REPO", repo));
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+            const k = "src/about.ts";
+            fs.writeFileSync(k, fs.readFileSync(k, "utf8").replace(/APP_VERSION = "[^"]*"/, `APP_VERSION = "${v}"`));
+            const t = "src-tauri/Cargo.toml";
+            fs.writeFileSync(t, fs.readFileSync(t, "utf8").replace(/^version = "[^"]*"/m, `version = "${v}"`));
+          ' "$V" "${{ github.repository }}"
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Pruebas
+        run: npm test
+
+      - name: Compilar y publicar el instalador
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ env.TAG }}
+          releaseName: "DoryCast ${{ env.TAG }}"
+          releaseBody: |
+            DoryCast ${{ env.TAG }}.
+            - Windows: descargá el instalador `DoryCast_..._x64-setup.exe`. Si Windows muestra «Windows protegió su PC», es porque el instalador no tiene firma comercial (ver README): «Más información» > «Ejecutar de todas formas».
+            - Android: descargá `DoryCast.apk` e instalalo (hay que permitir instalar desde esta fuente).
+            - Los DoryCast ya instalados en Windows ofrecen esta versión solos.
+            Software sin respaldo médico: uso bajo exclusiva responsabilidad de quien lo usa.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+
+  android:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar NDK y herramientas de Android
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Preparar versión
+        run: |
+          V="${TAG#v}"
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const p = "src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.version = v;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+            const k = "src/about.ts";
+            fs.writeFileSync(k, fs.readFileSync(k, "utf8").replace(/APP_VERSION = "[^"]*"/, `APP_VERSION = "${v}"`));
+            const t = "src-tauri/Cargo.toml";
+            fs.writeFileSync(t, fs.readFileSync(t, "utf8").replace(/^version = "[^"]*"/m, `version = "${v}"`));
+          ' "$V"
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Pruebas
+        run: npm test
+
+      - name: Crear el proyecto Android
+        run: npx tauri android init --ci
+
+      - name: Poner el ícono de DoryCast
+        run: |
+          RES=src-tauri/gen/android/app/src/main/res
+          rm -f "$RES"/mipmap-*/ic_launcher*.png "$RES"/mipmap-anydpi-v26/ic_launcher*.xml
+          cp -r src-tauri/icons/android/. "$RES"/
+
+      - name: Agregar MainActivity de DoryCast
+        run: |
+          KT=$(find src-tauri/gen/android -name MainActivity.kt | head -n 1)
+          PKG=$(grep -m1 '^package ' "$KT" | awk '{print $2}')
+          sed "s/__PACKAGE__/$PKG/" src-tauri/android/MainActivity.kt.tpl > "$KT"
+
+      - name: Compilar APK
+        run: npx tauri android build --apk --target aarch64 --target armv7
+
+      - name: Firmar APK
+        run: |
+          APK_IN=$(find src-tauri/gen/android -name "*-unsigned.apk" | head -n 1)
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p salida
+          "$BT/zipalign" -f -p 4 "$APK_IN" salida/alineado.apk
+          "$BT/apksigner" sign --ks src-tauri/dorycast-release.jks \
+            --ks-pass pass:dorycast2026 --key-pass pass:dorycast2026 \
+            --out salida/DoryCast.apk salida/alineado.apk
+          "$BT/apksigner" verify salida/DoryCast.apk
+
+      - name: Adjuntar el APK a la publicación
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" salida/DoryCast.apk --clobber --repo "${{ github.repository }}"
