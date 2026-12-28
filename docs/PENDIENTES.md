@@ -9,6 +9,11 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Foto del paciente**: probar con una foto de rostro real dentro de la app (solo se verificó el cálculo con un STL real + foto intraoral, fuera de la app).
 - [ ] **Seguimiento (etapa 1)**: probar con escaneos reales de dos fechas; el movimiento vestibular casi no se distingue en dientes sintéticos lisos.
 
+## Instalador, actualizaciones y publicaciones (28/12)
+- [ ] **Sin probar**: el instalador NSIS nuevo (imágenes y pantalla de licencia RTF), `tauri-plugin-updater` (Rust no se compiló aquí), `release.yml` y la actualización real entre dos versiones. La primera publicación (`v0.1.1`, por ejemplo) y una segunda posterior son la prueba. Ver `docs/PUBLICAR.md`.
+- [ ] El instalador no tiene firma de código comercial: SmartScreen seguirá advirtiendo (explicado en la pantalla de aceptación y en el README).
+- [ ] Android no se actualiza solo.
+
 ## Segmentación
 - [ ] Automática en escaneos reales: los anchos de 14, 15, 21 y 26 (superior) no son confiables porque dependen de dónde caen las semillas; falta ubicarlas por cúspide/surco. Las coronas ya se recortan a una altura máxima (`crownClip`) y se rellenan los huecos chicos. Se retoca con el lazo.
 - [ ] Necesita arcada en herradura bien orientada; con apiñamiento severo, rotaciones o ausencias no tildadas puede equivocarse. Detecta anchos raros, pero no dientes intercambiados.

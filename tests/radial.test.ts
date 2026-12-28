@@ -50,6 +50,23 @@ describe("menú circular", () => {
     check(970, 610);
   });
 
+  it("esquina inferior derecha de una ventana de notebook (caso real de la captura): los 14 botones adentro y sin pisarse", () => {
+    for (const [w, h] of [[1365, 652], [1280, 600], [1100, 520]]) {
+      for (const [cx, cy] of [[w - 32, h - 35], [32, h - 35], [w - 32, 35], [32, 35]]) {
+        const items = radialLayout(14, cx, cy, w, h);
+        expect(items.length).toBe(14);
+        items.forEach((it) => {
+          expect(cx + it.x).toBeGreaterThanOrEqual(23);
+          expect(cx + it.x).toBeLessThanOrEqual(w - 23);
+          expect(cy + it.y).toBeGreaterThanOrEqual(23);
+          expect(cy + it.y).toBeLessThanOrEqual(h - 23);
+        });
+        for (let i = 0; i < 14; i++)
+          for (let j = i + 1; j < 14; j++) expect(Math.hypot(items[i].x - items[j].x, items[i].y - items[j].y)).toBeGreaterThanOrEqual(46);
+      }
+    }
+  });
+
   it("devuelve lista vacía sin botones", () => {
     expect(radialLayout(0, 100, 100, W, H)).toEqual([]);
   });

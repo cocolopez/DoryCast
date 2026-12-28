@@ -47,6 +47,7 @@ import {
   DISCLAIMER_TEXT,
   DISCLAIMER_TITLE,
 } from "./about";
+import { checkForUpdate, showUpdateDialog, updateErrorText, updatesSupported } from "./ui/updates";
 import { initialTheme, onThemeChange, setTheme, toggleTheme, VIEWER_BG } from "./ui/theme";
 import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
@@ -888,9 +889,7 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
 function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
   {
     const model = parseModel(buf, name);
-    // Si se reemplaza un modelo, no puede quedar nada de la segmentación ni de las medidas del anterior.
-    if (viewer.has(arch)) discardArchData(arch);
-    else if (state.brush.arch === arch) stopBrush();
+    if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
     articulator.reset();
     idb.reset();
@@ -1034,9 +1033,12 @@ async function openCase(bytes: Uint8Array): Promise<void> {
     const raw = blobs[`modelo.${a}`];
     if (!info || !raw) {
       if (viewer.has(a)) {
-        discardArchData(a);
         viewer.removeModel(a);
+        viewer.clearToothLabels(a);
+        delete state.seg[a];
         delete state.models[a];
+        setup?.invalidate(a);
+        andrews?.invalidate(a);
       }
       continue;
     }
@@ -1309,10 +1311,9 @@ function panelModelos(): void {
   panel.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => {
       const arch = b.dataset.remove as Arch;
-      discardArchData(arch);
+      // Quitar el modelo también quita su segmentado (colores, números, dudas, plan y Andrews).
+      clearSegmentation(arch);
       viewer.removeModel(arch);
-      articulator.reset();
-      idb.reset();
       delete state.models[arch];
       if (state.show === arch) state.show = "both";
       applyVisibility();
@@ -1535,23 +1536,10 @@ function refreshMetrics(arch: Arch): void {
   );
 }
 
-/**
- * Saca todo lo que salió de un modelo que se quita o se reemplaza: segmentación, números, dientes dudosos,
- * anchos de Bolton, largo de arco y relación entre arcadas.
- */
-function discardArchData(arch: Arch): void {
-  clearSegmentation(arch);
-  for (const t of orderOf(arch)) delete state.widths[t];
-  delete state.arcLength[arch];
-  state.occlusion = null;
-}
-
-/** Quita la segmentación (y los anchos que se calcularon con ella) sin quitar el modelo. */
 function clearSegmentation(arch: Arch): void {
   if (state.brush.arch === arch) stopBrush();
   viewer.setVertexColors(arch, null);
   viewer.clearToothLabels(arch);
-  for (const m of state.seg[arch]?.metrics ?? []) delete state.widths[m.fdi];
   delete state.seg[arch];
   state.segDoubt[arch] = [];
   setup?.invalidate(arch);
@@ -1686,8 +1674,23 @@ async function paintLasso(arch: Arch, vertices: number[], exact = false, label =
     }
   }
   const backup = s.labels.slice();
+  // Contorno: el contorno manda. Lo que ya tenía esta etiqueta y quedó afuera vuelve a encía.
+  const cleared: number[] = [];
+  if (exact && label !== "Lazo" && tooth > 0 && toPaint.length > 0) {
+    const inside = new Set(toPaint);
+    for (let v = 0; v < s.labels.length; v++) if (s.labels[v] === tooth && !inside.has(v)) cleared.push(v);
+  }
   const changed = paintVertices(s.labels, toPaint, tooth);
-  if (changed.length === 0) {
+  if (cleared.length) {
+    paintVertices(s.labels, cleared, 0);
+    const g = labelColor(arch, 0);
+    for (const v of cleared) {
+      s.colors[3 * v] = g.r;
+      s.colors[3 * v + 1] = g.g;
+      s.colors[3 * v + 2] = g.b;
+    }
+  }
+  if (changed.length === 0 && cleared.length === 0) {
     status(vertices.length === 0 ? "El lazo no encerró nada visible del modelo." : "Todo lo encerrado ya tenía esa etiqueta.");
     return;
   }
@@ -1700,7 +1703,7 @@ async function paintLasso(arch: Arch, vertices: number[], exact = false, label =
   viewer.refreshColors(arch);
   s.history.push(backup);
   refreshMetrics(arch);
-  status(tooth === 0 ? `${label === "Lazo" ? "Lazo" : "Contorno"}: ${changed.length} puntos pasaron a encía. Ctrl+Z deshace.` : `${label === "Lazo" ? "Lazo" : "Contorno"}${snapped ? " (ajustado al diente)" : ""}: ${changed.length} puntos pintados (diente ${tooth}). Ctrl+Z deshace.`);
+  status(cleared.length ? `Contorno: ${changed.length} puntos pintados (diente ${tooth}) y ${cleared.length} que quedaron afuera volvieron a encía. Ctrl+Z deshace.` : tooth === 0 ? `${label === "Lazo" ? "Lazo" : "Contorno"}: ${changed.length} puntos pasaron a encía. Ctrl+Z deshace.` : `${label === "Lazo" ? "Lazo" : "Contorno"}${snapped ? " (ajustado al diente)" : ""}: ${changed.length} puntos pintados (diente ${tooth}). Ctrl+Z deshace.`);
   if (state.tool === "segmentar") renderPanel();
 }
 
@@ -1760,7 +1763,7 @@ function brushHtml(arch: Arch): string {
       <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button><button class="${b.mode === "contorno" ? "sel" : ""}" data-brush-mode="contorno" title="Recorrer el borde del diente y rellenarlo entero">Contorno</button></div></div>
     ${
       b.mode === "pincel"
-        ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>`
+        ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.1" max="4" step="0.05" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(2)} mm</b></div>`
         : `${
             b.mode === "contorno"
               ? `<p class="sub" style="margin:8px 0"><b>Recorré el borde del diente</b> con clics: empezá en un punto de contacto, seguí por la cara vestibular (por el surco, a lo largo del cuello) hasta el otro punto de contacto, pasá a la cara palatina y volvé por el surco al punto de partida. Podés girar el modelo entre clics. Al cerrar se rellena el diente entero, también por el otro lado.</p>`
@@ -1802,7 +1805,7 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
   const r = panel.querySelector<HTMLInputElement>("#brush-r");
   r?.addEventListener("input", () => {
     state.brush.radius = Number(r.value);
-    $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
+    $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(2)} mm`;
     viewer.setBrushRadius(state.brush.radius);
   });
   panel.querySelector<HTMLInputElement>("#show-labels")?.addEventListener("change", (e) => {
@@ -2117,13 +2120,34 @@ $("#about").addEventListener("click", () => {
     <p>Versión ${APP_VERSION}</p>
     <p><b>Creado por ${esc(AUTHOR)}</b>${CONTACT_EMAIL ? `<br/>${esc(CONTACT_EMAIL)}` : ""}</p>
     <p style="font-size:12px">Atajos de teclado: tocá <b>?</b> o F1.</p>
+    ${updatesSupported() ? `<p style="font-size:12px"><button class="btn small" id="check-upd">Buscar actualizaciones</button><br/><span class="sub" id="upd-state"></span></p>` : ""}
     <p style="font-size:12px"><b>${DISCLAIMER_TITLE}.</b> ${DISCLAIMER_TEXT}</p>
     <button class="btn primary" id="close-about">Cerrar</button></div>`;
   modal.addEventListener("click", (e) => {
     if (e.target === modal || (e.target as HTMLElement).id === "close-about") modal.remove();
   });
   document.body.appendChild(modal);
+  modal.querySelector<HTMLButtonElement>("#check-upd")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const out = modal.querySelector<HTMLElement>("#upd-state")!;
+    btn.disabled = true;
+    out.textContent = "Buscando…";
+    const r = await checkForUpdate();
+    btn.disabled = false;
+    if (r.kind === "available") {
+      modal.remove();
+      showUpdateDialog(r.info, APP_VERSION);
+    } else out.textContent = r.kind === "none" ? "Tenés la última versión." : updateErrorText(r.message);
+  });
 });
+
+// Al abrir (solo escritorio): si hay una versión nueva se ofrece, sin molestar si no hay internet.
+if (updatesSupported()) {
+  window.setTimeout(async () => {
+    const r = await checkForUpdate();
+    if (r.kind === "available") showUpdateDialog(r.info, APP_VERSION);
+  }, 8000);
+}
 
 // Ejemplo del punto medio exportado para etapas futuras (evita código muerto en el bundle).
 void midpoint;

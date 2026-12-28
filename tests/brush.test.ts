@@ -48,3 +48,14 @@ describe("historial", () => {
     expect(h.pop()).toBeNull();
   });
 });
+
+describe("pincel muy chico", () => {
+  it("con radio 0.1 mm y ningún vértice adentro pinta el más cercano (hasta 0.35 mm)", () => {
+    const pos = new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0]);
+    const labels = new Int16Array(3);
+    const ch = paintSphere(pos, labels, [1.2, 0, 0], 0.1, 5);
+    expect(ch).toEqual([1]);
+    expect(labels[1]).toBe(5);
+    expect(paintSphere(pos, labels, [5, 0, 0], 0.1, 5)).toEqual([]);
+  });
+});

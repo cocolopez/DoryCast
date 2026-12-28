@@ -35,21 +35,38 @@ export function paintSphere(
   const minDot = opts.minDot ?? 0.2;
   const [cx, cy, cz] = center;
   const n = labels.length;
+  // Con radios muy chicos puede no caer ningún vértice: se pinta el más cercano (hasta 0.35 mm).
+  let near = -1;
+  let nearD = Math.max(r2, 0.35 * 0.35);
   for (let v = 0; v < n; v++) {
     const dx = positions[3 * v] - cx;
-    if (dx > radius || dx < -radius) continue;
+    if (dx > 0.35 && dx > radius) continue;
+    if (dx < -0.35 && dx < -radius) continue;
     const dy = positions[3 * v + 1] - cy;
-    if (dy > radius || dy < -radius) continue;
+    if (dy > 0.35 && dy > radius) continue;
+    if (dy < -0.35 && dy < -radius) continue;
     const dz = positions[3 * v + 2] - cz;
-    if (dx * dx + dy * dy + dz * dz > r2) continue;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > Math.max(r2, 0.1225)) continue;
     if (useNormals) {
       const d = normals![3 * v] * normal![0] + normals![3 * v + 1] * normal![1] + normals![3 * v + 2] * normal![2];
       if (d < minDot) continue;
+    }
+    if (d2 > r2) {
+      if (d2 < nearD) {
+        nearD = d2;
+        near = v;
+      }
+      continue;
     }
     if (labels[v] !== label) {
       labels[v] = label;
       changed.push(v);
     }
+  }
+  if (near >= 0 && changed.length === 0 && labels[near] !== label) {
+    labels[near] = label;
+    changed.push(near);
   }
   return changed;
 }

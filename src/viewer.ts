@@ -123,6 +123,8 @@ export class Viewer {
   private lassoPts: P2[] = [];
   /** Punto del modelo (coordenadas locales de la malla) al que está «pegado» cada punto del lazo; null si cayó fuera del modelo. */
   private lassoAnchors: (Vector3 | null)[] = [];
+  /** Por punto del lazo: true si el modelo lo tapa desde la cámara actual (se dibuja gris y tenue). */
+  private lassoHidden: boolean[] = [];
   private lassoContour = false;
   private lassoCamKey = "";
   /** Gesto de dos dedos propio (pellizco = zoom + mover, arrastre paralelo = rotar) cuando un dedo está ocupado en pintar o marcar. */
@@ -831,6 +833,7 @@ export class Viewer {
     this.lassoHandlers = this.lassoOn ? handlers : null;
     this.lassoPts = [];
     this.lassoAnchors = [];
+    this.lassoHidden = [];
     this.lassoPress = null;
     this.lassoHover = null;
     this.brushCursor.visible = false; this.brushRing.visible = false;
@@ -846,6 +849,7 @@ export class Viewer {
     if (!this.lassoPts.length && !this.lassoPress) return;
     this.lassoPts = [];
     this.lassoAnchors = [];
+    this.lassoHidden = [];
     this.lassoPress = null;
     this.lassoChanged();
   }
@@ -863,6 +867,7 @@ export class Viewer {
       const pts = this.lassoAnchors.filter((a): a is Vector3 => !!a).map((a) => [a.x, a.y, a.z] as [number, number, number]);
       this.lassoPts = [];
       this.lassoAnchors = [];
+    this.lassoHidden = [];
       this.lassoPress = null;
       this.lassoChanged();
       if (pts.length < 3) return 0;
@@ -872,6 +877,7 @@ export class Viewer {
     const poly = thinPolyline(this.lassoPts, 2);
     this.lassoPts = [];
     this.lassoAnchors = [];
+    this.lassoHidden = [];
     this.lassoPress = null;
     this.lassoChanged();
     if (!this.brushArch || poly.length < 3 || Math.abs(polygonArea(poly)) < 16) return 0;
@@ -926,6 +932,22 @@ export class Viewer {
       v.copy(a).applyMatrix4(mesh.matrixWorld).project(this.camera);
       this.lassoPts[i] = [(v.x * 0.5 + 0.5) * el.clientWidth, (1 - (v.y * 0.5 + 0.5)) * el.clientHeight];
     });
+    // Oclusión: un punto está tapado si el modelo aparece entre la cámara y él.
+    const cam = this.camera.getWorldPosition(new Vector3());
+    const rc = new Raycaster();
+    (rc as any).firstHitOnly = true;
+    const dir = new Vector3();
+    this.lassoHidden = this.lassoAnchors.map((a) => {
+      if (!a) return false;
+      v.copy(a).applyMatrix4(mesh.matrixWorld);
+      dir.subVectors(v, cam);
+      const dist = dir.length();
+      dir.multiplyScalar(1 / dist);
+      rc.set(cam, dir);
+      rc.far = dist;
+      const hit = rc.intersectObject(mesh, false)[0];
+      return !!hit && hit.distance < dist - (0.35 + dist * 0.002);
+    });
   }
 
   private lassoPoint(e: PointerEvent): P2 {
@@ -953,11 +975,31 @@ export class Viewer {
       svg.innerHTML = "";
       return;
     }
-    const pts = this.lassoPts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
-    const last = this.lassoPts[this.lassoPts.length - 1];
+    const P = this.lassoPts;
+    const hid = (i: number): boolean => !!this.lassoHidden[i];
+    const pts = P.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const last = P[P.length - 1];
     const rubber = this.lassoHover && !this.lassoPress?.drag ? `<line x1="${last[0]}" y1="${last[1]}" x2="${this.lassoHover[0]}" y2="${this.lassoHover[1]}" stroke="#FEC605" stroke-width="1.5" stroke-dasharray="5 4"/>` : "";
-    const dots = this.lassoPress?.drag ? "" : this.lassoPts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 6 : 3.5}" fill="${i === 0 ? "#FEC605" : "#fff"}" stroke="#03205E" stroke-width="1.5"/>`).join("");
-    svg.innerHTML = `<polygon points="${pts}" fill="${this.lassoContour ? "none" : "rgba(254,198,5,0.16)"}" stroke="#FEC605" stroke-width="2" stroke-linejoin="round"/>${rubber}${dots}`;
+    // Lo que queda detrás del modelo se dibuja gris, fino y tenue; lo visible, amarillo.
+    let segs = "";
+    if (P.length >= 2) {
+      const n = P.length;
+      const count = n >= 3 ? n : n - 1;
+      for (let i = 0; i < count; i++) {
+        const j = (i + 1) % n;
+        const a = P[i], b = P[j];
+        const h = hid(i) || hid(j);
+        segs += `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" ${h ? 'stroke="#8A94A6" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 4"' : 'stroke="#FEC605" stroke-width="2"'} stroke-linecap="round"/>`;
+      }
+    }
+    const dots = this.lassoPress?.drag
+      ? ""
+      : P.map((p, i) => {
+          const h = hid(i);
+          return `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 6 : 3.5}" fill="${h ? "#B8BFCC" : i === 0 ? "#FEC605" : "#fff"}" fill-opacity="${h ? 0.5 : 1}" stroke="${h ? "#6B7385" : "#03205E"}" stroke-opacity="${h ? 0.5 : 1}" stroke-width="1.5"/>`;
+        }).join("");
+    const fill = this.lassoContour || P.length < 3 ? "" : `<polygon points="${pts}" fill="rgba(254,198,5,0.16)" stroke="none"/>`;
+    svg.innerHTML = `${fill}${segs}${rubber}${dots}`;
   }
 
   /** Vértices de la arcada que caen dentro del polígono (píxeles del visor), de frente a la cámara y sin nada adelante. */

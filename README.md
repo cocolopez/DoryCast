@@ -144,7 +144,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (398 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (402 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 
@@ -156,6 +156,11 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
    - **DoryCast-apk**: `DoryCast.apk`, firmado (Android; hay que permitir instalar apps de orígenes desconocidos).
 
 También se puede lanzar a mano desde Actions → *Compilar DoryCast* → *Run workflow*.
+
+## Publicar versiones y actualizaciones
+Las versiones se publican con una etiqueta `vX.Y.Z` (flujo `release.yml`): deja en la pestaña *Releases* el instalador de Windows, el APK y `latest.json`. El DoryCast de Windows consulta esa publicación y ofrece actualizarse (con firma verificada). Pasos y requisitos: [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
+
+**¿Por qué Windows dice «Windows protegió su PC»?** Porque el instalador no tiene una firma de código comercial (paga) y el programa es nuevo, sin reputación en SmartScreen. No es un virus: *Más información → Ejecutar de todas formas*. El instalador, además, muestra un aviso legal que hay que aceptar: DoryCast no es un producto sanitario aprobado ni sirve como única base de un diagnóstico; el uso es bajo exclusiva responsabilidad de quien lo usa.
 
 ## Desarrollo local
 

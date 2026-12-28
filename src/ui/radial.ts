@@ -90,16 +90,41 @@ export function radialLayout(n: number, cx: number, cy: number, w: number, h: nu
   const single = fitRing(n, cx, cy, w, h, o.minRadius, o);
   if (single) return toItems(single.radius, single.angles);
 
-  // Esquina o visor muy chico: dos anillos (primero el interior, después el exterior).
-  const inner = Math.ceil(n / 2);
-  const a = fitRing(inner, cx, cy, w, h, o.minRadius, o);
-  if (a) {
-    const b = fitRing(n - inner, cx, cy, w, h, a.radius + o.itemSize + o.gap, { ...o, maxRadius: o.maxRadius + 90 });
-    if (b) return [...toItems(a.radius, a.angles), ...toItems(b.radius, b.angles)];
+  // Esquina o visor chico: anillos concéntricos, tantos como hagan falta. Cada anillo se llena con
+  // los botones que entran en su arco visible y el resto pasa al anillo siguiente (más afuera).
+  const need = o.itemSize + o.gap;
+  const out: RadialItem[] = [];
+  let remaining = n;
+  let r = o.minRadius;
+  const limit = Math.max(o.maxRadius * 3, 520);
+  while (remaining > 0 && r <= limit) {
+    const arc = validArc(cx, cy, w, h, r, o);
+    if (arc) {
+      const maxStep = (2 * Math.PI) / Math.max(1, remaining);
+      let c = Math.min(remaining, arc.full ? Math.floor((2 * Math.PI * r) / need) : Math.floor((arc.length * r) / need) + 1);
+      let step = 0;
+      while (c >= 1) {
+        step = c === 1 ? 0 : arc.full ? (2 * Math.PI) / c : Math.min(arc.length / (c - 1), maxStep);
+        if (c === 1 || 2 * r * Math.sin(step / 2) >= need) break;
+        c--;
+      }
+      if (c >= 1) {
+        const span = step * (c - 1);
+        const first = arc.full ? arc.start : arc.start + (arc.length - span) / 2;
+        out.push(...toItems(r, Array.from({ length: c }, (_, i) => first + i * step)));
+        remaining -= c;
+        r += need;
+        continue;
+      }
+    }
+    r += 4;
   }
-  // Último recurso (visor diminuto): se reparten sobre el radio máximo aunque se toquen.
-  const angles = Array.from({ length: n }, (_, i) => -90 * DEG + (i * 2 * Math.PI) / n);
-  return toItems(o.maxRadius, angles);
+  if (remaining > 0) {
+    // Último recurso (visor diminuto): el resto se reparte sobre el radio máximo aunque se toquen.
+    const angles = Array.from({ length: remaining }, (_, i) => -90 * DEG + (i * 2 * Math.PI) / remaining);
+    out.push(...toItems(o.maxRadius, angles));
+  }
+  return out;
 }
 
 export interface AnchoredPanel {

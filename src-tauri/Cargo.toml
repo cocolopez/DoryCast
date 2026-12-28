@@ -15,6 +15,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 
+# Actualizaciones desde GitHub: solo en escritorio (no existe en Android).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
 # Perfil de release pensado para un ejecutable liviano.
 [profile.release]
 opt-level = "s"

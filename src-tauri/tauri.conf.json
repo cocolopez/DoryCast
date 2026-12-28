@@ -53,7 +53,20 @@
         "languages": [
           "Spanish"
         ],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "licenseFile": "installer/licencia.rtf",
+        "startMenuFolder": "DoryCast"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4RjAxRDIwRjVBOEQ2QUIKUldTcjFxajFJQjN3ZVBQa1hBY0NvUVdxMS8rOU1YYm5kaGpmR2tQZC9uaFJrTzhhTGpwYUJnZlQK",
+      "endpoints": [
+        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
