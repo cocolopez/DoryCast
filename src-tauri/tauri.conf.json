@@ -35,6 +35,7 @@
     "publisher": "Andrés Londero",
     "copyright": "Creado por Andrés Londero",
     "shortDescription": "Planificación de ortodoncia 3D",
+    "licenseFile": "installer/licencia.rtf",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -53,8 +54,7 @@
         "languages": [
           "Spanish"
         ],
-        "displayLanguageSelector": false,
-        "licenseFile": "installer/licencia.rtf"
+        "displayLanguageSelector": false
       }
     }
   },
