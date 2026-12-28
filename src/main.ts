@@ -29,6 +29,7 @@ import {
 import { archForm, midpoint, speeDepth } from "./analysis/arch";
 import { overjetOverbite } from "./analysis/occlusion";
 import { runSegmentation } from "./analysis/segService";
+import { fillContour } from "./analysis/contour";
 import { snapResult, snapSeeds } from "./analysis/snapLasso";
 import { autoSeeds, doubtfulTeeth } from "./analysis/autoSeeds";
 import type { Doubt } from "./analysis/autoSeeds";
@@ -114,7 +115,8 @@ const state = {
   /** Dientes dudosos de la última segmentación automática (no se guardan en el caso). */
   segDoubt: { upper: [], lower: [] } as Record<Arch, Doubt[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
-  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo", snap: true },
+  showLabels: true,
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" | "contorno", snap: true },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -615,7 +617,7 @@ window.addEventListener("keydown", (e) => {
     layout.closeRadial();
     layoutMenu.classList.remove("open");
   }
-  if (state.brush.arch && state.brush.mode === "lazo" && !(e.target as HTMLElement).closest?.("input,select,textarea")) {
+  if (state.brush.arch && state.brush.mode !== "pincel" && !(e.target as HTMLElement).closest?.("input,select,textarea")) {
     if (e.key === "Enter") viewer.lassoClose();
     else if (e.key === "Escape") viewer.lassoCancel();
     else if (e.key === "Backspace") {
@@ -1611,7 +1613,14 @@ function startBrush(arch: Arch): void {
 
 /** Pasa el retoque a pincel o a lazo y deja el mensaje de ayuda que corresponde. */
 function applyBrushMode(arch: Arch): void {
-  if (state.brush.mode === "lazo") {
+  if (state.brush.mode === "contorno") {
+    viewer.setLasso(true, { onSelect: () => undefined, onContour: (pts) => paintContour(arch, pts), onChange: (n) => syncLassoButtons(n) }, true);
+    status(
+      chrome.isAndroid()
+        ? "Contorno: tocá puntos recorriendo el borde del diente (vestibular y palatino) · «Pintar lo marcado» rellena el diente · podés girar el modelo entre toques."
+        : "Contorno: con clics recorré el borde del diente (vestibular y palatino, de contacto a contacto) · Enter, doble clic o clic en el primer punto cierran y rellenan · Esc cancela.",
+    );
+  } else if (state.brush.mode === "lazo") {
     viewer.setLasso(true, {
       onSelect: (vertices) => paintLasso(arch, vertices),
       onChange: (n) => syncLassoButtons(n),
@@ -1635,13 +1644,24 @@ function applyBrushMode(arch: Arch): void {
  * Pinta con el diente elegido lo que quedó dentro del lazo (un solo paso en el historial para deshacer).
  * Con «Ajustar al diente completo» (lazo inteligente) primero completa la zona hasta los surcos del diente.
  */
-async function paintLasso(arch: Arch, vertices: number[]): Promise<void> {
+function paintContour(arch: Arch, pts: [number, number, number][]): void {
+  const arrays = geometryArrays(arch);
+  if (!arrays || !arrays.index) return;
+  const r = fillContour(arrays.positions, arrays.index, pts);
+  if ("error" in r) {
+    status(r.error);
+    return;
+  }
+  void paintLasso(arch, r.vertices, true, `Contorno: ${r.vertices.length} puntos`);
+}
+
+async function paintLasso(arch: Arch, vertices: number[], exact = false, label = "Lazo"): Promise<void> {
   const s = state.seg[arch];
   if (!s) return;
   let toPaint = vertices;
   let snapped = false;
   const tooth = state.brush.tooth;
-  if (state.brush.snap && tooth > 0 && vertices.length > 0) {
+  if (!exact && state.brush.snap && tooth > 0 && vertices.length > 0) {
     const arrays = geometryArrays(arch);
     const seeds = arrays ? snapSeeds(s.positions, s.labels, vertices, tooth) : null;
     if (arrays && seeds) {
@@ -1670,7 +1690,7 @@ async function paintLasso(arch: Arch, vertices: number[]): Promise<void> {
   viewer.refreshColors(arch);
   s.history.push(backup);
   refreshMetrics(arch);
-  status(`Lazo${snapped ? " (ajustado al diente)" : ""}: ${changed.length} puntos pintados (${tooth === 0 ? "encía" : "diente " + tooth}). Ctrl+Z deshace.`);
+  status(tooth === 0 ? `${label === "Lazo" ? "Lazo" : "Contorno"}: ${changed.length} puntos pasaron a encía. Ctrl+Z deshace.` : `${label === "Lazo" ? "Lazo" : "Contorno"}${snapped ? " (ajustado al diente)" : ""}: ${changed.length} puntos pintados (diente ${tooth}). Ctrl+Z deshace.`);
   if (state.tool === "segmentar") renderPanel();
 }
 
@@ -1725,15 +1745,20 @@ function brushHtml(arch: Arch): string {
       ${order.map((t) => `<button class="chip ${b.tooth === t ? "sel" : ""}" data-brush-tooth="${t}" title="${toothName(t)}">${t}<i style="background:${labelHex(arch, t)}"></i></button>`).join("")}
       <button class="chip wide ${b.tooth === 0 ? "sel" : ""}" data-brush-tooth="0" title="Devolver a la encía (borrar)">Encía (borrar)<i style="background:${labelHex(arch, 0)}"></i></button>
     </div>
+    <label class="row" style="margin:8px 0;gap:8px"><input type="checkbox" id="show-labels" ${state.showLabels ? "checked" : ""}/><span class="grow">Mostrar los números de los dientes <span class="sub">(sacalos para ver el modelo limpio mientras pintás)</span></span></label>
     <div class="row" style="margin-top:10px"><span class="grow sub">Herramienta</span>
-      <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button></div></div>
+      <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button><button class="${b.mode === "contorno" ? "sel" : ""}" data-brush-mode="contorno" title="Recorrer el borde del diente y rellenarlo entero">Contorno</button></div></div>
     ${
       b.mode === "pincel"
         ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.4" max="4" step="0.1" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(1)} mm</b></div>`
-        : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
-           <label class="row" style="margin:6px 0;gap:8px"><input type="checkbox" id="lasso-snap" ${b.snap ? "checked" : ""}/><span class="grow">Ajustar al diente completo <span class="sub">(marcá solo una parte y se completa hasta los surcos)</span></span></label>
+        : `${
+            b.mode === "contorno"
+              ? `<p class="sub" style="margin:8px 0"><b>Recorré el borde del diente</b> con clics: empezá en un punto de contacto, seguí por la cara vestibular (por el surco, a lo largo del cuello) hasta el otro punto de contacto, pasá a la cara palatina y volvé por el surco al punto de partida. Podés girar el modelo entre clics. Al cerrar se rellena el diente entero, también por el otro lado.</p>`
+              : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
+           <label class="row" style="margin:6px 0;gap:8px"><input type="checkbox" id="lasso-snap" ${b.snap ? "checked" : ""}/><span class="grow">Ajustar al diente completo <span class="sub">(marcá solo una parte y se completa hasta los surcos)</span></span></label>`
+          }
            <div class="row" style="margin:6px 0">
-             <button class="btn primary" id="lasso-go" disabled title="Cerrar el lazo y pintar (Enter)">Pintar lo marcado</button>
+             <button class="btn ${b.tooth === 0 ? "danger" : "primary"}" id="lasso-go" disabled title="Cerrar el lazo y aplicar (Enter)">${b.tooth === 0 ? "Borrar lo marcado (pasa a encía)" : "Pintar lo marcado"}</button>
              <button class="btn" id="lasso-back" disabled title="Quitar el último punto (Retroceso)">Quitar punto</button>
              <button class="btn" id="lasso-cancel" disabled title="Descartar el lazo (Esc)">Descartar</button></div>`
     }
@@ -1741,7 +1766,7 @@ function brushHtml(arch: Arch): string {
       <button class="btn ${active ? "on" : "primary"}" id="brush-toggle">${active ? "Terminar retoque" : "Activar pincel"}</button>
       <button class="btn" id="brush-undo" ${active && seg.history.size > 0 ? "" : "disabled"}>Deshacer</button>
     </div>
-    ${active ? `<p class="sub">${chrome.isAndroid() ? (b.mode === "lazo" ? "Lazo activo · tocá puntos o dibujá con el dedo." : "Pincel activo · un dedo pinta, dos dedos rotan y acercan.") : (b.mode === "lazo" ? "Lazo activo" : "Pincel activo") + " · Ctrl+Z deshace la última acción."}</p>` : ""}`;
+    ${active ? `<p class="sub">${chrome.isAndroid() ? (b.mode === "contorno" ? "Contorno activo · tocá puntos recorriendo el borde del diente." : b.mode === "lazo" ? "Lazo activo · tocá puntos o dibujá con el dedo." : "Pincel activo · un dedo pinta, dos dedos rotan y acercan.") : (b.mode === "contorno" ? "Contorno activo" : b.mode === "lazo" ? "Lazo activo" : "Pincel activo") + " · Ctrl+Z deshace la última acción."}</p>` : ""}`;
 }
 
 function bindBrush(panel: HTMLElement, arch: Arch): void {
@@ -1749,11 +1774,17 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
     c.addEventListener("click", () => {
       state.brush.tooth = Number(c.dataset.brushTooth);
       panel.querySelectorAll<HTMLButtonElement>("[data-brush-tooth]").forEach((x) => x.classList.toggle("sel", x === c));
+      const go = panel.querySelector<HTMLButtonElement>("#lasso-go");
+      if (go) {
+        go.textContent = state.brush.tooth === 0 ? "Borrar lo marcado (pasa a encía)" : "Pintar lo marcado";
+        go.classList.toggle("danger", state.brush.tooth === 0);
+        go.classList.toggle("primary", state.brush.tooth !== 0);
+      }
     }),
   );
   panel.querySelectorAll<HTMLButtonElement>("[data-brush-mode]").forEach((b) =>
     b.addEventListener("click", () => {
-      state.brush.mode = b.dataset.brushMode as "pincel" | "lazo";
+      state.brush.mode = b.dataset.brushMode as "pincel" | "lazo" | "contorno";
       if (state.brush.arch === arch) applyBrushMode(arch);
       renderPanel();
     }),
@@ -1763,6 +1794,10 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
     state.brush.radius = Number(r.value);
     $("#brush-rv", panel).textContent = `${state.brush.radius.toFixed(1)} mm`;
     viewer.setBrushRadius(state.brush.radius);
+  });
+  panel.querySelector<HTMLInputElement>("#show-labels")?.addEventListener("change", (e) => {
+    state.showLabels = (e.target as HTMLInputElement).checked;
+    viewer.setLabelsVisible(state.showLabels);
   });
   panel.querySelector<HTMLInputElement>("#lasso-snap")?.addEventListener("change", (e) => (state.brush.snap = (e.target as HTMLInputElement).checked));
   panel.querySelector("#lasso-go")?.addEventListener("click", () => viewer.lassoClose());

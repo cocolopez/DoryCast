@@ -37,6 +37,9 @@ import {
   TOUCH,
 } from "three";
 import { clickSlop } from "./ui/chrome";
+
+/** Puntos del aro del pincel que sigue la superficie. */
+const RING_N = 48;
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
 import type { Arch } from "./loaders";
@@ -71,6 +74,8 @@ export interface BrushHandlers {
 export interface LassoHandlers {
   /** Se cerró el lazo: índices de los vértices visibles que quedaron adentro. */
   onSelect(vertices: number[]): void;
+  /** Modo contorno: se cerró el recorrido; puntos de la superficie (en el sistema de coordenadas de la malla) por donde pasó. */
+  onContour?(points: [number, number, number][]): void;
   /** Cambió la cantidad de puntos marcados (para habilitar o no los botones del panel). */
   onChange?(points: number): void;
 }
@@ -111,11 +116,14 @@ export class Viewer {
   private precision: { id: number; x: number; y: number } | null = null;
   private reticle: HTMLDivElement | null = null;
   private readonly brushCursor: Mesh;
+  private readonly brushRing: Mesh;
+  private brushRadius = 1.2;
   private lassoOn = false;
   private lassoHandlers: LassoHandlers | null = null;
   private lassoPts: P2[] = [];
   /** Punto del modelo (coordenadas locales de la malla) al que está «pegado» cada punto del lazo; null si cayó fuera del modelo. */
   private lassoAnchors: (Vector3 | null)[] = [];
+  private lassoContour = false;
   private lassoCamKey = "";
   /** Gesto de dos dedos propio (pellizco = zoom + mover, arrastre paralelo = rotar) cuando un dedo está ocupado en pintar o marcar. */
   private touchPos = new Map<number, { x: number; y: number }>();
@@ -156,7 +164,7 @@ export class Viewer {
     this.renderer.domElement.addEventListener("pointercancel", this.onPointerCancel);
     this.renderer.domElement.addEventListener("pointermove", this.onPointerMove);
     this.renderer.domElement.addEventListener("pointerleave", () => {
-      this.brushCursor.visible = false;
+      this.brushCursor.visible = false; this.brushRing.visible = false;
       this.lassoHover = null;
       this.lassoDraw();
     });
@@ -179,7 +187,22 @@ export class Viewer {
     );
     this.brushCursor.renderOrder = 12;
     this.brushCursor.visible = false;
+    this.brushCursor.scale.setScalar(0.0001); // la esfera ya no se muestra: el cursor es el aro que sigue la superficie
+    (this.brushCursor.material as MeshBasicMaterial).visible = false;
     this.overlay.add(this.brushCursor);
+    const ringGeo = new BufferGeometry();
+    ringGeo.setAttribute("position", new BufferAttribute(new Float32Array(RING_N * 2 * 3), 3));
+    const idx: number[] = [];
+    for (let i = 0; i < RING_N; i++) {
+      const a = 2 * i, b = 2 * i + 1, c = 2 * ((i + 1) % RING_N), d = 2 * ((i + 1) % RING_N) + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+    ringGeo.setIndex(idx);
+    this.brushRing = new Mesh(ringGeo, new MeshBasicMaterial({ color: "#FEC605", side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    this.brushRing.renderOrder = 13;
+    this.brushRing.frustumCulled = false;
+    this.brushRing.visible = false;
+    this.overlay.add(this.brushRing);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -355,6 +378,11 @@ export class Viewer {
       sp.userData.base = new Vector3(it.pos[0], it.pos[1], it.pos[2]);
       this.labels.add(sp);
     }
+  }
+
+  /** Muestra u oculta los números de los dientes (p. ej. mientras se pinta, para ver el modelo limpio). */
+  setLabelsVisible(on: boolean): void {
+    this.labels.visible = on;
   }
 
   clearToothLabels(arch: Arch): void {
@@ -785,7 +813,7 @@ export class Viewer {
     this.brushArch = arch;
     this.brushHandlers = arch ? handlers : null;
     this.brushing = false;
-    this.brushCursor.visible = false;
+    this.brushCursor.visible = false; this.brushRing.visible = false;
     if (!arch) this.setLasso(false);
     this.controls.mouseButtons = arch
       ? { LEFT: -1 as unknown as MOUSE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
@@ -797,14 +825,15 @@ export class Viewer {
   // ---------- lazo (segmentación manual) ----------
 
   /** Pasa el retoque a modo lazo (true) o pincel (false). Hay que haber activado antes `setBrush`. */
-  setLasso(on: boolean, handlers: LassoHandlers | null = null): void {
+  setLasso(on: boolean, handlers: LassoHandlers | null = null, contour = false): void {
+    this.lassoContour = contour;
     this.lassoOn = on && !!this.brushArch;
     this.lassoHandlers = this.lassoOn ? handlers : null;
     this.lassoPts = [];
     this.lassoAnchors = [];
     this.lassoPress = null;
     this.lassoHover = null;
-    this.brushCursor.visible = false;
+    this.brushCursor.visible = false; this.brushRing.visible = false;
     this.renderer.domElement.style.cursor = !this.brushArch ? "grab" : this.lassoOn ? "crosshair" : "none";
     this.lassoChanged();
   }
@@ -830,6 +859,16 @@ export class Viewer {
   /** Cierra el lazo con los puntos marcados y avisa qué vértices visibles quedaron adentro. */
   lassoClose(): number {
     this.lassoReproject();
+    if (this.lassoContour) {
+      const pts = this.lassoAnchors.filter((a): a is Vector3 => !!a).map((a) => [a.x, a.y, a.z] as [number, number, number]);
+      this.lassoPts = [];
+      this.lassoAnchors = [];
+      this.lassoPress = null;
+      this.lassoChanged();
+      if (pts.length < 3) return 0;
+      this.lassoHandlers?.onContour?.(pts);
+      return pts.length;
+    }
     const poly = thinPolyline(this.lassoPts, 2);
     this.lassoPts = [];
     this.lassoAnchors = [];
@@ -918,7 +957,7 @@ export class Viewer {
     const last = this.lassoPts[this.lassoPts.length - 1];
     const rubber = this.lassoHover && !this.lassoPress?.drag ? `<line x1="${last[0]}" y1="${last[1]}" x2="${this.lassoHover[0]}" y2="${this.lassoHover[1]}" stroke="#FEC605" stroke-width="1.5" stroke-dasharray="5 4"/>` : "";
     const dots = this.lassoPress?.drag ? "" : this.lassoPts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 6 : 3.5}" fill="${i === 0 ? "#FEC605" : "#fff"}" stroke="#03205E" stroke-width="1.5"/>`).join("");
-    svg.innerHTML = `<polygon points="${pts}" fill="rgba(254,198,5,0.16)" stroke="#FEC605" stroke-width="2" stroke-linejoin="round"/>${rubber}${dots}`;
+    svg.innerHTML = `<polygon points="${pts}" fill="${this.lassoContour ? "none" : "rgba(254,198,5,0.16)"}" stroke="#FEC605" stroke-width="2" stroke-linejoin="round"/>${rubber}${dots}`;
   }
 
   /** Vértices de la arcada que caen dentro del polígono (píxeles del visor), de frente a la cámara y sin nada adelante. */
@@ -959,8 +998,48 @@ export class Viewer {
     return out;
   }
 
+  /**
+   * Aro del pincel pegado a la superficie: 48 direcciones alrededor del punto, cada una proyectada al modelo y corregida para que quede a
+   * `radio` mm del centro (la misma esfera con que se pinta); se dibuja como una cinta fina apenas despegada del modelo.
+   */
+  private updateBrushRing(center: Vec3, normal: Vec3): void {
+    const mesh = this.brushArch ? this.meshes[this.brushArch] : undefined;
+    const tree = mesh ? (mesh.geometry as { boundsTree?: { closestPointToPoint(p: Vector3, t?: { point: Vector3; distance: number; faceIndex: number }): { point: Vector3; distance: number } | null } }).boundsTree : undefined;
+    const attr = this.brushRing.geometry.getAttribute("position") as BufferAttribute;
+    const c = new Vector3(center[0], center[1], center[2]);
+    const n = new Vector3(normal[0], normal[1], normal[2]).normalize();
+    const t1 = Math.abs(n.z) < 0.9 ? new Vector3(0, 0, 1).cross(n).normalize() : new Vector3(1, 0, 0).cross(n).normalize();
+    const t2 = n.clone().cross(t1);
+    const r = this.brushRadius;
+    const w = Math.max(0.08, r * 0.07);
+    const proj = (dir: Vector3, rad: number): Vector3 => {
+      let q = c.clone().addScaledVector(dir, rad);
+      if (!tree) return q.addScaledVector(n, 0.05);
+      let k = rad;
+      for (let it = 0; it < 3; it++) {
+        const hit = tree.closestPointToPoint(q);
+        if (!hit) break;
+        q = hit.point.clone();
+        const d = q.distanceTo(c);
+        if (d < 1e-4) break;
+        k *= rad / d;
+        q = c.clone().addScaledVector(dir, k);
+      }
+      const hit = tree.closestPointToPoint(q);
+      return (hit ? hit.point.clone() : q).addScaledVector(n, 0.05);
+    };
+    for (let i = 0; i < RING_N; i++) {
+      const a = (2 * Math.PI * i) / RING_N;
+      const dir = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
+      const inner = proj(dir, r - w / 2), outer = proj(dir, r + w / 2);
+      attr.setXYZ(2 * i, inner.x, inner.y, inner.z);
+      attr.setXYZ(2 * i + 1, outer.x, outer.y, outer.z);
+    }
+    attr.needsUpdate = true;
+  }
+
   setBrushRadius(mm: number): void {
-    this.brushCursor.scale.setScalar(mm);
+    this.brushRadius = mm;
   }
 
   /** Primer impacto del rayo del puntero sobre la arcada del pincel, en coordenadas del modelo. */
@@ -1009,9 +1088,11 @@ export class Viewer {
     }
     if (!this.brushArch) return;
     const hit = this.brushHit(e);
-    this.brushCursor.visible = !!hit;
+    this.brushCursor.visible = false;
+    this.brushRing.visible = !!hit;
     if (hit) {
       this.brushCursor.position.set(hit.point[0], hit.point[1], hit.point[2]);
+      this.updateBrushRing(hit.point, hit.normal);
       if (this.brushing) this.brushHandlers?.onStroke(hit.point, hit.normal);
     }
   };
