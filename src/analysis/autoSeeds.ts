@@ -129,7 +129,11 @@ export function autoSeeds(inp: AutoSeedInput): AutoSeeds {
   const span = inp.all.slice(iFirst, iLast + 1);
   const widths = span.map(stdWidth);
   const W = widths.reduce((s, w) => s + w, 0);
-  const sc = Math.min(1.2, Math.max(0.85, L / W));
+  // El largo de la línea (con las puntas prolongadas y la zona de las tuberosidades) sobrestima el ancho real de los dientes
+  // y el error se acumula hacia atrás. Comparado con una segmentación manual de un maxilar real, la escala real fue ×1,04
+  // (la del largo daba ×1,17: semillas hasta 10 mm corridas en los molares). Se usa ×1,04 como tope; si la arcada es
+  // más chica que lo típico se achica.
+  const sc = (globalThis as any).__SC ?? Math.min(1.04, Math.max(0.85, L / W));
   const start0 = (L - sc * W) / 2;
   // posición esperada de cada límite entre dientes y ajuste fino con los surcos (mínimos de altura de la capa de coronas)
   const expected: number[] = [start0];

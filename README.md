@@ -144,7 +144,7 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **[Tauri 2](https://tauri.app/)** (Rust + WebView2 en Windows, WebView de Android en el teléfono): ejecutable chico, instalador NSIS en español.
 - **TypeScript + [Vite](https://vitejs.dev/)** en el frontend.
 - **[three.js](https://threejs.org/)** + **three-mesh-bvh** para el visor 3D.
-- **[Vitest](https://vitest.dev/)** para las pruebas (402 pruebas).
+- **[Vitest](https://vitest.dev/)** para las pruebas (403 pruebas).
 
 ## Compilar en GitHub (Windows y Android)
 
@@ -158,6 +158,8 @@ Detalle completo en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 También se puede lanzar a mano desde Actions → *Compilar DoryCast* → *Run workflow*.
 
 ## Publicar versiones y actualizaciones
+Para instalar en Windows se descarga `DoryCast_X.Y.Z_Instalador.exe` de la última publicación (instalador con asistente, sin permisos de administrador).
+
 Las versiones se publican con una etiqueta `vX.Y.Z` (flujo `release.yml`): deja en la pestaña *Releases* el instalador de Windows, el APK y `latest.json`. El DoryCast de Windows consulta esa publicación y ofrece actualizarse (con firma verificada). Pasos y requisitos: [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
 
 **¿Por qué Windows dice «Windows protegió su PC»?** Porque el instalador no tiene una firma de código comercial (paga) y el programa es nuevo, sin reputación en SmartScreen. No es un virus: *Más información → Ejecutar de todas formas*. El instalador, además, muestra un aviso legal que hay que aceptar: DoryCast no es un producto sanitario aprobado ni sirve como única base de un diagnóstico; el uso es bajo exclusiva responsabilidad de quien lo usa.
@@ -186,6 +188,10 @@ Más información para continuar el desarrollo: [`CLAUDE.md`](CLAUDE.md) y [`doc
 | [`docs/ANDROID.md`](docs/ANDROID.md) | Versión Android: diferencias, uso táctil, guardado de archivos |
 | [`docs/ETAPA1.md`](docs/ETAPA1.md) a [`docs/ETAPA17.md`](docs/ETAPA17.md) | Detalle de cada etapa |
 | [`docs/PRUEBAS_REALES.md`](docs/PRUEBAS_REALES.md) | Lista para probar con casos reales |
+
+## Licencia
+
+DoryCast es **software libre y gratuito**, bajo la licencia [GNU GPL v3 o posterior](LICENSE): cualquiera puede usarlo, copiarlo y modificarlo sin costo; las versiones modificadas que se distribuyan deben seguir siendo libres. Se entrega sin garantía (ver «Aviso»). Las dependencias (three.js, three-mesh-bvh, Tauri, CharLS, OpenJPEG, etc.) usan licencias MIT, Apache-2.0 o BSD, compatibles con la GPL v3. Cómo pedir la firma de código gratuita para proyectos libres: [`docs/FIRMA.md`](docs/FIRMA.md).
 
 ## Aviso
 

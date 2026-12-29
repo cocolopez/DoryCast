@@ -1,0 +1,109 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instalador de DoryCast</title>
+<style>
+:root{--navy:#03205E;--blue:#0561FD;--yel:#FEC605;--txt:#EAF0FF;--mut:#9FB0D6}
+*{box-sizing:border-box;margin:0;user-select:none}
+html,body{height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif}
+.win{position:fixed;inset:0;border-radius:22px;overflow:hidden;color:var(--txt);border:1px solid rgba(255,255,255,.08);
+ background:radial-gradient(520px 420px at 8% 0%,#0b4fd6 0%,transparent 70%),radial-gradient(420px 320px at 100% 100%,rgba(254,198,5,.55),transparent 70%),linear-gradient(135deg,#050a24,#06143d 55%,#050a24)}
+.ctl{position:absolute;top:10px;right:16px;display:flex;gap:6px;z-index:5}
+.ctl button{width:34px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--mut);font-size:15px;cursor:pointer}
+.ctl button:hover{background:rgba(255,255,255,.1);color:#fff}
+.logo{position:absolute;left:42px;top:40px;width:56px;height:56px;border-radius:15px;background:#fff;display:grid;place-items:center;box-shadow:0 8px 24px rgba(5,97,253,.5)}
+.logo img{width:42px;pointer-events:none}
+.left{position:absolute;left:42px;bottom:30px;width:350px}
+h1{font-size:40px;line-height:1.02;font-weight:800;letter-spacing:-1px}
+h1 span{background:linear-gradient(90deg,#5da0ff 10%,#ffd54a);-webkit-background-clip:text;background-clip:text;color:transparent}
+.left p{color:var(--mut);font-size:14px;line-height:1.5;margin:14px 0 18px;min-height:42px}
+.row{display:flex;align-items:center;gap:16px}
+.btn{white-space:nowrap;border:0;border-radius:99px;padding:14px 32px;font-weight:600;font-size:15px;background:#fff;color:var(--navy);cursor:pointer;transition:transform .15s,box-shadow .15s}
+.btn:hover:not([disabled]){transform:translateY(-1px);box-shadow:0 8px 22px rgba(254,198,5,.35)}
+.btn[disabled]{background:#2a3350;color:var(--mut);cursor:default}
+.tg{white-space:nowrap;display:flex;align-items:center;gap:9px;font-size:12px;color:var(--mut);cursor:pointer}
+.sw{width:36px;height:20px;border-radius:99px;background:#39466b;position:relative;transition:background .2s}
+.sw:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .2s}
+[data-s=instalando] .tg,[data-s=listo] .tg{pointer-events:none;opacity:.55}
+.tg.on .sw{background:var(--blue)}.tg.on .sw:after{left:19px}
+.ver{position:absolute;left:42px;bottom:10px;font-size:11px;color:#6c7ba5}
+.legal{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;color:var(--mut);margin-bottom:14px;line-height:1.35;cursor:pointer}
+.cb{flex:none;width:15px;height:15px;margin-top:1px;border-radius:4px;border:1.5px solid #5f6f9c;display:grid;place-items:center;color:var(--navy);font-size:11px;font-weight:800}
+.legal.on .cb{background:var(--yel);border-color:var(--yel)}
+.legal u{color:#9cc2ff;cursor:pointer}
+.card{position:absolute;right:30px;top:90px;width:300px;border-radius:20px;padding:20px;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);transition:transform .6s}
+[data-s=inicio] .card{transform:rotate(-3deg)}
+.card .hd{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:.12em;color:#9cc2ff;font-weight:700}
+.card .hd b{font-size:26px;letter-spacing:0;color:#fff}
+.bar{height:5px;border-radius:9px;background:rgba(255,255,255,.1);margin:12px 0 14px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--yel));border-radius:9px;transition:width .25s}
+.st{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.06);border-radius:12px;padding:11px 13px;margin-bottom:9px;font-size:13px;transition:background .3s}
+.st .b{flex:none;width:18px;height:18px;border-radius:6px;border:1.5px solid #5f6f9c;display:grid;place-items:center;font-size:12px;color:var(--navy);font-weight:800}
+.st.ok .b{background:var(--yel);border-color:var(--yel)}.st.ok span{text-decoration:line-through;color:var(--mut)}
+.st.run{background:rgba(255,255,255,.12)}.st.run .b{border-color:var(--yel);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.err{color:#ffb4a8;font-size:12.5px}
+.modal{position:absolute;inset:0;background:rgba(3,8,30,.88);z-index:9;display:none;padding:40px 60px}
+.modal.on{display:block}
+.modal h2{font-size:20px;margin-bottom:10px}
+.modal .tx{font-size:12.5px;line-height:1.5;color:var(--mut);height:290px;overflow:auto;user-select:text;padding-right:8px}
+.modal .tx b{color:#fff}
+.modal .btn{margin-top:14px;padding:10px 26px}
+</style></head><body>
+<main class="win" id="win" data-s="inicio" data-tauri-drag-region>
+ <div class="ctl"><button id="min" title="Minimizar">–</button><button id="cerrar" title="Cerrar">✕</button></div>
+ <div class="logo"><img src="icono.png" alt=""></div>
+ <div class="left">
+  <h1 id="tit">Ortodoncia 3D,<br><span>bien planificada.</span></h1>
+  <p id="sub">DoryCast se instala solo para tu usuario, sin pedir permisos de administrador.</p>
+  <div class="legal" id="legal"><div class="cb" id="cb"></div><div>Leí y acepto el <u id="ver-legal">aviso legal</u>: no es un producto sanitario aprobado; uso bajo mi responsabilidad.</div></div>
+  <div class="row"><button class="btn" id="go" disabled>Instalar</button><div class="tg on" id="tg"><div class="sw"></div>Acceso en el escritorio</div></div>
+ </div>
+ <div class="ver" id="ver">Software libre (GPL v3) · sin respaldo médico</div>
+ <div class="card"><div class="hd">INSTALACIÓN<b id="pct">0%</b></div><div class="bar"><i id="bar"></i></div>
+  <div class="st" data-i="0"><div class="b"></div><span>Preparar los archivos</span></div>
+  <div class="st" data-i="1"><div class="b"></div><span>Copiar DoryCast</span></div>
+  <div class="st" data-i="2"><div class="b"></div><span>Crear accesos directos</span></div>
+  <div class="st" data-i="3"><div class="b"></div><span>Dejar todo listo</span></div></div>
+ <div class="modal" id="modal"><h2>Aviso legal</h2><div class="tx">
+  <p><b>1. No es un producto sanitario aprobado.</b> DoryCast es un software de planificación y visualización 3D gratuito y libre, creado por Andrés Londero. No es un producto sanitario ni un dispositivo médico, no tiene aprobación, registro ni certificación de ninguna autoridad sanitaria y no está aprobado para realizar diagnósticos. No cuenta con respaldo médico ni validación clínica.</p><br>
+  <p><b>2. Uso bajo tu exclusiva responsabilidad.</b> Los resultados (segmentación, mediciones, análisis, alineadores, guías, microtornillos, cortes de tomografía y demás) son estimaciones automáticas que pueden contener errores. Son una ayuda auxiliar: deben ser revisados y validados por un profesional matriculado, que es quien decide y responde por cada tratamiento. No lo uses como única base de un diagnóstico ni de un tratamiento.</p><br>
+  <p><b>3. Sin garantía.</b> Se entrega «tal cual», sin garantías de ningún tipo. En la máxima medida que permita la ley, el autor no es responsable por daños, pérdidas de datos ni perjuicios derivados del uso o de la imposibilidad de uso.</p><br>
+  <p><b>4. Datos de pacientes.</b> Todo se procesa en tu equipo; los modelos, tomografías y casos no se envían a ningún servidor. Sos responsable de resguardarlos y de cumplir la normativa de datos personales e historias clínicas, incluido el consentimiento informado.</p><br>
+  <p><b>5. Por qué Windows puede advertir que no es seguro.</b> Windows (SmartScreen) puede mostrar «Windows protegió su PC» porque el instalador no tiene firma de código comercial (paga) y el programa es nuevo, sin reputación acumulada. No significa que haya un virus. Instalalo solo si lo descargaste del repositorio oficial de DoryCast en GitHub.</p><br>
+  <p><b>6. Licencia.</b> Software libre bajo GNU GPL v3 o posterior: podés usarlo, copiarlo y modificarlo gratis; las versiones modificadas que se distribuyan deben seguir siendo libres.</p></div>
+  <button class="btn" id="cerrar-modal">Entendido</button></div>
+</main>
+<script>
+const T = window.__TAURI__, $ = (s) => document.querySelector(s);
+const win = T.window.getCurrentWindow();
+let ok = false, escritorio = true, shown = 0, target = 0, anim = null;
+const set = (id, h) => ($(id).innerHTML = h);
+function pintar(pct) { $("#pct").textContent = Math.round(pct) + "%"; $("#bar").style.width = pct + "%"; }
+function mover(t) { target = Math.max(target, t); if (!anim) anim = setInterval(() => { shown += Math.max(0.4, (target - shown) * 0.12); if (shown >= target) { shown = target; clearInterval(anim); anim = null; } pintar(shown); }, 40); }
+function pasos(p) { document.querySelectorAll(".st").forEach((e) => { const i = +e.dataset.i; e.className = "st" + (i < p ? " ok" : i === p ? " run" : ""); e.firstChild.textContent = i < p ? "✓" : ""; }); }
+$("#min").onclick = () => win.minimize();
+$("#cerrar").onclick = () => win.close();
+$("#legal").onclick = (e) => { if (e.target.id === "ver-legal") return; ok = !ok; $("#legal").classList.toggle("on", ok); $("#cb").textContent = ok ? "✓" : ""; $("#go").disabled = !ok; };
+$("#ver-legal").onclick = () => $("#modal").classList.add("on");
+$("#cerrar-modal").onclick = () => $("#modal").classList.remove("on");
+$("#tg").onclick = () => { escritorio = !escritorio; $("#tg").classList.toggle("on", escritorio); };
+$("#go").onclick = () => {
+  if (!ok) return;
+  $("#win").dataset.s = "instalando"; $("#go").disabled = true; $("#go").textContent = "Instalando…"; $("#legal").style.display = "none";
+  $("#sub").textContent = "Unos segundos y está. No cierres la ventana."; pasos(0);
+  T.core.invoke("instalar", { escritorio });
+};
+T.event.listen("progreso", (e) => { pasos(e.payload.paso); mover(e.payload.pct); });
+T.event.listen("listo", () => {
+  pasos(4); mover(100); $("#win").dataset.s = "listo";
+  set("#tit", "Listo.<br><span>A planificar.</span>");
+  $("#sub").textContent = "DoryCast quedó instalado. También lo encontrás en el menú Inicio.";
+  $("#go").disabled = false; $("#go").textContent = "Abrir DoryCast";
+  $("#go").onclick = () => { T.core.invoke("abrir"); setTimeout(() => win.close(), 600); };
+});
+T.event.listen("fallo", (e) => {
+  $("#win").dataset.s = "error"; set("#tit", "Algo salió mal.<br><span>Probá de nuevo.</span>");
+  $("#sub").innerHTML = '<span class="err"></span>'; $("#sub").firstChild.textContent = e.payload.mensaje;
+  $("#go").disabled = false; $("#go").textContent = "Cerrar"; $("#go").onclick = () => win.close();
+});
+T.app.getVersion().then((v) => ($("#ver").textContent = "Versión " + v + " · Software libre (GPL v3) · sin respaldo médico")).catch(() => {});
+</script></body></html>

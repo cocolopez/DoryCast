@@ -11,10 +11,12 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 
 ## Instalador, actualizaciones y publicaciones (28/12)
 - [ ] **Sin probar**: el instalador NSIS nuevo (imágenes y pantalla de licencia RTF), `tauri-plugin-updater` (Rust no se compiló aquí), `release.yml` y la actualización real entre dos versiones. La primera publicación (`v0.1.1`, por ejemplo) y una segunda posterior son la prueba. Ver `docs/PUBLICAR.md`.
+- [ ] **Instalador con asistente** (`installer-app/`): sin probar en Windows real (ventana transparente, `/S`, acceso del escritorio, abrir al terminar) ni en GitHub. El porcentaje es simulado por tiempo. Si falta WebView2 la ventana no abre.
 - [ ] El instalador no tiene firma de código comercial: SmartScreen seguirá advirtiendo (explicado en la pantalla de aceptación y en el README).
 - [ ] Android no se actualiza solo.
 
 ## Segmentación
+- [ ] **Comparado con una segmentación manual real (29/12)**: IoU automático vs. manual del maxilar superior = 0,51 (era 0,31). Quedan mal sobre todo los límites entre dientes vecinos y las muelas (17, 26, 27 pierden ~⅓ hacia la encía). El factor de escala ×1,04 sale de un solo paciente: faltan más segmentaciones manuales (otros maxilares y la mandíbula) para validarlo. Ver CLAUDE.md.
 - [ ] Automática en escaneos reales: los anchos de 14, 15, 21 y 26 (superior) no son confiables porque dependen de dónde caen las semillas; falta ubicarlas por cúspide/surco. Las coronas ya se recortan a una altura máxima (`crownClip`) y se rellenan los huecos chicos. Se retoca con el lazo.
 - [ ] Necesita arcada en herradura bien orientada; con apiñamiento severo, rotaciones o ausencias no tildadas puede equivocarse. Detecta anchos raros, pero no dientes intercambiados.
 - [ ] Lazo inteligente: solo completa hacia la encía o el propio diente (a un vecino solo le quita superficie si el programa lo marcó como dudoso).

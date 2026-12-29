@@ -15,6 +15,11 @@
 - Los DoryCast de Windows ya instalados, al abrirse (o con «Acerca de → Buscar actualizaciones»), ofrecen la versión nueva, verifican la firma y la instalan.
 - Android no se actualiza solo: se baja el `DoryCast.apk` de la publicación y se instala encima.
 
+## Qué archivos genera cada publicación
+- `DoryCast_X.Y.Z_Instalador.exe`: **el que hay que descargar** (instalador con asistente, `installer-app/`).
+- `DoryCast_X.Y.Z_x64-setup.exe`, `.sig` y `latest.json`: usados por las actualizaciones automáticas (no hace falta descargarlos).
+- `DoryCast.apk`: Android.
+
 ## Por qué Windows dice «Windows protegió su PC»
 El instalador no tiene firma de código comercial (un certificado pago) y el programa es nuevo, sin reputación en SmartScreen. No es un virus: «Más información → Ejecutar de todas formas». Esto se explica también en la pantalla de aceptación del instalador (`src-tauri/installer/licencia.rtf`).
 Para quitar la advertencia habría que comprar un certificado de firma de código (o usar Azure Trusted Signing) y configurarlo en el flujo.

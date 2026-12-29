@@ -133,3 +133,43 @@ describe("piezas separadas y orientación", () => {
     expect(o1).toEqual(o2);
   });
 });
+
+import { buildAligner } from "../src/export/aligner";
+
+/** Tubo abierto abajo (un «diente» en forma de dedal): borde gingival a la altura `zb`, tope en `zt`. */
+function dedal(fdi: number, cx: number, zb: number, zt: number): { fdi: number; tooth: true; positions: number[]; index: number[] } {
+  const N = 48, rings = 24, positions: number[] = [], index: number[] = [];
+  for (let r = 0; r <= rings; r++) {
+    const z = zb + ((zt - zb) * r) / rings;
+    for (let k = 0; k < N; k++) positions.push(cx + 3 * Math.cos((2 * Math.PI * k) / N), 3 * Math.sin((2 * Math.PI * k) / N), z);
+  }
+  for (let r = 0; r < rings; r++)
+    for (let k = 0; k < N; k++) {
+      const a = r * N + k, b = r * N + ((k + 1) % N), c = (r + 1) * N + k, d = (r + 1) * N + ((k + 1) % N);
+      index.push(a, c, b, b, c, d);
+    }
+  // tapa superior
+  const top = positions.length / 3;
+  positions.push(cx, 0, zt + 0.5);
+  for (let k = 0; k < N; k++) index.push(rings * N + k, top, rings * N + ((k + 1) % N));
+  return { fdi, tooth: true, positions, index: orientOpen(positions, index) };
+}
+
+describe("alineador: cada diente se recorta con su propio borde (regresión del BVH que reordena triángulos)", () => {
+  it("dos dientes con bordes a distinta altura: la cáscara de cada uno llega hasta su borde, no al del otro", async () => {
+    // varios dientes alternando bordes bajos y altos (más triángulos: el BVH reordena las caras)
+    const teeth = [0, 1, 2, 3, 4].map((i) => dedal(11 + i, i * 7.5, i % 2 === 0 ? 0 : 4, 10));
+    const r = await buildAligner(teeth, [0, 0, 1], { ...DEFAULT_ALIGNER, voxel: 0.3, simplify: 0 });
+    expect(r).not.toBeNull();
+    const P = r!.positions;
+    const minAt = (cx: number): number => {
+      let m = Infinity;
+      for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i] - cx) < 2 && P[i + 1] < -2) m = Math.min(m, P[i + 2]);
+      return m;
+    };
+    for (let i = 0; i < 5; i++) {
+      if (i % 2 === 0) expect(minAt(i * 7.5)).toBeLessThan(1.5); // borde bajo: se cubre hasta abajo
+      else expect(minAt(i * 7.5)).toBeGreaterThan(3); // borde alto: no baja hasta el del vecino
+    }
+  });
+});

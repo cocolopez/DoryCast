@@ -118,16 +118,22 @@ export function marginPoints(solids: AlignerSolid[], v: Vec3 = [0, 0, 1]): Map<n
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 /** Altura de recorte (a lo largo de `v`) para un punto cuyo diente más cercano es `owner`. */
-export function trimHeight(p: Vec3, owner: number, margins: Map<number, Margin>, meanH: Map<number, number>, o: AlignerOptions, fallback: number): number {
+export function trimHeight(p: Vec3, owner: number, margins: Map<number, Margin>, meanH: Map<number, number>, o: AlignerOptions, fallback: number, v: Vec3 = [0, 0, 1]): number {
   const off = o.offset + (o.toothOffset[owner] ?? 0);
   const m = margins.get(owner);
   if (!m || m.h.length === 0) return fallback + o.offset;
   if (o.style === "recto") return (meanH.get(owner) ?? fallback) + off;
   const pts = m.pts;
   let best = Infinity, bh = 0;
+  // Se busca el punto del borde más cercano en HORIZONTAL (casi sin contar la altura). Con la distancia 3D, un punto
+  // del centro de la cara vestibular quedaba más cerca de las líneas de contacto con los dientes vecinos (cuya altura
+  // sube hacia las papilas) que del borde gingival de su propia cara, y el recorte quedaba a media corona
+  // (visto en un maxilar real con segmentación manual: ~5 mm de 10 sin cubrir en los incisivos centrales).
+  const dir = v;
   for (let i = 0, k = 0; i < pts.length; i += 3, k++) {
     const dx = pts[i] - p[0], dy = pts[i + 1] - p[1], dz = pts[i + 2] - p[2];
-    const d = dx * dx + dy * dy + dz * dz;
+    const al = dx * dir[0] + dy * dir[1] + dz * dir[2];
+    const d = dx * dx + dy * dy + dz * dz - al * al + 0.02 * al * al;
     if (d < best) { best = d; bh = m.h[k]; }
   }
   return bh + off;
@@ -144,13 +150,14 @@ export async function buildAligner(solids: AlignerSolid[], occlusal: Vec3, opt: 
   // malla única con el dueño de cada cara
   const pos: number[] = [];
   const idx: number[] = [];
-  const owner: number[] = [];
+  // dueño de cada VÉRTICE (cada pieza tiene los suyos): el BVH reordena los triángulos, así que el dueño de una cara se saca de sus vértices
+  const vOwner: number[] = [];
   for (const s of solids) {
     const base = pos.length / 3;
+    for (let i = 0; i < s.positions.length / 3; i++) vOwner.push(s.fdi);
     for (let i = 0; i < s.positions.length; i++) pos.push(s.positions[i]);
     for (let t = 0; t < s.index.length; t += 3) {
       idx.push(base + s.index[t], base + s.index[t + 1], base + s.index[t + 2]);
-      owner.push(s.fdi);
     }
   }
   const { bvh, pos: P, idx: I } = buildBvh(pos, idx);
@@ -209,8 +216,8 @@ export async function buildAligner(solids: AlignerSolid[], occlusal: Vec3, opt: 
       if (!r) continue;
       const shell = Math.min(r.d - c, c + T - r.d);
       if (shell <= -h) { field[q] = shell; continue; }
-      const own = owner[r.face];
-      const th = trimHeight([p.x, p.y, p.z], own, margins, meanH, opt, fallback);
+      const own = vOwner[I[3 * r.face]];
+      const th = trimHeight([p.x, p.y, p.z], own, margins, meanH, opt, fallback, v);
       const above = p.x * v[0] + p.y * v[1] + p.z * v[2] - th;
       field[q] = Math.min(shell, above);
     }
