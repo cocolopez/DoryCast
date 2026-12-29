@@ -63,6 +63,12 @@ jobs:
             fs.writeFileSync(k, fs.readFileSync(k, "utf8").replace(/APP_VERSION = "[^"]*"/, `APP_VERSION = "${v}"`));
             const t = "src-tauri/Cargo.toml";
             fs.writeFileSync(t, fs.readFileSync(t, "utf8").replace(/^version = "[^"]*"/m, `version = "${v}"`));
+            const ic = "installer-app/src-tauri/tauri.conf.json";
+            const i = JSON.parse(fs.readFileSync(ic, "utf8"));
+            i.version = v;
+            fs.writeFileSync(ic, JSON.stringify(i, null, 2));
+            const it = "installer-app/src-tauri/Cargo.toml";
+            fs.writeFileSync(it, fs.readFileSync(it, "utf8").replace(/^version = "[^"]*"/m, `version = "${v}"`));
           ' "$V" "${{ github.repository }}"
 
       - name: Instalar dependencias
@@ -82,13 +88,35 @@ jobs:
           releaseName: "DoryCast ${{ env.TAG }}"
           releaseBody: |
             DoryCast ${{ env.TAG }}.
-            - Windows: descargá el instalador `DoryCast_..._x64-setup.exe`. Si Windows muestra «Windows protegió su PC», es porque el instalador no tiene firma comercial (ver README): «Más información» > «Ejecutar de todas formas».
+            - Windows: descargá `DoryCast_..._Instalador.exe` (el instalador con asistente). Los archivos `..._x64-setup.exe`, `.sig` y `latest.json` son para las actualizaciones automáticas: no hace falta descargarlos. Si Windows muestra «Windows protegió su PC», es porque el instalador no tiene firma comercial (ver README): «Más información» > «Ejecutar de todas formas».
             - Android: descargá `DoryCast.apk` e instalalo (hay que permitir instalar desde esta fuente).
             - Los DoryCast ya instalados en Windows ofrecen esta versión solos.
             Software sin respaldo médico: uso bajo exclusiva responsabilidad de quien lo usa.
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+
+      # Instalador con asistente (ventana propia): lleva adentro el instalador NSIS de arriba y lo corre en silencio.
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: installer-app/src-tauri
+
+      - name: Compilar el instalador con asistente
+        shell: bash
+        run: |
+          V="${TAG#v}"
+          SETUP=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          echo "Instalador de adentro: $SETUP"
+          cp "$SETUP" installer-app/src-tauri/payload/setup.exe
+          cd installer-app/src-tauri
+          cargo build --release --features custom-protocol
+          cp target/release/dorycast-setup.exe "../../DoryCast_${V}_Instalador.exe"
+
+      - name: Adjuntar el instalador con asistente a la publicación
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" "DoryCast_${TAG#v}_Instalador.exe" --clobber --repo "${{ github.repository }}"
 
   android:
     needs: windows
