@@ -10,7 +10,10 @@ import { ArticulatorController } from "./ui/articulatorPanel";
 import { CbctController } from "./ui/cbctPanel";
 import { IdbController } from "./ui/idbPanel";
 import "./style.css";
-import { Color } from "three";
+import { Color, Matrix4 } from "three";
+import { MeshBVH } from "three-mesh-bvh";
+import { biteOcclusion } from "./analysis/biteAlign";
+import { samplePoints } from "./analysis/followup";
 import { Viewer } from "./viewer";
 import type { ViewName } from "./viewer";
 import { guessArch, parseModel } from "./loaders";
@@ -31,7 +34,7 @@ import { overjetOverbite } from "./analysis/occlusion";
 import { runSegmentation } from "./analysis/segService";
 import { fillContour } from "./analysis/contour";
 import { snapResult, snapSeeds } from "./analysis/snapLasso";
-import { autoSeeds, doubtfulTeeth } from "./analysis/autoSeeds";
+import { autoSeeds, gumAlongPoints, doubtfulTeeth } from "./analysis/autoSeeds";
 import type { Doubt } from "./analysis/autoSeeds";
 import { archLength, measureTeeth } from "./analysis/toothMetrics";
 import type { ToothMetric } from "./analysis/toothMetrics";
@@ -393,6 +396,7 @@ const articulator = new ArticulatorController({
   showBoth: () => {
     if (state.show !== "both") setShow("both");
   },
+  base: () => occlusion?.pose ?? null,
 });
 
 const idb = new IdbController({
@@ -414,7 +418,7 @@ const cbct = new CbctController({
   host: hosts.cbct,
   viewer,
   orderOf: (a) => orderOf(a),
-  volumeChanged: () => refreshEmpty(),
+  volumeChanged: () => { refreshEmpty(); askCaseName(""); },
   roots: () => {
     const out: RootInput[] = [];
     for (const a of ["upper", "lower"] as Arch[]) {
@@ -454,7 +458,7 @@ const timeline = new TimelineController({
   rerender: renderPanel,
   stages: () => setup?.maxStages() ?? 0,
   scans: () => followup.scans().map((x) => ({ arch: x.arch === "upper" ? "Superior" : "Inferior", name: x.name, date: x.date })),
-  caseName: () => "",
+  caseName: () => caseName,
   save: saveFile,
 });
 
@@ -922,6 +926,104 @@ function showShortcuts(): void {
   document.body.appendChild(modal);
 }
 
+// ---------- nombre del caso ----------
+
+let caseName = "";
+let caseNameAsked = false;
+
+/** Nombre sugerido a partir del nombre de un archivo (sin extensión ni prefijos de hash). */
+function suggestCaseName(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, "").replace(/^[0-9a-f]{8}-/i, "").replace(/[_]+/g, " ").trim();
+}
+
+/** Nombre apto para archivo: sin caracteres que los sistemas no admiten. */
+function safeFileBase(name: string): string {
+  return name.replace(/[^\p{L}\p{N} ._-]/gu, "").trim();
+}
+
+/** Pregunta (una sola vez por sesión) cómo se llama el caso; se puede omitir y cambiar después en «Modelos». */
+function askCaseName(suggest: string): void {
+  if (caseName || caseNameAsked || document.querySelector("#cn-ok")) return;
+  caseNameAsked = true;
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.innerHTML = `<div class="box" style="text-align:left;max-width:380px"><h3 style="margin-top:0">Nombre del caso</h3>
+    <p class="sub">Con este nombre se guarda el archivo .dory. Podés cambiarlo cuando quieras en «Modelos».</p>
+    <input type="text" id="cn-name" style="width:100%" maxlength="80" value="${esc(suggest)}"/>
+    <div style="text-align:right;margin-top:8px"><button class="btn" id="cn-skip">Ahora no</button> <button class="btn primary" id="cn-ok">Guardar nombre</button></div></div>`;
+  const close = (ok: boolean): void => {
+    if (ok) caseName = safeFileBase(modal.querySelector<HTMLInputElement>("#cn-name")!.value);
+    modal.remove();
+    if (state.tool === "modelos") renderPanel();
+  };
+  modal.addEventListener("click", (e) => { if (e.target === modal || (e.target as HTMLElement).id === "cn-skip") close(false); });
+  modal.querySelector("#cn-ok")!.addEventListener("click", () => close(true));
+  modal.querySelector("#cn-name")!.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") close(true); });
+  document.body.appendChild(modal);
+  const inp = modal.querySelector<HTMLInputElement>("#cn-name")!;
+  inp.focus();
+  inp.select();
+}
+
+// ---------- oclusión con escaneos bucales ----------
+
+type BiteSide = "right" | "left";
+interface BiteScan { name: string; bvh: MeshBVH }
+const bites: Partial<Record<BiteSide, BiteScan>> = {};
+/** Ajuste de oclusión (pose del inferior); se guarda en el .dory sin los escaneos bucales (pesan mucho). */
+let occlusion: { pose: Matrix4; info: string } | null = null;
+
+function clearOcclusion(): void {
+  occlusion = null;
+  viewer.setArchPose("lower", null);
+}
+
+function pickBite(side: BiteSide): void {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  if (!chrome.isAndroid()) inp.accept = ".stl,.ply";
+  inp.addEventListener("change", async () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    try {
+      status(`Leyendo el bucal ${side === "right" ? "derecho" : "izquierdo"}…`);
+      const model = parseModel(await readFileBytes(f), f.name);
+      bites[side] = { name: f.name, bvh: new MeshBVH(model.geometry) };
+      status(`Bucal ${side === "right" ? "derecho" : "izquierdo"}: ${f.name}. Cuando tengas los que quieras usar, tocá «Calcular oclusión».`);
+    } catch (err) {
+      status(`No se pudo abrir el bucal: ${(err as Error).message}`);
+    }
+    renderPanel();
+  });
+  inp.click();
+}
+
+function computeOcclusion(): void {
+  const gu = viewer.getGeometry("upper"), gl = viewer.getGeometry("lower");
+  const list = (["right", "left"] as BiteSide[]).map((k) => bites[k]).filter((b): b is BiteScan => !!b);
+  if (!gu || !gl || list.length === 0) {
+    status("Hacen falta las dos arcadas y al menos un escaneo bucal.");
+    return;
+  }
+  try {
+    status("Calculando la oclusión con los bucales…");
+    // Se arranca desde la posición original del inferior, sin el ajuste anterior ni el movimiento del articulador.
+    const r = biteOcclusion(
+      samplePoints(gu.getAttribute("position").array as ArrayLike<number>, null, 15000),
+      samplePoints(gl.getAttribute("position").array as ArrayLike<number>, null, 15000),
+      list,
+    );
+    const rms = Math.max(...r.fits.flatMap((f) => [f.rmsUpper, f.rmsLower]));
+    occlusion = { pose: r.pose, info: `${r.fits.length} bucal${r.fits.length > 1 ? "es" : ""} · error ${rms.toFixed(2).replace(".", ",")} mm` };
+    viewer.setArchPose("lower", r.pose);
+    articulator.reset();
+    status(`Oclusión ajustada (${occlusion.info}).${r.warnings.length ? " " + r.warnings.join(" ") : ""}`);
+  } catch (err) {
+    status(`No se pudo calcular la oclusión: ${(err as Error).message}`);
+  }
+  renderPanel();
+}
+
 // ---------- carga de modelos ----------
 
 async function openFile(file: File, forced?: Arch): Promise<void> {
@@ -933,6 +1035,7 @@ async function openFile(file: File, forced?: Arch): Promise<void> {
       return;
     }
     loadModelBuffer(buf, file.name, forced ?? guessArch(file.name, viewer.has("upper"), viewer.has("lower")));
+    askCaseName(suggestCaseName(file.name));
   } catch (err) {
     status(`No se pudo abrir: ${(err as Error).message}`);
   }
@@ -944,6 +1047,9 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
     const model = parseModel(buf, name);
     if (state.brush.arch === arch) stopBrush();
     viewer.setModel(arch, model.geometry, model.hasColors);
+    occlusion = null;
+    delete bites.right;
+    delete bites.left;
     articulator.reset();
     idb.reset();
     cbct.reset();
@@ -1026,6 +1132,10 @@ interface CaseData {
   timeline?: ReturnType<TimelineController["exportState"]>;
   photo?: ReturnType<PhotoOverlay["exportState"]>;
   idbCustom?: ReturnType<IdbController["exportCustom"]>;
+  /** Nombre del caso puesto por el usuario (define el nombre del archivo .dory). */
+  caseName?: string;
+  /** Ajuste de oclusión calculado con los escaneos bucales. */
+  occlusion?: { pose: number[]; info: string };
 }
 
 async function saveCase(): Promise<void> {
@@ -1051,6 +1161,8 @@ async function saveCase(): Promise<void> {
       timeline: timeline.exportState(),
       photo: photo.exportState(),
       idbCustom: idb.exportCustom(),
+      caseName,
+      occlusion: occlusion ? { pose: occlusion.pose.toArray(), info: occlusion.info } : undefined,
     };
     const blobs: Record<string, Uint8Array> = {};
     for (const a of arches) {
@@ -1065,7 +1177,7 @@ async function saveCase(): Promise<void> {
     }
     if (data.followup) Object.assign(blobs, followup.exportBlobs());
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
-    const base = (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
+    const base = safeFileBase(caseName) || (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
     const res = await saveFile(name, bytes, "Caso de DoryCast", CASE_EXTENSION);
     status(res === "cancelled" ? "Guardado cancelado." : `Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
@@ -1078,6 +1190,8 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   const { header, blobs } = await decodeCase(bytes);
   const data = header.data as CaseData;
   status("Abriendo el caso…");
+  caseName = typeof data.caseName === "string" ? data.caseName : "";
+  caseNameAsked = true;
   cancelPick();
   if (state.brush.arch) stopBrush();
   const notes: string[] = [];
@@ -1123,6 +1237,10 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   photo.importState(data.photo);
   andrews.importState(data.andrews);
   flow.importState(data.flow);
+  if (data.occlusion?.pose?.length === 16) {
+    occlusion = { pose: new Matrix4().fromArray(data.occlusion.pose), info: data.occlusion.info ?? "" };
+    viewer.setArchPose("lower", occlusion.pose);
+  }
   applyVisibility();
   viewer.setView("frontal");
   renderPanel();
@@ -1313,8 +1431,16 @@ function panelModelos(): void {
     <h2>Modelos</h2>
     <p class="lead">Cargá los escaneos de ambas arcadas (.STL o .PLY). Se procesan solo en esta computadora.</p>
     ${guideHtml("modelos")}
+    <div class="row"><label class="sub" for="case-name">Nombre del caso</label>
+      <input type="text" id="case-name" class="grow" maxlength="80" placeholder="Se usa para el archivo .dory" value="${esc(caseName)}"/></div>
     ${archRow("upper", "Arcada superior")}
     ${archRow("lower", "Arcada inferior")}
+    <h3>Oclusión con escaneos bucales</h3>
+    <p class="sub">Opcional: cargá el escaneo bucal (mordida) de cada lado, tal como salió del escáner, y DoryCast acomoda el inferior contra el superior como en la mordida real.</p>
+    ${(["right", "left"] as BiteSide[]).map((k) => `<div class="row"><div class="grow"><div class="name"><b>Bucal ${k === "right" ? "derecho" : "izquierdo"}</b></div><div class="sub">${bites[k] ? esc(bites[k]!.name) : "Sin cargar"}</div></div><button class="btn small" data-bite="${k}">${bites[k] ? "Cambiar" : "Abrir"}</button></div>`).join("")}
+    <div class="row"><button class="btn small primary" id="bite-calc" ${viewer.has("upper") && viewer.has("lower") && (bites.right || bites.left) ? "" : "disabled"}>Calcular oclusión</button>
+      ${occlusion ? `<button class="btn small" id="bite-clear">Volver a la posición original</button>` : ""}</div>
+    ${occlusion ? `<p class="sub">Oclusión ajustada: ${esc(occlusion.info)}.</p>` : ""}
     <p class="sub">Para ver una sola arcada usá el selector «Arcadas» arriba a la derecha del visor.</p>
     <h3>Orientación del caso</h3>
     <div class="row"><span class="grow sub">Eje vertical del archivo</span>
@@ -1360,6 +1486,10 @@ function panelModelos(): void {
   panel.querySelector("#ph-flip")?.addEventListener("change", (e) => photo.set({ flip: (e.target as HTMLInputElement).checked }));
   panel.querySelector("#ph-move")?.addEventListener("change", (e) => photo.setMoving((e.target as HTMLInputElement).checked));
   panel.querySelectorAll<HTMLInputElement>("[data-ph]").forEach((r) => r.addEventListener("input", () => photo.set({ [r.dataset.ph as string]: Number(r.value) })));
+  panel.querySelectorAll<HTMLButtonElement>("[data-bite]").forEach((b) => b.addEventListener("click", () => pickBite(b.dataset.bite as BiteSide)));
+  panel.querySelector("#bite-calc")?.addEventListener("click", computeOcclusion);
+  panel.querySelector("#bite-clear")?.addEventListener("click", () => { clearOcclusion(); articulator.reset(); status("El inferior volvió a su posición original."); renderPanel(); });
+  panel.querySelector("#case-name")?.addEventListener("change", (e) => { caseName = safeFileBase((e.target as HTMLInputElement).value); caseNameAsked = true; });
   panel.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => b.addEventListener("click", () => askFile(b.dataset.open as Arch)));
   panel.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -1368,6 +1498,7 @@ function panelModelos(): void {
       clearSegmentation(arch);
       viewer.removeModel(arch);
       delete state.models[arch];
+      if (arch === "lower") clearOcclusion();
       if (state.show === arch) state.show = "both";
       applyVisibility();
       refreshEmpty();
@@ -1398,16 +1529,12 @@ const GUM_POINTS = 4;
  */
 function gumHints(arch: Arch): string[] {
   const up = arch === "upper";
-  const c = up ? "11 y 21" : "41 y 31";
-  const r = up ? "15 o 16" : "45 o 46";
-  const l = up ? "25 o 26" : "35 o 36";
+  const dentro = up ? "el paladar" : "la encía del lado de la lengua";
   return [
-    `Encía 1 de 4 · ADELANTE: sobre la encía de la cara de los labios, justo arriba de la unión de los incisivos ${c}, unos 4 mm hacia la raíz desde el borde de las coronas. Que no toque ningún diente.`,
-    `Encía 2 de 4 · LADO DERECHO del paciente (dientes ${up ? "1x" : "4x"}): sobre la encía de la cara de la mejilla, a la altura del ${r}, unos 4 mm hacia la raíz desde el cuello del diente.`,
-    `Encía 3 de 4 · LADO IZQUIERDO del paciente (dientes ${up ? "2x" : "3x"}): lo mismo del otro lado, a la altura del ${l}, sobre la encía de la cara de la mejilla.`,
-    up
-      ? "Encía 4 de 4 · PALADAR: en el medio del paladar, a la altura de los premolares, lejos de las coronas (la encía lisa de adentro de la arcada)."
-      : "Encía 4 de 4 · LENGUA: sobre la encía de la cara de la lengua (adentro de la arcada), en el medio, a la altura de los premolares y bien lejos de las coronas.",
+    `Encía 1 de 4 · ADELANTE: en ${dentro}, justo detrás de los incisivos (${up ? "11 y 21" : "41 y 31"}), unos 5 mm hacia adentro de la arcada. Que no toque ningún diente.`,
+    `Encía 2 de 4 · LADO DERECHO del paciente (dientes ${up ? "1x" : "4x"}): en ${dentro}, al lado de los premolares derechos (${up ? "14 y 15" : "44 y 45"}), a mitad de camino hacia el centro.`,
+    `Encía 3 de 4 · LADO IZQUIERDO del paciente (dientes ${up ? "2x" : "3x"}): lo mismo del otro lado, al lado de los premolares izquierdos (${up ? "24 y 25" : "34 y 35"}).`,
+    `Encía 4 de 4 · ATRÁS: en la encía que queda detrás del último molar derecho (${up ? "17 o 16" : "47 o 46"}), bien lejos de la corona. Se marcan en zonas que se ven desde arriba; la encía de afuera (cara de la mejilla) queda tapada por las coronas.`,
   ];
 }
 const segPalette = SEG_TOOTH_COLORS.map((h) => new Color(h));
@@ -1448,7 +1575,7 @@ function startSegmentation(arch: Arch): void {
     applyVisibility();
   };
   startPick({
-    labels: [...teeth.map((t) => `Diente ${t}`), ...["adelante", "lado derecho", "lado izquierdo", arch === "upper" ? "paladar" : "lado de la lengua"].map((d, i) => `Encía ${i + 1} de ${GUM_POINTS} (${d})`)],
+    labels: [...teeth.map((t) => `Diente ${t}`), ...["adelante, adentro", "lado derecho, adentro", "lado izquierdo, adentro", "atrás del último molar"].map((d, i) => `Encía ${i + 1} de ${GUM_POINTS} (${d})`)],
     hints: [
       ...teeth.map((t) => `Hacé clic en el centro de la corona del ${toothName(t)}.`),
       ...gumHints(arch),
@@ -1497,16 +1624,19 @@ async function applySegmentation(arch: Arch, teeth: number[], pts: Vec3[], auto 
   const arrays = geometryArrays(arch);
   if (!arrays) return;
   const { positions, index } = arrays;
+  const occlusal = occlusalDir(arch);
+  // «Marcar y segmentar»: además de los puntos de encía marcados, encía a lo largo de los dientes marcados (como la automática)
+  const gumLine = auto ? [] : gumAlongPoints(positions, occlusal, viewer.dirInModelSpace(-1, 0, 0), pts.slice(0, teeth.length));
   const seeds = [
     ...teeth.map((t, i) => ({ label: t, point: pts[i] })),
     ...extra,
     ...pts.slice(teeth.length).map((p) => ({ label: 0, point: p })),
+    ...gumLine.map((p) => ({ label: 0, point: p })),
   ];
-  const occlusal = occlusalDir(arch);
   try {
     status("Segmentando…");
     if (state.brush.arch === arch) stopBrush();
-    const res = await runSegmentation({ positions, index, seeds, occlusal, options: auto ? { gumSpeed: 1, crownClip: true } : undefined });
+    const res = await runSegmentation({ positions, index, seeds, occlusal, options: { gumSpeed: 1, crownClip: true } });
     const seg = installSegmentation(arch, res.labels, res.spacing, occlusal)!;
     const found = new Set(seg.metrics.map((m) => m.fdi));
     const missing = teeth.filter((t) => !found.has(t));

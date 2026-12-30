@@ -109,3 +109,14 @@ describe("segmentación automática: robustez", () => {
     expect(ok / n).toBeGreaterThan(0.9);
   });
 });
+
+describe("gumAlongPoints", () => {
+  it("devuelve encía a lo largo de los dientes marcados y nada con menos de 3 puntos", async () => {
+    const { gumAlongPoints } = await import("../src/analysis/autoSeeds");
+    const a = makeArch({ widths, teeth: all.slice(1, 13), curved: true, height: 14 });
+    expect(gumAlongPoints(a.positions, UP, [1, 0, 0], a.toothSeeds.slice(0, 2))).toEqual([]);
+    const g = gumAlongPoints(a.positions, UP, [1, 0, 0], a.toothSeeds);
+    expect(g.length).toBeGreaterThan(4);
+    for (const p of g) expect(p[2]).toBeLessThan(7); // encía, no corona (las coronas llegan a 14 mm)
+  });
+});

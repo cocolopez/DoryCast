@@ -39,6 +39,8 @@ export interface ArticulatorDeps {
   restoreColors(arch: Arch): void;
   /** Muestra las dos arcadas. */
   showBoth(): void;
+  /** Ajuste de oclusión hecho con los escaneos bucales (pose del inferior en reposo); null si no hay. */
+  base?(): Matrix4 | null;
 }
 
 interface Prefs {
@@ -83,7 +85,7 @@ export class ArticulatorController {
   leave(): void {
     this.active = false;
     window.clearTimeout(this.timer);
-    this.d.viewer.setArchPose("lower", null);
+    this.d.viewer.setArchPose("lower", this.d.base?.() ?? null);
     for (const a of ["upper", "lower"] as Arch[]) if (this.d.viewer.has(a)) this.d.restoreColors(a);
     this.summary = {};
   }
@@ -95,7 +97,7 @@ export class ArticulatorController {
     this.frameKey = "";
     this.summary = {};
     this.move = { ...NO_MOVEMENT };
-    this.d.viewer.setArchPose("lower", null);
+    this.d.viewer.setArchPose("lower", this.d.base?.() ?? null);
   }
 
   private ready(): boolean {
@@ -131,7 +133,10 @@ export class ArticulatorController {
 
   private pose(m: Movement = this.move): Matrix4 {
     const f = this.getFrame();
-    return f ? mandiblePose(f, this.prefs.settings, m) : new Matrix4();
+    const base = this.d.base?.() ?? null;
+    if (!f) return base ? base.clone() : new Matrix4();
+    const p = mandiblePose(f, this.prefs.settings, m);
+    return base ? p.multiply(base) : p;
   }
 
   /** Mueve el modelo y, un instante después, recalcula el mapa. */

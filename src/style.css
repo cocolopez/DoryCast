@@ -332,7 +332,7 @@ body.picking[data-layout="cajon"] .drawer-handle { display: none; }
 body.picking .bubble { opacity: .55; }
 
 /* Cursor de pincel */
-.brushing #viewport canvas { cursor: none; }
+.brushing #viewport canvas { cursor: crosshair; } /* el visor pasa a «none» solo mientras el aro está sobre el modelo */
 
 /* ---------- Setup (mover dientes, etapas, IPR, ataches) ---------- */
 .subtabs { display: flex; flex-wrap: wrap; gap: 2px; background: var(--card); border-radius: 999px; padding: 3px; margin: 10px 0 8px; }
@@ -619,7 +619,7 @@ body.android #sp-ax { touch-action: none; }
 /* Ojo junto a «Arcadas»: lista de lo que se ve */
 .archswitch .eye { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; margin-left: 2px; }
 .archswitch .eye.sel { background: var(--blue, #0561fd); color: #fff; }
-.elems-pop { position: absolute; top: 48px; right: 14px; z-index: 30; min-width: 240px; max-height: 70vh; overflow: auto; background: var(--panel, #fff); color: var(--ink); border: 1px solid var(--line, rgba(128,128,128,.3)); border-radius: 14px; box-shadow: 0 12px 32px rgba(3, 32, 94, .25); padding: 10px 12px; }
+.elems-pop { position: absolute; top: 48px; right: 14px; z-index: 30; min-width: 240px; max-height: 70vh; overflow: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--line, rgba(128,128,128,.3)); border-radius: 14px; box-shadow: 0 12px 32px rgba(3, 32, 94, .25); padding: 10px 12px; }
 .elems-pop[hidden] { display: none; }
 .ep-title { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
 .ep-group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 8px 0 2px; }
@@ -636,7 +636,7 @@ body.android #sp-ax { touch-action: none; }
 @media (max-width: 600px) { .mv .mv-lbl input { width: 60px; } }
 
 /* «Volver al flujo guiado» (solo cuando se llegó con «Ir» del flujo) */
-.flow-back { position: sticky; top: 0; z-index: 3; padding: 0 0 8px; background: var(--panel, var(--bg)); }
+.flow-back { position: sticky; top: 0; z-index: 3; padding: 0 0 8px; background: var(--surface); }
 .flow-back[hidden] { display: none; }
 
 /* Lista de cambios en la ventana de actualización */

@@ -311,3 +311,29 @@ function denseGum(P: { a: number; b: number; h: number; i: number }[], poly: [nu
   }
   return out;
 }
+
+/**
+ * Semillas de encía a lo largo de los dientes que la persona marcó a mano (en orden de la arcada).
+ * Es la misma encía «densa» que usa la segmentación automática, pero siguiendo la línea que unen los clics.
+ * Así «Marcar y segmentar» no depende de solo 4 puntos de encía.
+ */
+export function gumAlongPoints(positions: ArrayLike<number>, occlusal: Vec3, rightHint: Vec3, toothPoints: Vec3[]): Vec3[] {
+  if (toothPoints.length < 3) return [];
+  const up = norm(occlusal);
+  let e1 = norm([rightHint[0] - up[0] * dot(rightHint, up), rightHint[1] - up[1] * dot(rightHint, up), rightHint[2] - up[2] * dot(rightHint, up)]);
+  if (!Number.isFinite(e1[0]) || Math.hypot(...e1) < 0.5) e1 = norm(cross(up, Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
+  const e2 = cross(up, e1);
+  const nAll = positions.length / 3;
+  const stride = Math.max(1, Math.floor(nAll / 60000));
+  const P: { a: number; b: number; h: number; i: number }[] = [];
+  for (let i = 0; i < nAll; i += stride) {
+    const q: Vec3 = [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]];
+    P.push({ a: dot(q, e1), b: dot(q, e2), h: dot(q, up), i });
+  }
+  const hs = P.map((q) => q.h).sort((x, y) => x - y);
+  const hMax = percentile(hs, 0.995);
+  const poly: [number, number][] = toothPoints.map((q) => [dot(q, e1), dot(q, e2)]);
+  const cum: number[] = [0];
+  for (let k = 1; k < poly.length; k++) cum.push(cum[k - 1] + Math.hypot(poly[k][0] - poly[k - 1][0], poly[k][1] - poly[k - 1][1]));
+  return denseGum(P, poly, cum, hMax, positions);
+}

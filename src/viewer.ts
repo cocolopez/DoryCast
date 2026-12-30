@@ -167,6 +167,7 @@ export class Viewer {
     this.renderer.domElement.addEventListener("pointermove", this.onPointerMove);
     this.renderer.domElement.addEventListener("pointerleave", () => {
       this.brushCursor.visible = false; this.brushRing.visible = false;
+      this.renderer.domElement.style.cursor = "";
       this.lassoHover = null;
       this.lassoDraw();
     });
@@ -830,6 +831,7 @@ export class Viewer {
     this.brushHandlers = arch ? handlers : null;
     this.brushing = false;
     this.brushCursor.visible = false; this.brushRing.visible = false;
+    this.renderer.domElement.style.cursor = arch ? "crosshair" : "";
     if (!arch) this.setLasso(false);
     this.controls.mouseButtons = arch
       ? { LEFT: -1 as unknown as MOUSE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
@@ -857,7 +859,7 @@ export class Viewer {
     this.lassoPress = null;
     this.lassoHover = null;
     this.brushCursor.visible = false; this.brushRing.visible = false;
-    this.renderer.domElement.style.cursor = !this.brushArch ? "grab" : this.lassoOn ? "crosshair" : "none";
+    this.renderer.domElement.style.cursor = !this.brushArch ? "grab" : "crosshair";
     this.lassoChanged();
   }
 
@@ -1063,7 +1065,27 @@ export class Viewer {
     }
     // «Atravesar»: lo tapado que cae dentro del lazo y a poca profundidad detrás de lo visible (la cara de atrás del diente)
     if (this.lassoThrough > 0 && out.length > 0) {
-      for (const [v, dist] of tapados) if (dist >= dmin - 0.5 && dist <= dmax + this.lassoThrough) out.push(v);
+      // Solo lo tapado que está pegado (por la malla) a lo visible: la cara de atrás del mismo diente, no encía ni dientes vecinos
+      const idx = geo.getIndex();
+      const prof = Math.min(this.lassoThrough, 6);
+      if (idx) {
+        const st = new Uint8Array(pos.count);
+        for (const v of out) st[v] = 3;
+        for (const [v, dist] of tapados) if (st[v] === 0 && dist >= dmin - 0.5 && dist <= dmax + prof) st[v] = 2;
+        const ia = idx.array as ArrayLike<number>;
+        const nuevos: number[] = [];
+        for (let pass = 0; pass < 40; pass++) {
+          let grew = false;
+          for (let t = 0; t + 2 < ia.length; t += 3) {
+            const a = ia[t], b = ia[t + 1], c = ia[t + 2];
+            const any3 = st[a] === 3 || st[b] === 3 || st[c] === 3;
+            if (!any3) continue;
+            for (const w of [a, b, c]) if (st[w] === 2) { st[w] = 3; nuevos.push(w); grew = true; }
+          }
+          if (!grew) break;
+        }
+        for (const w of nuevos) out.push(w);
+      }
     }
     return out;
   }
@@ -1160,6 +1182,8 @@ export class Viewer {
     const hit = this.brushHit(e);
     this.brushCursor.visible = false;
     this.brushRing.visible = !!hit;
+    // el cursor del sistema solo se oculta cuando el aro está sobre el modelo; fuera del modelo se ve una cruz
+    this.renderer.domElement.style.cursor = hit ? "none" : "crosshair";
     if (hit) {
       this.brushCursor.position.set(hit.point[0], hit.point[1], hit.point[2]);
       this.updateBrushRing(hit.point, hit.normal);

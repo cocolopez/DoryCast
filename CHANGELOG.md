@@ -8,6 +8,8 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Nombre del caso: al abrir un modelo o un DICOM se puede ponerle nombre (también en «Modelos»); el archivo .dory se guarda con ese nombre.
+- Oclusión con escaneos bucales: cargá el bucal derecho y/o izquierdo y «Calcular oclusión» acomoda el inferior contra el superior (el articulador parte de esa posición).
 - Segmentar a mano desde cero: botón «Segmentar a mano» (todo en encía; pintás cada diente con pincel, lazo o contorno).
 - Botón del ojo junto a Ambas / Superior / Inferior: elegí qué se ve (modelo, colores, números, puntos y raíces).
 - CBCT: «Todos los cortes y volumen» (axial, coronal y sagital juntos + vista de volumen con densidad: rayos X, hueso y dientes, raíces).
@@ -28,6 +30,9 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 
 ### Corregido
 - El instalador con asistente se compila bien en GitHub.
+- «Marcar y segmentar» se parece mucho más al segmentado manual y los puntos de encía quedan en lugares visibles.
+- El lazo con «Pintar también lo que no se ve» ya no toma encía ni dientes vecinos.
+- La lista del ojo se lee bien en modo oscuro y el cursor del pincel ya no desaparece fuera del modelo.
 
 ## 0.2.1
 
