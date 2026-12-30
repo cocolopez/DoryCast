@@ -77,6 +77,22 @@ jobs:
       - name: Pruebas
         run: npm test
 
+      - name: Notas de la versión (de CHANGELOG.md)
+        shell: bash
+        run: |
+          V="${TAG#v}"
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const lines = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/) : [];
+            const i = lines.findIndex((l) => l.trim() === "## " + v);
+            let out = [];
+            if (i >= 0) for (let k = i + 1; k < lines.length && !/^## /.test(lines[k]); k++) out.push(lines[k]);
+            const text = out.join("\n").trim() || "Mejoras y correcciones.";
+            fs.writeFileSync("notas.md", text + "\n");
+          ' "$V"
+          { echo 'NOTAS<<FIN_NOTAS'; cat notas.md; echo 'FIN_NOTAS'; } >> "$GITHUB_ENV"
+
       - name: Compilar y publicar el instalador
         uses: tauri-apps/tauri-action@v0
         env:
@@ -87,6 +103,9 @@ jobs:
           tagName: ${{ env.TAG }}
           releaseName: "DoryCast ${{ env.TAG }}"
           releaseBody: |
+            ${{ env.NOTAS }}
+
+            ---
             DoryCast ${{ env.TAG }}.
             - Windows: descargá `DoryCast_..._Instalador.exe` (el instalador con asistente). Los archivos `..._x64-setup.exe`, `.sig` y `latest.json` son para las actualizaciones automáticas: no hace falta descargarlos. Si Windows muestra «Windows protegió su PC», es porque el instalador no tiene firma comercial (ver README): «Más información» > «Ejecutar de todas formas».
             - Android: descargá `DoryCast.apk` e instalalo (hay que permitir instalar desde esta fuente).
