@@ -361,10 +361,20 @@ function paintGuideButton(): void {
 }
 paintGuideButton();
 guideBtn.addEventListener("click", () => {
-  setAllGuides(allGuidesHidden());
+  // Con el panel de herramientas cerrado (cajón o burbuja) no se vería ningún cambio: primero se abre la herramienta actual con sus guías.
+  if (!layout.panelVisible()) {
+    if (allGuidesHidden()) setAllGuides(true);
+    paintGuideButton();
+    renderPanel();
+    layout.reveal();
+    status("Guías mostradas en cada herramienta. Tocá el ? otra vez para ocultarlas.");
+    return;
+  }
+  const mostrar = allGuidesHidden();
+  setAllGuides(mostrar);
   paintGuideButton();
   renderPanel();
-  status(allGuidesHidden() ? "Guías ocultas (tocá el ? otra vez para mostrarlas)." : "Guías mostradas en cada herramienta.");
+  status(mostrar ? "Guías mostradas en cada herramienta. Tocá el ? otra vez para ocultarlas." : "Guías ocultas. Tocá el ? otra vez para mostrarlas.");
 });
 
 // ---------- qué arcadas se ven ----------
@@ -1515,6 +1525,30 @@ function geometryArrays(arch: Arch): { positions: Float32Array; normals: Float32
   return { positions, normals, index };
 }
 
+/** Segmentación en blanco (todo encía) para pintar los dientes a mano con pincel, lazo o contorno, sin pasar por la automática. */
+function manualSegmentation(arch: Arch): void {
+  const arrays = geometryArrays(arch);
+  if (!arrays) {
+    status(`Primero abra la arcada ${arch === "upper" ? "superior" : "inferior"}.`);
+    return;
+  }
+  if (state.seg[arch] && !window.confirm("Ya hay una segmentación. ¿Empezar de cero a mano? Se pierde lo segmentado (Ctrl+Z no lo recupera).")) return;
+  if (state.brush.arch) stopBrush();
+  const nv = arrays.positions.length / 3;
+  // espaciado típico de la malla (largo medio de arista), que usa la segmentación para sus tolerancias
+  let sum = 0, n = 0;
+  const I = arrays.index;
+  const P = arrays.positions;
+  if (I) for (let f = 0; f < I.length && n < 30000; f += 3) { const a = I[f] * 3, b = I[f + 1] * 3; sum += Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]); n++; }
+  installSegmentation(arch, new Int16Array(nv), n ? sum / n : 0.1, occlusalDir(arch));
+  state.segDoubt[arch] = [];
+  const first = state.segTeeth[arch][0] ?? orderOf(arch)[0];
+  state.brush.tooth = first;
+  startBrush(arch);
+  status(`Segmentación a mano: elegí el diente, pintá con pincel, lazo o contorno y pasá al siguiente. Empezás con el ${first}.`);
+  if (state.tool === "segmentar") renderPanel();
+}
+
 /** Deja una segmentación (recién calculada o leída de un caso) lista en pantalla y calcula las medidas. */
 function installSegmentation(arch: Arch, labels: Int16Array, spacing: number, occlusal: Vec3): SegState | null {
   const arrays = geometryArrays(arch);
@@ -1652,8 +1686,8 @@ function applyBrushMode(arch: Arch): void {
     viewer.setLasso(true, { onSelect: () => undefined, onContour: (pts) => paintContour(arch, pts), onChange: (n) => syncLassoButtons(n) }, true);
     status(
       chrome.isAndroid()
-        ? "Contorno: tocá puntos recorriendo el borde del diente (vestibular y palatino) · «Pintar lo marcado» rellena el diente · podés girar el modelo entre toques."
-        : "Contorno: con clics recorré el borde del diente (vestibular y palatino, de contacto a contacto) · Enter, doble clic o clic en el primer punto cierran y rellenan · Esc cancela.",
+        ? "Contorno: tocá puntos recorriendo el borde del diente en la encía (si lo cerrás rodea el diente; si queda abierto, se pinta el diente desde esa línea hacia oclusal) · «Pintar lo marcado» rellena · podés girar el modelo entre toques."
+        : "Contorno: con clics recorré el borde del diente sobre la encía, de contacto a contacto. Si lo cerrás alrededor del diente se rellena lo encerrado; si lo dejás abierto (por ejemplo solo el lado vestibular) se pinta todo el diente desde esa línea hacia oclusal · Enter o doble clic rellenan · Esc cancela.",
     );
   } else if (state.brush.mode === "lazo") {
     viewer.setLassoThrough(state.brush.through ? 12 : 0);
@@ -1683,12 +1717,18 @@ function applyBrushMode(arch: Arch): void {
 function paintContour(arch: Arch, pts: [number, number, number][]): void {
   const arrays = geometryArrays(arch);
   if (!arrays || !arrays.index) return;
-  const r = fillContour(arrays.positions, arrays.index, pts);
+  const sg = state.seg[arch];
+  const exclude = new Uint8Array(arrays.positions.length / 3);
+  if (sg && sg.labels.length === exclude.length) for (let v = 0; v < exclude.length; v++) if (sg.labels[v] > 0 && sg.labels[v] !== state.brush.tooth) exclude[v] = 1;
+  const r = fillContour(arrays.positions, arrays.index, pts, { occlusal: occlusalDir(arch), exclude });
   if ("error" in r) {
     status(r.error);
     return;
   }
-  void paintLasso(arch, r.vertices, true, `Contorno: ${r.vertices.length} puntos`);
+  const abierto = r.mode === "oclusal";
+  void paintLasso(arch, r.vertices, true, abierto ? "Contorno abierto" : `Contorno: ${r.vertices.length} puntos`).then(() => {
+    if (abierto) status("Línea abierta: se pintó el diente desde la línea hacia oclusal. Si quedó corto o de más, deshacé (Ctrl+Z) y marcá la línea más pegada al borde de la encía.");
+  });
 }
 
 async function paintLasso(arch: Arch, vertices: number[], exact = false, label = "Lazo"): Promise<void> {
@@ -1714,7 +1754,7 @@ async function paintLasso(arch: Arch, vertices: number[], exact = false, label =
   const backup = s.labels.slice();
   // Contorno: el contorno manda. Lo que ya tenía esta etiqueta y quedó afuera vuelve a encía.
   const cleared: number[] = [];
-  if (exact && label !== "Lazo" && tooth > 0 && toPaint.length > 0) {
+  if (exact && label !== "Lazo" && label !== "Contorno abierto" && tooth > 0 && toPaint.length > 0) {
     const inside = new Set(toPaint);
     for (let v = 0; v < s.labels.length; v++) if (s.labels[v] === tooth && !inside.has(v)) cleared.push(v);
   }
@@ -1878,7 +1918,7 @@ function panelSegmentar(): void {
       <select id="seg-arch"><option value="upper" ${arch === "upper" ? "selected" : ""}>Superior</option><option value="lower" ${arch === "lower" ? "selected" : ""}>Inferior</option></select></div>
     <h3>Dientes presentes</h3>
     <div class="teeth7">${order.map((t) => `<label class="chk"><input type="checkbox" data-seg-tooth="${t}" ${sel.has(t) ? "checked" : ""}/>${t}</label>`).join("")}</div>
-    <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn primary" id="seg-auto">Segmentar automáticamente</button><button class="btn" id="seg-go">Marcar y segmentar</button></div>
+    <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn primary" id="seg-auto">Segmentar automáticamente</button><button class="btn" id="seg-go">Marcar y segmentar</button><button class="btn" id="seg-manual" title="Empezar con todo en encía y pintar cada diente vos, sin la segmentación automática">Segmentar a mano</button></div>
     ${
       seg
         ? `<h3>Resultado</h3>
@@ -1889,7 +1929,7 @@ function panelSegmentar(): void {
            ${brushHtml(arch)}`
         : ""
     }
-    <p class="note">Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. La segmentación automática es orientativa: revisá cada diente y retocá con el pincel. El ancho es una estimación: podés corregirlo a mano en Bolton. DoryCast no tiene respaldo médico. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
+    <p class="note"><b>Segmentar a mano</b> arranca con todo en encía y te deja pintar cada diente con pincel, lazo o contorno, sin pasar por la automática. Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. La segmentación automática es orientativa: revisá cada diente y retocá con el pincel. El ancho es una estimación: podés corregirlo a mano en Bolton. DoryCast no tiene respaldo médico. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
   bindGuide(panel, "segmentar", renderPanel);
   $("#seg-arch", panel).addEventListener("change", () => {
     state.segArch = $<HTMLSelectElement>("#seg-arch", panel).value as Arch;
@@ -1903,6 +1943,7 @@ function panelSegmentar(): void {
   );
   $("#seg-go", panel).addEventListener("click", () => startSegmentation(arch));
   $("#seg-auto", panel).addEventListener("click", () => void autoSegmentation(arch));
+  $("#seg-manual", panel).addEventListener("click", () => manualSegmentation(arch));
   panel.querySelector("#seg-clear")?.addEventListener("click", () => {
     clearSegmentation(arch);
     renderPanel();

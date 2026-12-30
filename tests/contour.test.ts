@@ -48,4 +48,33 @@ describe("contorno", () => {
     const r = fillContour(s.p, s.i, [at(60, 0), at(70, 0), at(80, 0)]);
     expect("error" in r).toBe(true);
   });
+  it("línea abierta + dirección oclusal: pinta desde la línea hacia oclusal, sin pasar por debajo", () => {
+    // semicírculo a 50° de colatitud (solo un lado): no cierra, pero hacia +z está la «corona»
+    const arc = [0, 45, 90, 135, 180].map((lon) => at(50, lon));
+    const r = fillContour(s.p, s.i, arc, { occlusal: [0, 0, 1] });
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.mode).toBe("oclusal");
+    expect(r.vertices).toContain(0); // el polo (lo más oclusal)
+    const zMin = 10 * Math.cos((50 * Math.PI) / 180) - 0.5;
+    for (const v of r.vertices) expect(s.p[3 * v + 2]).toBeGreaterThan(zMin);
+    expect(r.vertices.length).toBeGreaterThan(60);
+  });
+  it("los vértices excluidos (otros dientes) no se toman al completar hacia oclusal", () => {
+    const arc = [0, 45, 90, 135, 180].map((lon) => at(50, lon));
+    const ex = new Uint8Array(s.p.length / 3);
+    for (let v = 0; v < ex.length; v++) if (s.p[3 * v + 1] > 6) ex[v] = 1; // todo lo de y > 6 es «de otro diente»
+    const r = fillContour(s.p, s.i, arc, { occlusal: [0, 0, 1], exclude: ex });
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    const arcSet = new Set<number>(r.loop);
+    for (const v of r.vertices) if (!arcSet.has(v)) expect(ex[v]).toBe(0);
+  });
+  it("un contorno cerrado sigue rellenando lo encerrado aunque se pase la dirección oclusal", () => {
+    const ring = [0, 60, 120, 180, 240, 300].map((lon) => at(50, lon));
+    const r = fillContour(s.p, s.i, ring, { occlusal: [0, 0, 1] });
+    expect("error" in r).toBe(false);
+    if ("error" in r) return;
+    expect(r.mode).toBe("cerrado");
+  });
 });

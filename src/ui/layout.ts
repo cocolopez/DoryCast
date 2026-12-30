@@ -143,6 +143,11 @@ export class LayoutManager {
     if (this.mode === "burbuja" && this.winOpen) this.placeWindow(tool);
   }
 
+  /** ¿Se ve ahora el panel de herramientas? (siempre en la barra fija; en cajón o burbuja, si está abierto). */
+  panelVisible(): boolean {
+    return this.mode === "fijo" || (this.mode === "cajon" ? this.drawerOpen : this.winOpen);
+  }
+
   /** Abre el panel/ventana de la herramienta actual si estaba cerrado. */
   reveal(): void {
     if (this.mode === "cajon") this.drawerOpen = true;

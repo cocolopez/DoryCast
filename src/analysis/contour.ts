@@ -13,6 +13,8 @@ export interface ContourResult {
   vertices: number[];
   /** Vértices del camino cerrado. */
   loop: number[];
+  /** `cerrado`: el contorno rodeaba el diente; `oclusal`: era una línea abierta y se llenó desde ella hacia oclusal. */
+  mode?: "cerrado" | "oclusal";
 }
 
 export interface ContourError { error: string }
@@ -22,6 +24,10 @@ export interface ContourOptions {
   snapMm?: number;
   /** Peso de la curvatura en el costo del camino (0 = camino más corto puro). */
   curvatureWeight?: number;
+  /** Dirección oclusal (hacia donde apuntan las puntas de los dientes). Con ella, un contorno abierto (solo el borde de la encía por un lado) se completa hacia oclusal. */
+  occlusal?: Vec3;
+  /** Vértices que no se pueden tomar (por ejemplo los de otros dientes ya segmentados). Solo se usa al completar hacia oclusal. */
+  exclude?: ArrayLike<number>;
 }
 
 function vertexNormals(P: ArrayLike<number>, I: ArrayLike<number>): Float32Array {
@@ -137,6 +143,16 @@ export function fillContour(positions: ArrayLike<number>, index: ArrayLike<numbe
   };
   const blocked = new Uint8Array(nv);
   const loop: number[] = [];
+  // ¿Contorno cerrado o línea abierta? Cerrado si el último punto queda cerca del primero (como un paso más entre puntos).
+  let open = false;
+  if (opt.occlusal) {
+    const dd = (a: number, b: number): number => Math.hypot(positions[3 * a] - positions[3 * b], positions[3 * a + 1] - positions[3 * b + 1], positions[3 * a + 2] - positions[3 * b + 2]);
+    let tot = 0;
+    for (let i = 0; i + 1 < picked.length; i++) tot += dd(picked[i], picked[i + 1]);
+    const mean = tot / Math.max(1, picked.length - 1);
+    open = dd(picked[0], picked[picked.length - 1]) > Math.max(2.5, 1.8 * mean);
+  }
+  if (open) return fillOpen(positions, nv, start, to, picked, path, opt, blocked, nrm);
   for (let i = 0; i < picked.length; i++) {
     const p = path(picked[i], picked[(i + 1) % picked.length]);
     if (!p) return { error: "Dos puntos del contorno no están conectados en la superficie." };
@@ -161,10 +177,112 @@ export function fillContour(positions: ArrayLike<number>, index: ArrayLike<numbe
   }
   const minSize = Math.max(30, Math.floor(nv * 0.003));
   const real = sizes.map((n, id) => ({ n, id })).filter((c) => c.n >= minSize);
+  if (real.length < 2 && opt.occlusal) return fillOpen(positions, nv, start, to, picked, path, opt, new Uint8Array(nv), nrm); // no cerró: se toma como línea abierta
   if (real.length < 2) return { error: "El contorno no quedó cerrado alrededor del diente: tiene que rodearlo por completo (vestibular y palatino)." };
   real.sort((a, b) => a.n - b.n);
   const inside = real[0].id;
   const vertices: number[] = [];
   for (let v = 0; v < nv; v++) if (blocked[v] || comp[v] === inside) vertices.push(v);
-  return { vertices, loop };
+  return { vertices, loop, mode: "cerrado" };
+}
+
+/**
+ * Línea abierta sobre el borde de la encía: el diente es todo lo que está del lado oclusal de la línea.
+ * Se une la línea con caminos sobre la superficie (es la barrera) y se inunda desde justo arriba de ella, limitando por
+ * · un cilindro alrededor del eje oclusal que pasa por el centro de la línea (radio = lo que se extiende la línea, más margen),
+ * · una altura mínima (el punto más bajo de la línea, con un poco de tolerancia) y
+ * · los vértices que no se pueden tomar (otros dientes).
+ */
+function fillOpen(
+  P: ArrayLike<number>, nv: number, start: Int32Array, to: Int32Array, picked: number[],
+  path: (a: number, b: number) => number[] | null, opt: ContourOptions, blocked: Uint8Array, nrm: Float32Array,
+): ContourResult | ContourError {
+  const u = opt.occlusal!;
+  const ul = Math.hypot(u[0], u[1], u[2]) || 1;
+  const ux = u[0] / ul, uy = u[1] / ul, uz = u[2] / ul;
+  const hOf = (v: number): number => P[3 * v] * ux + P[3 * v + 1] * uy + P[3 * v + 2] * uz;
+  const line: number[] = [];
+  for (let i = 0; i + 1 < picked.length; i++) {
+    const p = path(picked[i], picked[i + 1]);
+    if (!p) return { error: "Dos puntos del contorno no están conectados en la superficie." };
+    for (const v of p) if (!blocked[v]) { blocked[v] = 1; line.push(v); }
+  }
+  // centro de la línea
+  let cx = 0, cy = 0, cz = 0;
+  for (const v of line) { cx += P[3 * v]; cy += P[3 * v + 1]; cz += P[3 * v + 2]; }
+  cx /= line.length; cy /= line.length; cz /= line.length;
+  let hMin = Infinity;
+  for (const v of line) hMin = Math.min(hMin, hOf(v));
+  const hFloor = hMin - 0.4;
+  // Caja horizontal: a lo largo de la línea (mesio-distal) solo lo que ocupa la línea, así no se come a los vecinos; hacia adentro
+  // de la arcada, hasta una profundidad proporcional al largo de la línea (el diente es tan profundo como ancho, más o menos).
+  const first = picked[0], last = picked[picked.length - 1];
+  let mx = P[3 * last] - P[3 * first], my = P[3 * last + 1] - P[3 * first + 1], mz = P[3 * last + 2] - P[3 * first + 2];
+  const ma = mx * ux + my * uy + mz * uz;
+  mx -= ma * ux; my -= ma * uy; mz -= ma * uz;
+  const ml = Math.hypot(mx, my, mz) || 1;
+  mx /= ml; my /= ml; mz /= ml;
+  // hacia adentro = perpendicular a la cuerda y al eje oclusal, del lado del centro de la malla
+  let ix = my * uz - mz * uy, iy = mz * ux - mx * uz, iz = mx * uy - my * ux;
+  let gx = 0, gy = 0, gz = 0;
+  for (let v = 0; v < nv; v++) { gx += P[3 * v]; gy += P[3 * v + 1]; gz += P[3 * v + 2]; }
+  gx = gx / nv - cx; gy = gy / nv - cy; gz = gz / nv - cz;
+  if (gx * ix + gy * iy + gz * iz < 0) { ix = -ix; iy = -iy; iz = -iz; }
+  let tMin = Infinity, tMax = -Infinity;
+  for (const v of line) {
+    const t = (P[3 * v] - cx) * mx + (P[3 * v + 1] - cy) * my + (P[3 * v + 2] - cz) * mz;
+    tMin = Math.min(tMin, t); tMax = Math.max(tMax, t);
+  }
+  const span = tMax - tMin;
+  tMin -= 0.8; tMax += 0.8;
+  const depth = Math.max(7, 1.15 * span);
+  const inBox = (v: number): boolean => {
+    const dx = P[3 * v] - cx, dy = P[3 * v + 1] - cy, dz = P[3 * v + 2] - cz;
+    const t = dx * mx + dy * my + dz * mz, d = dx * ix + dy * iy + dz * iz;
+    return t >= tMin && t <= tMax && d >= -3 && d <= depth;
+  };
+  // Surcos: vértices claramente cóncavos (el surco de la encía del otro lado, los surcos entre dientes). Frenan la inundación.
+  const T = (globalThis as { __CT?: number }).__CT ?? 0.6;
+  const groove = new Uint8Array(nv);
+  for (let v = 0; v < nv; v++) {
+    let acc = 0, n = 0;
+    for (let e = start[v]; e < start[v + 1]; e++) {
+      const w = to[e];
+      const ex = P[3 * w] - P[3 * v], ey = P[3 * w + 1] - P[3 * v + 1], ez = P[3 * w + 2] - P[3 * v + 2];
+      const l2 = ex * ex + ey * ey + ez * ez || 1e-9;
+      acc += ((nrm[3 * w] - nrm[3 * v]) * ex + (nrm[3 * w + 1] - nrm[3 * v + 1]) * ey + (nrm[3 * w + 2] - nrm[3 * v + 2]) * ez) / l2;
+      n++;
+    }
+    if (n && acc / n < -T) groove[v] = 1;
+  }
+  const ok = (v: number): boolean => !blocked[v] && !groove[v] && hOf(v) >= hFloor && inBox(v) && !(opt.exclude && opt.exclude[v]);
+  const seen = new Uint8Array(nv);
+  const stack: number[] = [];
+  for (const l of line)
+    for (let e = start[l]; e < start[l + 1]; e++) {
+      const w = to[e];
+      if (!seen[w] && ok(w) && hOf(w) > hOf(l) + 0.02) { seen[w] = 1; stack.push(w); }
+    }
+  if (!stack.length) return { error: "No encontré diente hacia oclusal de la línea. Revisá que la línea siga el borde de la encía." };
+  const out: number[] = [];
+  while (stack.length) {
+    const v = stack.pop()!;
+    out.push(v);
+    for (let e = start[v]; e < start[v + 1]; e++) {
+      const w = to[e];
+      if (!seen[w] && ok(w)) { seen[w] = 1; stack.push(w); }
+    }
+  }
+  // el surco que frenó la inundación forma parte del borde del diente: se suma una vuelta de surco pegada a lo tomado
+  const inSet = new Uint8Array(nv);
+  for (const v of out) inSet[v] = 1;
+  const rim: number[] = [];
+  for (const v of out)
+    for (let e = start[v]; e < start[v + 1]; e++) {
+      const w = to[e];
+      if (groove[w] && !inSet[w] && !blocked[w] && hOf(w) >= hFloor && inBox(w) && !(opt.exclude && opt.exclude[w])) { inSet[w] = 1; rim.push(w); }
+    }
+  const vertices = [...out, ...rim, ...line];
+  if (vertices.length < 30) return { error: "La zona que quedó es muy chica. Marcá la línea sobre el borde de la encía, del lado de la corona." };
+  return { vertices, loop: line, mode: "oclusal" };
 }

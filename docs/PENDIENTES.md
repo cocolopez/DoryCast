@@ -38,3 +38,4 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] Faltan funciones de otros visores: trazado del canal mandibular, corte con espesor (MIP/promedio de varios cortes), anotaciones sobre el volumen y biblioteca de implantes.
 - [ ] **Detalle de la superficie «Fino»**: más triángulos y más memoria; con volúmenes grandes en el celular puede tardar o fallar.
 - [ ] **Escala de semillas (segundo caso, 29/12)**: el óptimo por paciente varió entre ×1,04 y ×1,15 (IoU 0,52 y 0,67 con ×1,06). Con más segmentaciones manuales se podría estimar la escala por paciente en vez de un tope fijo. Premolares 14/24 y molares 15-17 siguen siendo los peores.
+- [ ] **Contorno abierto hacia oclusal**: con solo la línea vestibular, el lado palatino se estima (profundidad ≈ largo de la línea) y suele tomar de más encía; no probado con trazos reales a mano ni en el celular. Si le falta o le sobra, se corrige con el pincel o marcando el contorno completo.

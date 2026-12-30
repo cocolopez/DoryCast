@@ -8,6 +8,7 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Segmentar a mano desde cero: botón «Segmentar a mano» (todo en encía; pintás cada diente con pincel, lazo o contorno).
 - Botón del ojo junto a Ambas / Superior / Inferior: elegí qué se ve (modelo, colores, números, puntos y raíces).
 - CBCT: «Todos los cortes y volumen» (axial, coronal y sagital juntos + vista de volumen con densidad: rayos X, hueso y dientes, raíces).
 - CBCT: selector de detalle de la superficie 3D (liso, normal, fino).
@@ -16,6 +17,8 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 - Celular: las herramientas se abren como un cajón inferior que se arrastra hacia abajo para enrollarlo.
 
 ### Mejorado
+- Contorno: si dejás la línea abierta (por ejemplo solo el borde de la encía por vestibular), pinta el diente desde esa línea hacia oclusal.
+- El botón «?» abre la herramienta con sus guías cuando el panel está cerrado (sobre todo en el celular).
 - Al ocultar un modelo también se ocultan sus números y los puntos.
 - Segmentación: cada punto de encía dice en qué parte del modelo va.
 - Segmentación automática más precisa en el maxilar superior.
