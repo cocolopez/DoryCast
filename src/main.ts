@@ -57,7 +57,7 @@ import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import { showWelcome, welcomeDone } from "./ui/welcome";
 import { mountViewCube } from "./ui/viewCube";
 import type { LayoutMode } from "./ui/layout";
-import { allGuidesHidden, bindGuide, guideHtml, guideOnly, guideVisible, setAllGuides } from "./ui/guide";
+import { allGuidesHidden, bindGuide, guideHtml, guideOnly, setAllGuides } from "./ui/guide";
 import { SHORTCUT_HELP, resolveShortcut } from "./ui/shortcuts";
 import { buildCaseReport } from "./report/caseReport";
 import type { ReportData } from "./report/caseReport";
@@ -190,7 +190,7 @@ $("#app").innerHTML = `
         <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button>
         <button id="elems-btn" class="eye" title="Qué se ve: modelo, colores, números, raíces, puntos…" aria-label="Qué se ve" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <div class="elems-pop" id="elems-pop" hidden></div>
-      <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
+      <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-undo" title="Quitar el último punto (Retroceso)" disabled>‹ Atrás</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
     </main>
   </div>
   <footer class="statusbar"><span id="status">Listo</span></footer>
@@ -580,9 +580,10 @@ function updatePickBar(): void {
   if (pick.labels) $("#pick-text").textContent = `Marque: ${pick.labels[n]} (${n + 1}/${pick.labels.length})`;
   else $("#pick-text").textContent = `${pick.openLabel} · ${n} punto${n === 1 ? "" : "s"}`;
   const hint = pick.labels ? pick.hints?.[n] : pick.hint;
-  // En el teléfono la mira aparece arriba del dedo: se explica siempre, porque no es obvio.
-  const touchHint = chrome.isAndroid() ? "Apoyá el dedo, llevá la mira al punto y soltá · dos dedos mueven la cámara" : "";
-  $("#pick-hint").textContent = touchHint || (hint && guideVisible(state.tool) ? hint : "");
+  // La indicación de cada punto se muestra siempre (es la instrucción de dónde marcar); en el teléfono se suma cómo usar la mira.
+  const touchHint = chrome.isAndroid() ? "Apoyá el dedo, llevá la mira al punto y soltá · dos dedos mueven la cámara." : "";
+  $("#pick-hint").textContent = [hint, touchHint].filter(Boolean).join(" ");
+  $<HTMLButtonElement>("#pick-undo").disabled = n === 0;
   const done = $<HTMLButtonElement>("#pick-done");
   done.hidden = !!pick.labels;
   done.disabled = n < (pick.minPoints ?? 2);
@@ -628,12 +629,25 @@ function cancelPick(): void {
   onCancel?.();
 }
 
+/** Vuelve atrás un punto (el último) sin perder los anteriores. */
+function undoPickPoint(): void {
+  if (!pick || pick.points.length === 0) return;
+  pick.points.pop();
+  viewer.removeLastMarker();
+  updatePickBar();
+}
+$("#pick-undo").addEventListener("click", undoPickPoint);
 $("#pick-cancel").addEventListener("click", cancelPick);
 $("#pick-done").addEventListener("click", () => {
   if (pick && pick.points.length >= (pick.minPoints ?? 2)) finishPick();
 });
 window.addEventListener("keydown", (e) => {
   const el = e.target as HTMLElement | null;
+  if (pick && pick.points.length > 0 && (e.key === "Backspace" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z")) && !(el && /INPUT|TEXTAREA|SELECT/.test(el.tagName))) {
+    e.preventDefault();
+    undoPickPoint();
+    return;
+  }
   const act = resolveShortcut({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target: el?.tagName, editable: !!el?.isContentEditable });
   if (act && !e.repeat) {
     if (act.kind === "tool") {
@@ -1378,13 +1392,24 @@ function panelModelos(): void {
 const SEG_TOOTH_COLORS = ["#6CA6FF", "#FEC605", "#7ED6A8", "#FF9F7A", "#B79CFF", "#5CD0E0"];
 const SEG_GUM_COLOR = "#C9D3E6";
 const GUM_POINTS = 4;
-/** Dónde va cada punto de encía (el orden no importa para el cálculo, pero así se reparten bien alrededor de la arcada). */
-const GUM_HINTS: string[] = [
-  "Encía 1 (adelante): hacé clic sobre la encía por delante de los incisivos, del lado de los labios (vestibular), un poco más arriba del borde de las coronas.",
-  "Encía 2 (lado derecho del paciente): hacé clic sobre la encía por fuera de los premolares o molares derechos, lejos de las coronas.",
-  "Encía 3 (lado izquierdo del paciente): lo mismo pero del lado izquierdo, por fuera de los premolares o molares izquierdos.",
-  "Encía 4 (atrás, por dentro de la arcada): hacé clic en el paladar (arcada superior) o en la encía del lado de la lengua (inferior), en el medio de la arcada y lejos de las coronas.",
-];
+/**
+ * Dónde va cada punto de encía (el orden no importa para el cálculo, pero así se reparten alrededor de la arcada).
+ * Se nombran los dientes de referencia (1x/4x = lado derecho del paciente, 2x/3x = izquierdo) para que no haya dudas de lado.
+ */
+function gumHints(arch: Arch): string[] {
+  const up = arch === "upper";
+  const c = up ? "11 y 21" : "41 y 31";
+  const r = up ? "15 o 16" : "45 o 46";
+  const l = up ? "25 o 26" : "35 o 36";
+  return [
+    `Encía 1 de 4 · ADELANTE: sobre la encía de la cara de los labios, justo arriba de la unión de los incisivos ${c}, unos 4 mm hacia la raíz desde el borde de las coronas. Que no toque ningún diente.`,
+    `Encía 2 de 4 · LADO DERECHO del paciente (dientes ${up ? "1x" : "4x"}): sobre la encía de la cara de la mejilla, a la altura del ${r}, unos 4 mm hacia la raíz desde el cuello del diente.`,
+    `Encía 3 de 4 · LADO IZQUIERDO del paciente (dientes ${up ? "2x" : "3x"}): lo mismo del otro lado, a la altura del ${l}, sobre la encía de la cara de la mejilla.`,
+    up
+      ? "Encía 4 de 4 · PALADAR: en el medio del paladar, a la altura de los premolares, lejos de las coronas (la encía lisa de adentro de la arcada)."
+      : "Encía 4 de 4 · LENGUA: sobre la encía de la cara de la lengua (adentro de la arcada), en el medio, a la altura de los premolares y bien lejos de las coronas.",
+  ];
+}
 const segPalette = SEG_TOOTH_COLORS.map((h) => new Color(h));
 const segGum = new Color(SEG_GUM_COLOR);
 
@@ -1423,10 +1448,10 @@ function startSegmentation(arch: Arch): void {
     applyVisibility();
   };
   startPick({
-    labels: [...teeth.map((t) => `Diente ${t}`), ...Array.from({ length: GUM_POINTS }, (_, i) => `Encía (${i + 1} de ${GUM_POINTS}): ${["adelante, lado de los labios", "lado derecho, por fuera", "lado izquierdo, por fuera", "paladar o lado de la lengua"][i]}`)],
+    labels: [...teeth.map((t) => `Diente ${t}`), ...["adelante", "lado derecho", "lado izquierdo", arch === "upper" ? "paladar" : "lado de la lengua"].map((d, i) => `Encía ${i + 1} de ${GUM_POINTS} (${d})`)],
     hints: [
       ...teeth.map((t) => `Hacé clic en el centro de la corona del ${toothName(t)}.`),
-      ...GUM_HINTS,
+      ...gumHints(arch),
     ],
     onCancel: restore,
     onDone: (pts) => {

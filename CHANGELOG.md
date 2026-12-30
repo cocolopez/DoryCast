@@ -17,6 +17,7 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 - Celular: las herramientas se abren como un cajón inferior que se arrastra hacia abajo para enrollarlo.
 
 ### Mejorado
+- Marcar y segmentar: botón «‹ Atrás» para quitar el último punto sin empezar de cero; cada punto de encía dice con más precisión dónde va; en el celular la barra de indicaciones va abajo y no tapa los controles de cámara.
 - Contorno: si dejás la línea abierta (por ejemplo solo el borde de la encía por vestibular), pinta el diente desde esa línea hacia oclusal.
 - El botón «?» abre la herramienta con sus guías cuando el panel está cerrado (sobre todo en el celular).
 - Al ocultar un modelo también se ocultan sus números y los puntos.

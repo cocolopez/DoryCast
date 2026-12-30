@@ -1177,6 +1177,15 @@ export class Viewer {
     this.markers.add(m);
   }
 
+  /** Quita el último marcador puesto (para «volver atrás» al marcar puntos). */
+  removeLastMarker(): void {
+    const c = this.markers.children[this.markers.children.length - 1] as Mesh | undefined;
+    if (!c) return;
+    this.markers.remove(c);
+    c.geometry.dispose();
+    (c.material as MeshBasicMaterial).dispose();
+  }
+
   clearMarkers(): void {
     for (const c of [...this.markers.children]) {
       this.markers.remove(c);

@@ -470,7 +470,9 @@ body.android .archswitch button { padding: 7px 11px; }
 body.android .views { max-width: calc(100% - 12px); overflow-x: auto; bottom: 10px; padding: 3px; scrollbar-width: none; }
 body.android .views::-webkit-scrollbar { display: none; }
 body.android .views button { padding: 9px 12px; white-space: nowrap; }
-body.android .pickbar { left: 8px; top: 8px; max-width: calc(100% - 16px); flex-wrap: wrap; padding: 8px 12px; row-gap: 6px; }
+/* En el celular la barra de indicaciones va abajo: arriba a la derecha están los controles de cámara y no hay que taparlos. */
+body.android .pickbar { left: 8px; right: 8px; top: auto; bottom: 8px; max-width: none; flex-wrap: wrap; padding: 8px 12px; row-gap: 6px; border-radius: 14px; }
+body.android .pickbar .txt { flex: 1 1 100%; }
 body.android .pickbar .btn { min-height: 38px; padding: 6px 14px; }
 body.android.picking .archswitch { display: none; }
 body.android .empty-hint { padding: 0 24px; }
