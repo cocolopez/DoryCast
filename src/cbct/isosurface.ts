@@ -20,8 +20,17 @@ export interface IsoOptions {
   /** Se conservan las islas con al menos esta fracción de los triángulos de la mayor. */
   keepFraction: number;
   smoothing: number;
+  /** Promedia cada punto con sus vecinos antes de triangular (menos ruido, pero más liso). Por defecto sí. */
+  blur?: boolean;
 }
 export const DEFAULT_ISO: IsoOptions = { threshold: 400, step: 0, keepFraction: 0.08, smoothing: 8 };
+
+/** Niveles de detalle de la superficie 3D (el «normal» es el de siempre). */
+export const ISO_DETAIL: Record<string, { label: string; opt: Partial<IsoOptions>; mm: number }> = {
+  liso: { label: "Liso (liviano)", opt: { smoothing: 8, blur: true }, mm: 0.6 },
+  normal: { label: "Normal", opt: { smoothing: 3, blur: true }, mm: 0.4 },
+  fino: { label: "Fino (más pesado)", opt: { smoothing: 1, blur: false, keepFraction: 0.03 }, mm: 0 },
+};
 
 export interface IsoResult {
   positions: number[];
@@ -70,14 +79,14 @@ export async function buildIsosurface(vol: Volume, opt: IsoOptions = DEFAULT_ISO
   // no deje agujeros ni rugosidad en el hueso. Se precalcula una vez en la grilla de muestreo.
   const sx0 = gx + 1, sy0 = gy + 1, sz0 = gz + 1;
   const grid = new Float32Array(sx0 * sy0 * sz0);
-  const r = Math.max(1, Math.floor(step / 2));
+  const r = opt.blur === false ? 0 : Math.max(1, Math.floor(step / 2));
   for (let k = 0; k < sz0; k++)
     for (let j = 0; j < sy0; j++)
       for (let i = 0; i < sx0; i++) {
         let sum = 0, cnt = 0;
-        for (let dk = -r; dk <= r; dk += r)
-          for (let dj = -r; dj <= r; dj += r)
-            for (let di = -r; di <= r; di += r) {
+        for (let dk = -r; dk <= r; dk += r || 1)
+          for (let dj = -r; dj <= r; dj += r || 1)
+            for (let di = -r; di <= r; di += r || 1) {
               const x = Math.min(vol.nx - 1, Math.max(0, i * step + di)), y = Math.min(vol.ny - 1, Math.max(0, j * step + dj)), z = Math.min(vol.nz - 1, Math.max(0, k * step + dk));
               sum += d[x + nx * y + nxy * z]; cnt++;
             }

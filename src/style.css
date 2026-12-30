@@ -413,24 +413,25 @@ body.android[data-layout="burbuja"] .fwin {
   left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; max-width: none; min-width: 0;
   height: 46%; max-height: none; border-radius: 16px 16px 0 0; resize: none;
 }
-body.android .fwin-head { cursor: default; padding: 4px 6px 4px 16px; }
+body.android .fwin-head { cursor: default; padding: 4px 6px 4px 16px; position: relative; touch-action: none; }
+body.android .fwin-head::before { content: ""; position: absolute; left: 50%; top: 5px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--muted); opacity: .5; }
 body.android .fwin-close { width: 48px; height: 38px; }
 body.android .fwin-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 /* El visor se achica para que la hoja no tape el modelo. */
-body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 46%; }
-body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: calc(46% + 8px); }
-body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 0; }
-body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: 10px; }
+body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) #viewport { bottom: 46%; }
+body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .views { bottom: calc(46% + 8px); }
+body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) #viewport { bottom: 0; }
+body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .views { bottom: 10px; }
 @media (orientation: landscape) and (max-height: 520px) {
   body.android[data-layout="burbuja"] .fwin {
     left: auto !important; right: 0; top: 0 !important; bottom: 0; width: min(50%, 420px); height: auto; border-radius: 16px 0 0 16px;
   }
-  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { bottom: 0; right: min(50%, 420px); }
-  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { bottom: 10px; left: calc((100% - min(50%, 420px)) / 2); }
-  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .archswitch { right: calc(min(50%, 420px) + 8px); }
-  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) #viewport { right: 0; }
-  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .views { left: 50%; }
-  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .archswitch { right: 8px; }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) #viewport { bottom: 0; right: min(50%, 420px); }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .views { bottom: 10px; left: calc((100% - min(50%, 420px)) / 2); }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .archswitch { right: calc(min(50%, 420px) + 8px); }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) #viewport { right: 0; }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .views { left: 50%; }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .archswitch { right: 8px; }
 }
 
 /* Menú de herramientas: sin mouse no hay "pasar por encima" y 11 botones en círculo se pisan en una pantalla chica,
@@ -539,8 +540,8 @@ body.android .cbcv { touch-action: none; }
 body.android .viewcube { top: 58px; right: 8px; width: 120px; height: 120px; }
 body.android .vc-arrow, body.android .vc-home { width: 34px; height: 34px; }
 @media (orientation: landscape) and (max-height: 520px) {
-  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .viewcube { right: calc(min(50%, 420px) + 8px); }
-  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden)) .viewcube { right: 8px; }
+  body.android[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .viewcube { right: calc(min(50%, 420px) + 8px); }
+  body.android.picking[data-layout="burbuja"] .stage:has(.fwin:not(.hidden):not(.rolled)) .viewcube { right: 8px; }
 }
 
 /* Configuración inicial en el teléfono: las tres disposiciones en una columna (en fila se cortan). */
@@ -612,3 +613,32 @@ body.android #sp-ax { touch-action: none; }
 /* Foto del paciente sobre el visor (alinear modelos con la cara) */
 #photo-overlay { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; z-index: 4; user-select: none; touch-action: none; transform-origin: center; }
 #photo-overlay.moving { cursor: move; outline: 2px dashed #FEC605; }
+
+/* Ojo junto a «Arcadas»: lista de lo que se ve */
+.archswitch .eye { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; margin-left: 2px; }
+.archswitch .eye.sel { background: var(--blue, #0561fd); color: #fff; }
+.elems-pop { position: absolute; top: 48px; right: 14px; z-index: 30; min-width: 240px; max-height: 70vh; overflow: auto; background: var(--panel, #fff); color: var(--ink); border: 1px solid var(--line, rgba(128,128,128,.3)); border-radius: 14px; box-shadow: 0 12px 32px rgba(3, 32, 94, .25); padding: 10px 12px; }
+.elems-pop[hidden] { display: none; }
+.ep-title { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.ep-group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 8px 0 2px; }
+.ep-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer; }
+.ep-foot { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+
+/* Todos los cortes + volumen (ui/multiView.ts) */
+.mv .mv-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 3px; background: #243257; }
+.mv .mv-cell { position: relative; background: #000; min-height: 0; min-width: 0; overflow: hidden; }
+.mv .mv-cell canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: crosshair; }
+.mv .mv-vr { cursor: grab; }
+.mv .mv-lbl { display: flex; align-items: center; gap: 4px; color: #cfd8f2; font-size: 12px; }
+.mv .mv-lbl input { width: 90px; accent-color: #0561FD; }
+@media (max-width: 600px) { .mv .mv-lbl input { width: 60px; } }
+
+/* «Volver al flujo guiado» (solo cuando se llegó con «Ir» del flujo) */
+.flow-back { position: sticky; top: 0; z-index: 3; padding: 0 0 8px; background: var(--panel, var(--bg)); }
+.flow-back[hidden] { display: none; }
+
+/* Lista de cambios en la ventana de actualización */
+.upd-notes { text-align: left; font-size: 12.5px; max-height: 220px; overflow: auto; margin: 4px 0 8px; line-height: 1.4; }
+.upd-notes h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--blue); }
+.upd-notes ul { margin: 0; padding-left: 18px; }
+.upd-notes li { margin: 2px 0; }

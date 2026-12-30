@@ -1,0 +1,39 @@
+# Novedades de DoryCast
+
+Cada versión tiene su sección `## X.Y.Z`. Al publicar una versión nueva (etiqueta `vX.Y.Z`), el flujo de GitHub toma
+**solo la sección de esa versión** y la pone como descripción de la publicación; es lo que muestra el programa en la
+ventana «Hay una versión nueva». Escribí cada cambio en una línea que empiece con `- `, pensando en quien usa el programa
+(no en el código). Los títulos con `###` agrupan (Nuevo, Mejorado, Corregido).
+
+## 0.2.2
+
+### Nuevo
+- Botón del ojo junto a Ambas / Superior / Inferior: elegí qué se ve (modelo, colores, números, puntos y raíces).
+- CBCT: «Todos los cortes y volumen» (axial, coronal y sagital juntos + vista de volumen con densidad: rayos X, hueso y dientes, raíces).
+- CBCT: selector de detalle de la superficie 3D (liso, normal, fino).
+- Pincel y lazo: casilla «Pintar también lo que no se ve» (toma la cara de atrás sin girar el modelo).
+- Flujo guiado: al entrar a una herramienta con «Ir» aparece «Volver al flujo guiado».
+- Celular: las herramientas se abren como un cajón inferior que se arrastra hacia abajo para enrollarlo.
+
+### Mejorado
+- Al ocultar un modelo también se ocultan sus números y los puntos.
+- Segmentación: cada punto de encía dice en qué parte del modelo va.
+- Segmentación automática más precisa en el maxilar superior.
+- Las ventanas de herramientas se cierran con una X.
+- La ventana de actualización muestra los cambios de la versión.
+
+### Corregido
+- El instalador con asistente se compila bien en GitHub.
+
+## 0.2.1
+
+### Corregido
+- Alineador: la cáscara ahora llega hasta el borde de la encía en todos los dientes.
+- Burbuja de herramientas en una esquina: ya no se salen botones de la pantalla.
+
+### Nuevo
+- Instalador con asistente propio, actualizaciones desde GitHub y licencia GPL-3.0.
+
+## 0.2.0
+
+- Primera versión publicada con instalador para Windows y APK para Android.

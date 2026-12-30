@@ -59,3 +59,14 @@ describe("pincel muy chico", () => {
     expect(paintSphere(pos, labels, [5, 0, 0], 0.1, 5)).toEqual([]);
   });
 });
+
+describe("pincel que atraviesa", () => {
+  it("sin normales toma también los vértices de la cara de atrás dentro del radio", () => {
+    const pos = new Float32Array([0, 0, 0, 0, 0, -1.5]); // adelante y atrás del diente
+    const nor = new Float32Array([0, 0, 1, 0, 0, -1]);
+    const a = new Int16Array(2);
+    expect(paintSphere(pos, a, [0, 0, 0], 2, 7, { normals: nor, normal: [0, 0, 1] })).toEqual([0]);
+    const b = new Int16Array(2);
+    expect(paintSphere(pos, b, [0, 0, 0], 2, 7).sort()).toEqual([0, 1]);
+  });
+});

@@ -8,7 +8,7 @@ import type { Viewer } from "../viewer";
 import { looksLikeDicom, parseDicomFrames, DicomSlice } from "../cbct/dicom";
 import { initJ2k } from "../cbct/j2k";
 import { initJls } from "../cbct/jls";
-import { DEFAULT_ISO, buildIsosurface } from "../cbct/isosurface";
+import { DEFAULT_ISO, ISO_DETAIL, buildIsosurface } from "../cbct/isosurface";
 import { fitRigid, icp, rmsError } from "../cbct/registration";
 import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
@@ -27,6 +27,7 @@ import { CorticotomySection } from "./corticotomyPanel";
 import type { CortReport, CortState } from "./corticotomyPanel";
 import { clickSlop, isAndroid } from "./chrome";
 import { readFileBytes } from "./readFile";
+import { openMultiView } from "./multiView";
 import { openSliceViewer } from "./sliceViewer";
 import type { Measure } from "../cbct/measure";
 import { BIG_FILE, loadBigMultiframe } from "../cbct/bigDicom";
@@ -85,6 +86,7 @@ export class CbctController {
   private isoInfo = "";
   private isoThreshold = DEFAULT_ISO.threshold;
   private isoOpacity = 1;
+  private isoDetail = "normal";
   private show3d = true;
   private busy = false;
   private lastMsg = "";
@@ -421,7 +423,10 @@ export class CbctController {
     this.busy = true;
     const t0 = performance.now();
     try {
-      const r = await buildIsosurface(this.vol, { ...DEFAULT_ISO, threshold: this.isoThreshold }, (f) => this.msg(`Generando la superficie… ${Math.round(f * 100)} %`));
+      const det = ISO_DETAIL[this.isoDetail] ?? ISO_DETAIL.normal;
+      const vx = Math.min(this.vol.sx, this.vol.sy, this.vol.sz);
+      const step = det.mm > 0 ? Math.max(1, Math.round(det.mm / vx)) : 1;
+      const r = await buildIsosurface(this.vol, { ...DEFAULT_ISO, ...det.opt, step, threshold: this.isoThreshold }, (f) => this.msg(`Generando la superficie… ${Math.round(f * 100)} %`));
       if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
       if (!r) {
         this.isoInfo = "Con ese umbral no hay superficie: probá con uno más bajo.";
@@ -583,6 +588,10 @@ export class CbctController {
   }
 
   /** Dibuja las raíces como cápsulas semitransparentes (ámbar = típica, verde = afinada con el CBCT). */
+  /** ¿Se ven las raíces estimadas en 3D? (lista «Qué se ve» del visor) */
+  rootsShown(): boolean { return this.rootShow; }
+  setRootsShown(on: boolean): void { this.rootShow = on; this.refreshRootMeshes(); }
+
   private refreshRootMeshes(): void {
     for (const c of [...this.rootAnchor.children]) { this.rootAnchor.remove(c); const m = c as Mesh; m.geometry.dispose(); (m.material as MeshBasicMaterial).dispose(); }
     this.rootAnchor.visible = this.rootShow;
@@ -619,6 +628,21 @@ export class CbctController {
       win: this.win,
       cursor: this.cursor,
       measures: this.sliceMeasures,
+      onClose: (cursor, win) => {
+        this.cursor = cursor;
+        this.win = win;
+        this.render();
+      },
+    });
+  }
+
+  /** «Todos los cortes y volumen»: los tres cortes juntos y la vista de volumen con densidad. */
+  openMulti(): void {
+    if (!this.vol) return;
+    openMultiView({
+      vol: this.vol,
+      win: this.win,
+      cursor: this.cursor,
       onClose: (cursor, win) => {
         this.cursor = cursor;
         this.win = win;
@@ -761,12 +785,13 @@ export class CbctController {
       <p class="sub">${esc(this.volName)} · ${v.nx}×${v.ny}×${v.nz} · vóxel ${fmt(v.sx, 2)}×${fmt(v.sy, 2)}×${fmt(v.sz, 2)} mm</p>
       <h3>Superficie 3D</h3>
       <div class="row"><span class="grow sub">Umbral de hueso (HU)</span><input type="number" id="cb-thr" min="-500" max="3000" step="50" value="${this.isoThreshold}" style="width:70px"/></div>
+      <div class="row"><span class="grow sub">Detalle</span><select id="cb-detail">${Object.entries(ISO_DETAIL).map(([k, d]) => `<option value="${k}" ${k === this.isoDetail ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
       <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="cb-op" min="0.2" max="1" step="0.05" value="${this.isoOpacity}"/></div>
       <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-surf" ${this.busy ? "disabled" : ""}>Generar superficie</button>
         <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Ver CBCT en 3D</label></div>
       <div class="sub">${esc(this.isoInfo)}</div>
       <h3>Cortes</h3>
-      <div class="row"><button class="btn small primary" id="cb-full">Pantalla completa y medir</button></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-full">Pantalla completa y medir</button><button class="btn small primary" id="cb-multi">Todos los cortes y volumen</button></div>
       <div class="row"><span class="grow sub">Ventana</span><select id="cb-win">${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}" ${k === this.win ? "selected" : ""}>${w.label}</option>`).join("")}</select></div>
       <div class="cbgrid">${PLANES.map((p) => `<div><div class="sub">${p.label}</div><canvas id="cb-${p.id}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}
       </div>
@@ -858,6 +883,7 @@ export class CbctController {
   private bindMain(): void {
     const h = this.d.host;
     const q = <T extends HTMLElement>(s: string): T | null => h.querySelector<T>(s);
+    q<HTMLSelectElement>("#cb-detail")!.addEventListener("change", (e) => (this.isoDetail = (e.target as HTMLSelectElement).value));
     q<HTMLInputElement>("#cb-thr")!.addEventListener("change", (e) => (this.isoThreshold = Number((e.target as HTMLInputElement).value) || 400));
     q<HTMLInputElement>("#cb-op")!.addEventListener("input", (e) => {
       this.isoOpacity = Number((e.target as HTMLInputElement).value);
@@ -881,6 +907,7 @@ export class CbctController {
       this.drawAll();
     });
     q<HTMLButtonElement>("#cb-full")?.addEventListener("click", () => this.openFull());
+    q<HTMLButtonElement>("#cb-multi")?.addEventListener("click", () => this.openMulti());
     for (const p of PLANES) {
       const cv = q<HTMLCanvasElement>(`#cb-${p.id}`)!;
       cv.addEventListener("click", (e) => {

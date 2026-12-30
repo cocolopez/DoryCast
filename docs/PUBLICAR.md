@@ -26,3 +26,10 @@ Para quitar la advertencia habría que comprar un certificado de firma de códig
 
 ## Sin probar
 El instalador NSIS, el plugin de actualizaciones y `release.yml` no se pudieron ejecutar fuera de GitHub: la primera publicación es la prueba real. Si algo falla, el registro del job en Actions dice dónde.
+
+## Descripción de la versión (lo que muestra la app al actualizar)
+Antes de poner la etiqueta `vX.Y.Z`, agregá a `CHANGELOG.md` una sección `## X.Y.Z` con los cambios (viñetas `- `, grupos `### Nuevo / Mejorado / Corregido`). El flujo toma solo esa sección. Si no existe, la descripción dice «Mejoras y correcciones.».
+
+## ¿Por qué se crean `setup.exe` e `Instalador.exe`?
+- `DoryCast_X.Y.Z_Instalador.exe`: el instalador con asistente. **Es el que se descarga para instalar por primera vez.**
+- `DoryCast_X.Y.Z_x64-setup.exe`, su `.sig` y `latest.json`: los usa el programa ya instalado para actualizarse solo (descarga ese setup, verifica la firma y lo corre). El Instalador con asistente lleva ese mismo setup adentro. Nadie tiene que descargarlos a mano.

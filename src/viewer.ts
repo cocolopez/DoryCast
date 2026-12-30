@@ -377,9 +377,23 @@ export class Viewer {
       sp.position.set(it.pos[0], it.pos[1], it.pos[2]);
       sp.renderOrder = 20;
       sp.userData.arch = arch;
+      sp.visible = this.labelArch[arch];
       sp.userData.base = new Vector3(it.pos[0], it.pos[1], it.pos[2]);
       this.labels.add(sp);
     }
+  }
+
+  private readonly labelArch: Record<Arch, boolean> = { upper: true, lower: true };
+
+  /** Muestra u oculta los números de los dientes de UNA arcada (se ocultan junto con el modelo o desde la lista «Qué se ve»). */
+  setLabelsVisibleFor(arch: Arch, on: boolean): void {
+    this.labelArch[arch] = on;
+    for (const c of this.labels.children) if (c.userData.arch === arch) c.visible = on;
+  }
+
+  /** Muestra u oculta los puntos marcados (mediciones, referencias). */
+  setMarkersVisible(on: boolean): void {
+    this.markers.visible = on;
   }
 
   /** Muestra u oculta los números de los dientes (p. ej. mientras se pinta, para ver el modelo limpio). */
@@ -826,6 +840,12 @@ export class Viewer {
 
   // ---------- lazo (segmentación manual) ----------
 
+  /** Profundidad (mm) detrás de lo visible hasta donde el lazo también toma vértices tapados (0 = solo lo visible). */
+  private lassoThrough = 0;
+  setLassoThrough(mm: number): void {
+    this.lassoThrough = Math.max(0, mm);
+  }
+
   /** Pasa el retoque a modo lazo (true) o pincel (false). Hay que haber activado antes `setBrush`. */
   setLasso(on: boolean, handlers: LassoHandlers | null = null, contour = false): void {
     this.lassoContour = contour;
@@ -1020,6 +1040,8 @@ export class Viewer {
     const n = new Vector3();
     const dir = new Vector3();
     const out: number[] = [];
+    const tapados: [number, number][] = [];
+    let dmin = Infinity, dmax = -Infinity;
     const rc = new Raycaster();
     (rc as any).firstHitOnly = true;
     for (const v of cand) {
@@ -1029,13 +1051,19 @@ export class Viewer {
       dir.multiplyScalar(1 / dist);
       if (nor) {
         n.fromBufferAttribute(nor, v).applyMatrix3(nm).normalize();
-        if (n.dot(dir) > 0.1) continue; // mira hacia el lado contrario a la cámara
+        if (n.dot(dir) > 0.1) { tapados.push([v, dist]); continue; } // mira hacia el lado contrario a la cámara
       }
       rc.set(cam, dir);
       rc.far = dist;
       const hit = rc.intersectObject(mesh, false)[0];
-      if (hit && hit.distance < dist - (0.25 + dist * 0.001)) continue; // algo lo tapa
+      if (hit && hit.distance < dist - (0.25 + dist * 0.001)) { tapados.push([v, dist]); continue; } // algo lo tapa
       out.push(v);
+      if (dist < dmin) dmin = dist;
+      if (dist > dmax) dmax = dist;
+    }
+    // «Atravesar»: lo tapado que cae dentro del lazo y a poca profundidad detrás de lo visible (la cara de atrás del diente)
+    if (this.lassoThrough > 0 && out.length > 0) {
+      for (const [v, dist] of tapados) if (dist >= dmin - 0.5 && dist <= dmax + this.lassoThrough) out.push(v);
     }
     return out;
   }

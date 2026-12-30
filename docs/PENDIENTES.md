@@ -32,3 +32,9 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Póntico y corticotomía**: el póntico solo conoce la arcada contraria si ambas están en el mismo sistema de coordenadas (mordida registrada).
 - [ ] **Foto del paciente**: no sirven las fotos oclusales (la cámara mantiene «arriba = Z»).
 - [ ] **Línea de tiempo**: solo registro, sin avisos ni hora; el vínculo cita↔escaneo es por fecha exacta; sin sincronización entre dispositivos.
+
+## DICOM (29/12)
+- [ ] **Vista de volumen**: sin probar con el DICOM real ni en el celular (el trazado de rayos es por CPU: con volúmenes grandes se reduce a ≤160 vóxeles por lado, así que las raíces finas pueden verse borrosas). Mejora posible: WebGL con textura 3D.
+- [ ] Faltan funciones de otros visores: trazado del canal mandibular, corte con espesor (MIP/promedio de varios cortes), anotaciones sobre el volumen y biblioteca de implantes.
+- [ ] **Detalle de la superficie «Fino»**: más triángulos y más memoria; con volúmenes grandes en el celular puede tardar o fallar.
+- [ ] **Escala de semillas (segundo caso, 29/12)**: el óptimo por paciente varió entre ×1,04 y ×1,15 (IoU 0,52 y 0,67 con ×1,06). Con más segmentaciones manuales se podría estimar la escala por paciente en vez de un tope fijo. Premolares 14/24 y molares 15-17 siguen siendo los peores.

@@ -117,7 +117,7 @@ const state = {
   segDoubt: { upper: [], lower: [] } as Record<Arch, Doubt[]>,
   /** Pincel de retoque manual: diente a pintar (0 = encía), radio en mm y arcada donde está activo. */
   showLabels: true,
-  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" | "contorno", snap: true },
+  brush: { tooth: 0, radius: 1.2, arch: null as Arch | null, mode: "pincel" as "pincel" | "lazo" | "contorno", snap: true, through: true },
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
@@ -187,7 +187,9 @@ $("#app").innerHTML = `
       <div id="viewport"></div>
       <div class="empty-hint" id="empty"><img src="./icono.png" alt=""/><b>Abrí un modelo para empezar</b><span>${chrome.isAndroid() ? "Tocá ☰ arriba y elegí «Abrir superior» o «Abrir inferior»" : "Arrastrá un archivo .STL o .PLY, o usá los botones de arriba"}</span></div>
       <div class="archswitch" id="archswitch"><span>Arcadas</span>
-        <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button></div>
+        <button data-show="both">Ambas</button><button data-show="upper">Superior</button><button data-show="lower">Inferior</button>
+        <button id="elems-btn" class="eye" title="Qué se ve: modelo, colores, números, raíces, puntos…" aria-label="Qué se ve" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+      <div class="elems-pop" id="elems-pop" hidden></div>
       <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
     </main>
   </div>
@@ -228,6 +230,14 @@ for (const t of TOOLS) {
   hosts[t.id] = h;
 }
 
+/** Barra «Volver al flujo guiado»: solo existe mientras se está en una herramienta a la que se llegó con «Ir» del flujo guiado. */
+const flowBack = document.createElement("div");
+flowBack.className = "flow-back";
+flowBack.hidden = true;
+flowBack.innerHTML = `<button class="btn small" id="flow-back-btn" title="Volver a la lista de pasos del flujo guiado">‹ Volver al flujo guiado</button>`;
+panelBody.prepend(flowBack);
+flowBack.querySelector("#flow-back-btn")!.addEventListener("click", () => selectTool("flujo"));
+
 // ---------- disposición (barra fija, cajón o burbuja) ----------
 
 const layout = new LayoutManager(
@@ -241,7 +251,8 @@ const layout = new LayoutManager(
   { currentTool: () => state.tool, selectTool },
 );
 
-function selectTool(tool: Tool): void {
+function selectTool(tool: Tool, viaFlow = false): void {
+  flowBack.hidden = !(viaFlow && tool !== "flujo"); // cualquier otro camino (riel, burbuja, atajo) apaga el «Volver»
   cancelPick();
   stopBrush();
   const wasSetup = state.tool === "setup";
@@ -353,6 +364,7 @@ guideBtn.addEventListener("click", () => {
   setAllGuides(allGuidesHidden());
   paintGuideButton();
   renderPanel();
+  status(allGuidesHidden() ? "Guías ocultas (tocá el ? otra vez para mostrarlas)." : "Guías mostradas en cada herramienta.");
 });
 
 // ---------- qué arcadas se ven ----------
@@ -458,6 +470,22 @@ const followup = new FollowupController({
   save: saveFile,
 });
 
+/** Lo que se muestra de cada modelo (lista «Qué se ve»). El modelo mismo se controla con Superior / Inferior. */
+const elems = { colors: { upper: true, lower: true } as Record<Arch, boolean>, numbers: { upper: true, lower: true } as Record<Arch, boolean>, markers: true };
+
+function applyElements(): void {
+  let anyShown = false;
+  for (const a of ["upper", "lower"] as Arch[]) {
+    const shown = viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a);
+    if (shown) anyShown = true;
+    // los números (y los puntos) acompañan al modelo: si se oculta, se ocultan también
+    viewer.setLabelsVisibleFor(a, shown && elems.numbers[a]);
+    const seg = state.seg[a];
+    if (seg) viewer.setVertexColors(a, elems.colors[a] ? seg.colors : null);
+  }
+  viewer.setMarkersVisible(anyShown && elems.markers);
+}
+
 function applyVisibility(): void {
   for (const a of ["upper", "lower"] as Arch[]) {
     const shown = viewer.has(a) && (state.show === "both" || state.show === a) && !pickHidden.has(a);
@@ -466,6 +494,7 @@ function applyVisibility(): void {
     setup?.sync(a, shown);
     idb.sync(a, shown);
   }
+  applyElements();
   document.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => {
     const v = b.dataset.show as "both" | Arch;
     const visible = (x: Arch): boolean => viewer.has(x) && (state.show === "both" || state.show === x);
@@ -1151,7 +1180,7 @@ const andrews = new AndrewsController({
 
 const flow = new FlowController({
   host: hosts.flujo,
-  go: selectTool,
+  go: (t) => selectTool(t, true),
   rerender: renderPanel,
   context: () => {
     const loaded = (["upper", "lower"] as Arch[]).filter((a) => viewer.has(a));
@@ -1339,6 +1368,13 @@ function panelModelos(): void {
 const SEG_TOOTH_COLORS = ["#6CA6FF", "#FEC605", "#7ED6A8", "#FF9F7A", "#B79CFF", "#5CD0E0"];
 const SEG_GUM_COLOR = "#C9D3E6";
 const GUM_POINTS = 4;
+/** Dónde va cada punto de encía (el orden no importa para el cálculo, pero así se reparten bien alrededor de la arcada). */
+const GUM_HINTS: string[] = [
+  "Encía 1 (adelante): hacé clic sobre la encía por delante de los incisivos, del lado de los labios (vestibular), un poco más arriba del borde de las coronas.",
+  "Encía 2 (lado derecho del paciente): hacé clic sobre la encía por fuera de los premolares o molares derechos, lejos de las coronas.",
+  "Encía 3 (lado izquierdo del paciente): lo mismo pero del lado izquierdo, por fuera de los premolares o molares izquierdos.",
+  "Encía 4 (atrás, por dentro de la arcada): hacé clic en el paladar (arcada superior) o en la encía del lado de la lengua (inferior), en el medio de la arcada y lejos de las coronas.",
+];
 const segPalette = SEG_TOOTH_COLORS.map((h) => new Color(h));
 const segGum = new Color(SEG_GUM_COLOR);
 
@@ -1377,10 +1413,10 @@ function startSegmentation(arch: Arch): void {
     applyVisibility();
   };
   startPick({
-    labels: [...teeth.map((t) => `Diente ${t}`), ...Array.from({ length: GUM_POINTS }, (_, i) => `Encía (${i + 1} de ${GUM_POINTS})`)],
+    labels: [...teeth.map((t) => `Diente ${t}`), ...Array.from({ length: GUM_POINTS }, (_, i) => `Encía (${i + 1} de ${GUM_POINTS}): ${["adelante, lado de los labios", "lado derecho, por fuera", "lado izquierdo, por fuera", "paladar o lado de la lengua"][i]}`)],
     hints: [
       ...teeth.map((t) => `Hacé clic en el centro de la corona del ${toothName(t)}.`),
-      ...Array.from({ length: GUM_POINTS }, () => "Hacé clic sobre la encía, bien lejos de los dientes (adelante, atrás y a cada lado)."),
+      ...GUM_HINTS,
     ],
     onCancel: restore,
     onDone: (pts) => {
@@ -1534,6 +1570,7 @@ function refreshMetrics(arch: Arch): void {
       pos: [m.centroid[0] + up[0] * 3.5, m.centroid[1] + up[1] * 3.5, m.centroid[2] + up[2] * 3.5] as Vec3,
     })),
   );
+  applyElements(); // los números nuevos respetan lo que está oculto
 }
 
 function clearSegmentation(arch: Arch): void {
@@ -1572,7 +1609,7 @@ function startBrush(arch: Arch): void {
         strokeBackup = s.labels.slice();
         strokeChanged = false;
       }
-      const changed = paintSphere(s.positions, s.labels, point, state.brush.radius, state.brush.tooth, { normals: s.normals ?? undefined, normal });
+      const changed = paintSphere(s.positions, s.labels, point, state.brush.radius, state.brush.tooth, state.brush.through ? undefined : { normals: s.normals ?? undefined, normal });
       if (changed.length === 0) return;
       strokeChanged = true;
       const c = labelColor(arch, state.brush.tooth);
@@ -1619,6 +1656,7 @@ function applyBrushMode(arch: Arch): void {
         : "Contorno: con clics recorré el borde del diente (vestibular y palatino, de contacto a contacto) · Enter, doble clic o clic en el primer punto cierran y rellenan · Esc cancela.",
     );
   } else if (state.brush.mode === "lazo") {
+    viewer.setLassoThrough(state.brush.through ? 12 : 0);
     viewer.setLasso(true, {
       onSelect: (vertices) => paintLasso(arch, vertices),
       onChange: (n) => syncLassoButtons(n),
@@ -1761,13 +1799,14 @@ function brushHtml(arch: Arch): string {
     <label class="row" style="margin:8px 0;gap:8px"><input type="checkbox" id="show-labels" ${state.showLabels ? "checked" : ""}/><span class="grow">Mostrar los números de los dientes <span class="sub">(sacalos para ver el modelo limpio mientras pintás)</span></span></label>
     <div class="row" style="margin-top:10px"><span class="grow sub">Herramienta</span>
       <div class="seg2"><button class="${b.mode === "pincel" ? "sel" : ""}" data-brush-mode="pincel">Pincel</button><button class="${b.mode === "lazo" ? "sel" : ""}" data-brush-mode="lazo">Lazo</button><button class="${b.mode === "contorno" ? "sel" : ""}" data-brush-mode="contorno" title="Recorrer el borde del diente y rellenarlo entero">Contorno</button></div></div>
+    ${b.mode === "contorno" ? "" : `<label class="row" style="margin:8px 0;gap:8px"><input type="checkbox" id="brush-through" ${b.through ? "checked" : ""}/><span class="grow">Pintar también lo que no se ve <span class="sub">(la cara de atrás del diente, sin tener que girar el modelo)</span></span></label>`}
     ${
       b.mode === "pincel"
         ? `<div class="range-row" style="margin:10px 0"><span>Tamaño</span><input type="range" id="brush-r" min="0.1" max="4" step="0.05" value="${b.radius}"/><b id="brush-rv">${b.radius.toFixed(2)} mm</b></div>`
         : `${
             b.mode === "contorno"
               ? `<p class="sub" style="margin:8px 0"><b>Recorré el borde del diente</b> con clics: empezá en un punto de contacto, seguí por la cara vestibular (por el surco, a lo largo del cuello) hasta el otro punto de contacto, pasá a la cara palatina y volvé por el surco al punto de partida. Podés girar el modelo entre clics. Al cerrar se rellena el diente entero, también por el otro lado.</p>`
-              : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta todo lo visible que queda adentro con el diente elegido.</p>
+              : `<p class="sub" style="margin:8px 0">Con <b>clics</b> marcás los vértices del lazo; con <b>arrastrar</b> dibujás a mano alzada. Se pinta lo que queda adentro con el diente elegido (con «Pintar también lo que no se ve», incluso la cara de atrás).</p>
            <label class="row" style="margin:6px 0;gap:8px"><input type="checkbox" id="lasso-snap" ${b.snap ? "checked" : ""}/><span class="grow">Ajustar al diente completo <span class="sub">(marcá solo una parte y se completa hasta los surcos)</span></span></label>`
           }
            <div class="row" style="margin:6px 0">
@@ -1811,6 +1850,10 @@ function bindBrush(panel: HTMLElement, arch: Arch): void {
   panel.querySelector<HTMLInputElement>("#show-labels")?.addEventListener("change", (e) => {
     state.showLabels = (e.target as HTMLInputElement).checked;
     viewer.setLabelsVisible(state.showLabels);
+  });
+  panel.querySelector<HTMLInputElement>("#brush-through")?.addEventListener("change", (e) => {
+    state.brush.through = (e.target as HTMLInputElement).checked;
+    if (state.brush.arch) applyBrushMode(state.brush.arch);
   });
   panel.querySelector<HTMLInputElement>("#lasso-snap")?.addEventListener("change", (e) => (state.brush.snap = (e.target as HTMLInputElement).checked));
   panel.querySelector("#lasso-go")?.addEventListener("click", () => viewer.lassoClose());
@@ -2189,3 +2232,66 @@ function showWelcomeOnce(): void {
 
 showDisclaimerOnce();
 if (!document.querySelector(".modal")) showWelcomeOnce();
+
+
+// ---------- «Qué se ve» (ojo junto a Arcadas) ----------
+
+function elementRows(): { id: string; label: string; group: string; on: boolean; set: (v: boolean) => void }[] {
+  const rows: { id: string; label: string; group: string; on: boolean; set: (v: boolean) => void }[] = [];
+  const name: Record<Arch, string> = { upper: "Superior", lower: "Inferior" };
+  for (const a of ["upper", "lower"] as Arch[]) {
+    if (!viewer.has(a)) continue;
+    const shown = (): boolean => state.show === "both" || state.show === a;
+    rows.push({ id: `m-${a}`, group: name[a], label: "Modelo", on: shown() && !pickHidden.has(a), set: () => toggleShow(a) });
+    if (state.seg[a]) {
+      rows.push({ id: `c-${a}`, group: name[a], label: "Colores del segmentado", on: elems.colors[a], set: (v) => (elems.colors[a] = v) });
+      rows.push({ id: `n-${a}`, group: name[a], label: "Números de los dientes", on: elems.numbers[a], set: (v) => (elems.numbers[a] = v) });
+    }
+  }
+  rows.push({ id: "pts", group: "Generales", label: "Puntos marcados", on: elems.markers, set: (v) => (elems.markers = v) });
+  if (!!cbct.vol || cbct.rootsShown()) rows.push({ id: "roots", group: "Generales", label: "Raíces estimadas (3D)", on: cbct.rootsShown(), set: (v) => cbct.setRootsShown(v) });
+  return rows;
+}
+
+function renderElements(): void {
+  const pop = document.querySelector<HTMLElement>("#elems-pop")!;
+  const rows = elementRows();
+  let html = `<div class="ep-title">Qué se ve</div>`;
+  let group = "";
+  for (const r of rows) {
+    if (r.group !== group) { group = r.group; html += `<div class="ep-group">${group}</div>`; }
+    html += `<label class="ep-row"><input type="checkbox" data-el="${r.id}" ${r.on ? "checked" : ""}/><span>${r.label}</span></label>`;
+  }
+  html += `<div class="ep-foot"><button class="btn small" id="ep-all">Mostrar todo</button><button class="btn small" id="ep-none">Dejar solo el modelo</button></div>`;
+  pop.innerHTML = rows.length ? html : `<div class="ep-title">Qué se ve</div><p class="sub" style="margin:6px 8px">Todavía no hay nada para elegir: abrí un modelo.</p>`;
+  pop.querySelectorAll<HTMLInputElement>("[data-el]").forEach((inp) => inp.addEventListener("change", () => {
+    const r = rows.find((x) => x.id === inp.dataset.el);
+    if (!r) return;
+    r.set(inp.checked);
+    applyVisibility();
+    renderElements();
+  }));
+  const bulk = (v: boolean): void => {
+    for (const r of rows) if (r.id !== `m-upper` && r.id !== `m-lower`) r.set(v);
+    applyVisibility();
+    renderElements();
+  };
+  pop.querySelector("#ep-all")?.addEventListener("click", () => bulk(true));
+  pop.querySelector("#ep-none")?.addEventListener("click", () => bulk(false));
+}
+
+(() => {
+  const btn = document.querySelector<HTMLButtonElement>("#elems-btn")!;
+  const pop = document.querySelector<HTMLElement>("#elems-pop")!;
+  const close = (): void => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); btn.classList.remove("sel"); };
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!pop.hidden) return close();
+    renderElements();
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    btn.classList.add("sel");
+  });
+  document.addEventListener("pointerdown", (e) => { if (!pop.hidden && !pop.contains(e.target as Node) && e.target !== btn && !btn.contains(e.target as Node)) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) close(); });
+})();

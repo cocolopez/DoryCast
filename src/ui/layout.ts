@@ -79,7 +79,7 @@ export class LayoutManager {
     this.win = document.createElement("div");
     this.win.className = "fwin hidden";
     this.win.innerHTML = `<div class="fwin-head"><span class="fwin-title"></span>
-      <button class="fwin-close" title="Ocultar ventana">${svg("minimizar")}</button></div><div class="fwin-body"></div>`;
+      <button class="fwin-close" title="Cerrar ventana">${svg("cerrar")}</button></div><div class="fwin-body"></div>`;
     this.winTitle = this.win.querySelector(".fwin-title")!;
     this.winBody = this.win.querySelector(".fwin-body")!;
     stage.append(this.win, this.radial, this.bubble);
@@ -324,6 +324,7 @@ export class LayoutManager {
 
   /** Estado enrollado de la herramienta actual, sin animación (al abrir o cambiar de herramienta). */
   private applyRolledNow(tool: Tool): void {
+    if (isAndroid()) this.rolled[tool] = false; // en el celular la hoja siempre se abre completa
     const on = !!this.rolled[tool];
     this.win.classList.toggle("rolled", on);
     this.win.classList.remove("rolling");
@@ -354,7 +355,7 @@ export class LayoutManager {
       this.rollBusy = false;
     };
     this.rolled[tool] = on;
-    savePref("ventanasEnrolladas", this.rolled);
+    if (!isAndroid()) savePref("ventanasEnrolladas", this.rolled);
     win.classList.add("rolling");
     if (on) {
       this.savedHeight = win.style.height;
@@ -411,6 +412,27 @@ export class LayoutManager {
   private setupWindowDrag(): void {
     const head = this.win.querySelector<HTMLElement>(".fwin-head")!;
     let drag: { dx: number; dy: number } | null = null;
+    if (isAndroid()) {
+      // Celular: la ventana es un cajón inferior. Arrastrar la barra hacia abajo la enrolla (queda solo la barra),
+      // hacia arriba la despliega, y tocarla alterna. La X la cierra del todo.
+      let y0: number | null = null;
+      head.addEventListener("pointerdown", (e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        y0 = e.clientY;
+        head.setPointerCapture(e.pointerId);
+      });
+      head.addEventListener("pointerup", (e) => {
+        if (y0 === null) return;
+        const dy = e.clientY - y0;
+        y0 = null;
+        const tool = this.hooks.currentTool();
+        if (dy > 28) this.setRolled(true);
+        else if (dy < -28) this.setRolled(false);
+        else if (Math.abs(dy) < 8) this.setRolled(!this.rolled[tool]);
+      });
+      head.addEventListener("pointercancel", () => (y0 = null));
+      return;
+    }
     head.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button") || e.button !== 0) return;
       const r = this.win.getBoundingClientRect();

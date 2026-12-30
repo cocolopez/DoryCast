@@ -56,6 +56,39 @@ export function updateErrorText(message: string): string {
 /** Escapa texto para meterlo en HTML. */
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
+export interface NotesGroup { title: string; items: string[] }
+
+/**
+ * Ordena la descripción de la publicación para mostrarla: corta en la línea `---` (lo de abajo son instrucciones de descarga,
+ * no cambios), agrupa por los títulos `###` y toma como cambio cada línea que empieza con `- ` o `* `.
+ */
+export function parseNotes(body: string): NotesGroup[] {
+  const text = body.split(/\r?\n---+\s*(?:\r?\n|$)/)[0];
+  const groups: NotesGroup[] = [];
+  let cur: NotesGroup = { title: "", items: [] };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) {
+      if (cur.items.length) groups.push(cur);
+      cur = { title: h[1].trim(), items: [] };
+    } else if (/^[-*]\s+/.test(line)) cur.items.push(line.replace(/^[-*]\s+/, ""));
+    else if (line && cur.items.length) cur.items[cur.items.length - 1] += " " + line; // línea que sigue al cambio
+    else if (line) cur.items.push(line);
+  }
+  if (cur.items.length) groups.push(cur);
+  return groups;
+}
+
+/** HTML de la lista de cambios (vacío si no hay). */
+export function notesHtml(body: string): string {
+  const g = parseNotes(body);
+  if (!g.length) return "";
+  return `<div class="upd-notes">${g
+    .map((x) => `${x.title ? `<h4>${esc(x.title)}</h4>` : ""}<ul>${x.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`)
+    .join("")}</div>`;
+}
+
 /** Ventana «Hay una versión nueva» con los botones Actualizar ahora / Más tarde. */
 export function showUpdateDialog(info: UpdateInfo, currentVersion: string): void {
   const modal = document.createElement("div");
@@ -63,7 +96,7 @@ export function showUpdateDialog(info: UpdateInfo, currentVersion: string): void
   modal.innerHTML = `<div class="box">
     <h1>Hay una versión nueva</h1>
     <p>DoryCast <b>${esc(info.version)}</b> está disponible (tenés la ${esc(currentVersion)}).</p>
-    ${info.notes ? `<p style="font-size:12px;text-align:left;max-height:140px;overflow:auto;white-space:pre-wrap">${esc(info.notes)}</p>` : ""}
+    ${notesHtml(info.notes) ? `<p class="sub" style="margin:6px 0 0;text-align:left"><b>Qué cambia en esta versión:</b></p>${notesHtml(info.notes)}` : ""}
     <p class="sub" id="upd-msg" style="font-size:12px">Se descarga de GitHub, se verifica la firma y se instala. Guardá tu caso antes.</p>
     <div style="display:flex;gap:8px;justify-content:center"><button class="btn" id="upd-later">Más tarde</button><button class="btn primary" id="upd-go">Actualizar ahora</button></div></div>`;
   document.body.appendChild(modal);
