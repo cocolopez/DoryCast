@@ -105,8 +105,7 @@ jobs:
         shell: bash
         run: |
           V="${TAG#v}"
-          SETUP=$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -type f -name '*-setup.exe' -print -quit)
-          test -n "$SETUP"
+          SETUP=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
           echo "Instalador de adentro: $SETUP"
           mkdir -p installer-app/src-tauri/payload
           cp "$SETUP" installer-app/src-tauri/payload/setup.exe
