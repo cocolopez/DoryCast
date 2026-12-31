@@ -3,7 +3,8 @@
 # Flujo de trabajo habitual:
 #   1. Subir dc.zip a la raíz del repositorio.
 #   2. El job "preparar" lo descomprime, sube los archivos al repo y borra dc.zip.
-#   3. Los jobs "windows" y "android" compilan en paralelo y dejan los archivos como artefactos.
+#   3. Los jobs "windows" y "android" compilan en paralelo y dejan los archivos como artefactos
+#      (Windows: el instalador estándar y el instalador con asistente; Android: el APK).
 #
 # También se puede ejecutar a mano desde la pestaña Actions (workflow_dispatch).
 name: Compilar DoryCast
@@ -74,6 +75,29 @@ jobs:
         with:
           name: DoryCast-instalador
           path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      # Instalador con asistente (ventana propia), el mismo que se arma al publicar una versión: lleva adentro el instalador NSIS de arriba.
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: installer-app/src-tauri
+
+      - name: Compilar el instalador con asistente
+        shell: bash
+        run: |
+          SETUP=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          echo "Instalador de adentro: $SETUP"
+          mkdir -p installer-app/src-tauri/payload
+          cp "$SETUP" installer-app/src-tauri/payload/setup.exe
+          cd installer-app/src-tauri
+          cargo build --release --features custom-protocol
+          cp target/release/dorycast-setup.exe ../../DoryCast_Instalador.exe
+
+      - name: Guardar el instalador con asistente
+        uses: actions/upload-artifact@v4
+        with:
+          name: DoryCast-instalador-con-asistente
+          path: DoryCast_Instalador.exe
           if-no-files-found: error
 
   android:
