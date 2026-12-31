@@ -44,4 +44,10 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Segmentado por puntos en la inferior (30/12)**: sin segmentado manual de referencia (solo se comparó a ojo); la superior mejoró de IoU 0,40 a ~0,65 contra su manual.
 - [ ] **Volumen 3D en la GPU (30/12)**: probado solo con GPU por software (SwiftShader) y un DICOM; sin probar en GPU real ni en Android (podría ir lento: hay «Calidad: Rápida»). No se mezcla por profundidad con los modelos (se dibuja encima). Textura de 8 bits (los HU se llevan a 0–255 entre −300 y 2700).
 - [ ] **Menú de la burbuja**: Andrés prefiere dejarlo solo con íconos (rechazó las 5 ideas de rediseño del 31/12).
-- [ ] **Simplificar herramientas (31/12)**: falta decidir si se unen Medir, Bolton, Espacio, Oclusión y Arcada en una sola herramienta «Medidas» con pestañas; revisar Seguimiento vs Línea de tiempo, y las raíces del CBCT vs Andrews.
+- [x] **Simplificar herramientas (31/12)**: hecho. Medir, Bolton, Espacio, Oclusión y Arcada son pestañas de «Medidas»; Seguimiento/Línea de tiempo y raíces CBCT/Andrews revisados (no eran redundantes).
+- [ ] «Medidas»: probado en el navegador (escritorio y Android emulado), no en un celular real; los atajos numéricos 1…0 cambiaron de orden.
+- [ ] **Raíces desde el CBCT (31/12)**: hecho el seguimiento curvo (probado solo con fantomas). Falta validarlo con un CBCT real: comparar la línea verde con los cortes en 3–4 dientes; en apiñamiento y molares (varias raíces) puede confundirse con la raíz vecina o quedar en la recta.
+- [ ] **Oclusión desde el CBCT sin bucales (31/12)**: hecha como experimental. En Hilda difirió 1–2,5 mm y 2–7° de la oclusión con bucales (umbral 1400 falló). Para mejorarla hacen falta más casos con CBCT cerrado y bucales; probar un umbral/detalle propio para dientes y limitar el ajuste a coronas.
+- [ ] **Instalador con asistente en la compilación común (31/12)**: agregado a `build.yml`; falta subir ese archivo a mano y ver la primera corrida (no se pudo probar aquí).
+- [ ] Secciones plegables: sin prueba automática de interfaz; probadas en el navegador, no en celular real.
+

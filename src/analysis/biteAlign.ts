@@ -21,16 +21,16 @@ export interface BiteFit {
 }
 
 /** Registra superior e inferior contra un bucal. El superior queda como referencia fija. */
-export function fitBite(upper: V3[], lower: V3[], bite: MeshBVH): BiteFit {
+export function fitBite(upper: V3[], lower: V3[], bite: MeshBVH, init: Matrix4 = new Matrix4(), initLower: Matrix4 = init): BiteFit {
   // De grueso a fino (3 → 0,5 mm) y quedándose con el 70 % mejor: con el bucal real (Launca) fue lo único estable;
   // con un solo paso a 1,5 mm y 90 % las dos arcadas se enganchaban en caras equivocadas (errores de 1–4 mm).
-  const fine = (pts: V3[]) => {
-    let r = icp(pts, bite, new Matrix4(), { maxDist: 3, trim: 0.7, iterations: 60 });
+  const fine = (pts: V3[], start: Matrix4) => {
+    let r = icp(pts, bite, start, { maxDist: 3, trim: 0.7, iterations: 60 });
     for (const maxDist of [2, 1, 0.5]) r = icp(pts, bite, r.matrix, { maxDist, trim: 0.7, iterations: 60 });
     return r;
   };
-  const tu = fine(upper);
-  const tl = fine(lower);
+  const tu = fine(upper, init);
+  const tl = fine(lower, initLower);
   // Lleva el inferior al marco del bucal y de ahí, con la inversa del superior, al marco del superior.
   const pose = new Matrix4().copy(tu.matrix).invert().multiply(tl.matrix);
   return { lower: pose, rmsUpper: tu.rms, rmsLower: tl.rms, usedUpper: tu.used, usedLower: tl.used };
@@ -87,4 +87,29 @@ export function biteOcclusion(upper: V3[], lower: V3[], bites: { name: string; b
     if (out.disagreement.mm > 0.5 || out.disagreement.deg > 1.5) warnings.push(`Los dos lados difieren ${out.disagreement.mm.toFixed(2)} mm / ${out.disagreement.deg.toFixed(1)}°: revisá el resultado.`);
   }
   return out;
+}
+
+
+export interface SurfaceOcclusion {
+  pose: Matrix4;
+  fit: BiteFit;
+  warnings: string[];
+}
+
+/**
+ * Oclusión a partir de la superficie del CBCT (sin escaneos bucales): cada arcada se ajusta por separado a la superficie de los
+ * dientes que muestra la tomografía (que tiene que estar tomada con la boca cerrada en oclusión) y la posición del inferior respecto
+ * del superior sale de combinar las dos. `modelToCbct` es el registro actual de los modelos con el CBCT y `lowerPose` la posición actual del inferior (puntos de partida del ajuste).
+ * Es menos preciso que con bucales: el vóxel del CBCT es de 0,2–0,4 mm y el metal deja artefactos.
+ */
+export function occlusionFromSurface(upper: V3[], lower: V3[], surface: MeshBVH, modelToCbct: Matrix4, lowerPose: Matrix4 = new Matrix4()): SurfaceOcclusion {
+  // El inferior parte de donde está hoy (su pose actual) y el ajuste lo lleva a la superficie del CBCT.
+  const fit = fitBite(upper, lower, surface, modelToCbct, new Matrix4().copy(modelToCbct).multiply(lowerPose));
+  const warnings: string[] = [];
+  const worst = Math.max(fit.rmsUpper, fit.rmsLower);
+  if (fit.usedUpper < 0.05 || fit.usedLower < 0.05 || worst > 0.7) {
+    throw new Error(`las arcadas no encajan con la superficie del CBCT (error ${worst.toFixed(2)} mm, ${Math.round(Math.min(fit.usedUpper, fit.usedLower) * 100)} % de puntos en común). Revisá el registro de los modelos con el CBCT y que la superficie muestre los dientes`);
+  }
+  if (worst > 0.4) warnings.push(`El ajuste con el CBCT tiene error de ${worst.toFixed(2)} mm: tomalo como aproximado.`);
+  return { pose: fit.lower, fit, warnings };
 }

@@ -18,7 +18,7 @@ import { Plane, V3, Volume, WINDOWS, applyM, buildVolume, mprImage, obliqueImage
 import { ScrewGuideSection } from "./screwGuidePanel";
 import type { ScrewGuideReport, ScrewGuideState } from "./screwGuidePanel";
 import type { IdbArch } from "../idb/placement";
-import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots } from "../cbct/roots";
+import { RootInput, RootProximity, ToothRoot, estimateRoots, nearestRoot, refineRoots, rootSegments } from "../cbct/roots";
 import { toBinaryStl } from "../export/stl";
 import { guideHtml, bindGuide } from "./guide";
 import { SpecialCutsSection } from "./specialCuts";
@@ -674,12 +674,15 @@ export class CbctController {
     this.rootAnchor.visible = this.rootShow;
     if (!this.rootShow) return;
     for (const r of this.currentRoots()) {
-      const a = new Vector3(...r.start), b = new Vector3(...r.end);
-      const len = a.distanceTo(b);
-      const m = new Mesh(new CapsuleGeometry(r.radius, Math.max(0.1, len), 4, 12), new MeshBasicMaterial({ color: r.refined ? "#2fbf71" : "#d9a441", transparent: true, opacity: 0.45, depthWrite: false }));
-      m.position.copy(a.clone().add(b).multiplyScalar(0.5));
-      m.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), b.clone().sub(a).normalize()));
-      this.rootAnchor.add(m);
+      const mat = new MeshBasicMaterial({ color: r.refined ? "#2fbf71" : "#d9a441", transparent: true, opacity: 0.45, depthWrite: false });
+      for (const [p, q] of rootSegments(r)) {
+        const a = new Vector3(...p), b = new Vector3(...q);
+        const len = a.distanceTo(b);
+        const m = new Mesh(new CapsuleGeometry(r.radius, Math.max(0.1, len), 4, 12), mat);
+        m.position.copy(a.clone().add(b).multiplyScalar(0.5));
+        m.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+        this.rootAnchor.add(m);
+      }
     }
   }
 
@@ -687,6 +690,15 @@ export class CbctController {
     const roots = this.currentRoots();
     if (!roots.length) return null;
     return nearestRoot(this.toModel(s.entry), this.toModel(screwTip(s)), s.diameter / 2, roots);
+  }
+
+  /** ¿Hay superficie generada del CBCT? (la usa la oclusión sin bucales) */
+  hasSurface(): boolean { return !!this.iso && !!(this.iso.geometry as unknown as { boundsTree?: unknown }).boundsTree; }
+
+  /** Superficie del CBCT (en coordenadas del paciente) y registro actual modelo → paciente, para ajustar las arcadas a ella. */
+  surfaceForFit(): { bvh: MeshBVH; modelToCbct: Matrix4 } | null {
+    if (!this.iso || !this.hasSurface()) return null;
+    return { bvh: (this.iso.geometry as unknown as { boundsTree: MeshBVH }).boundsTree, modelToCbct: this.regMatrix().clone().invert() };
   }
 
   /** Posición de un punto de CBCT en el modelo (para exportar). */

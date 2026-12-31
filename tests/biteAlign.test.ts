@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BufferAttribute, BufferGeometry, Matrix4 } from "three";
 import { MeshBVH } from "three-mesh-bvh";
-import { averagePoses, biteOcclusion, poseDelta } from "../src/analysis/biteAlign";
+import { averagePoses, biteOcclusion, occlusionFromSurface, poseDelta } from "../src/analysis/biteAlign";
 import { samplePoints } from "../src/analysis/followup";
 import { makeArch } from "./helpers/syntheticArch";
 
@@ -52,5 +52,23 @@ describe("oclusión desde bucales", () => {
     expect(m.elements[13]).toBeCloseTo(0.5);
     const lejos = bvhOf([{ positions: new Float32Array(up.positions.map((v, i) => (i % 3 === 0 ? v + 500 : v))), index: up.index }]);
     expect(() => biteOcclusion(samplePoints(up.positions, null, 2000), samplePoints(lowerPos, null, 2000), [{ name: "x", bvh: lejos }])).toThrow(/Ningún escaneo bucal/);
+  });
+
+  it("oclusión desde la superficie del CBCT: parte del registro, recupera el desplazamiento y rechaza una superficie lejana", () => {
+    const D = new Matrix4().makeRotationZ((1.5 * Math.PI) / 180).setPosition(0.7, -0.5, 0.4);
+    const moved = new Float32Array(lowerPos.length);
+    for (let i = 0; i < lowerPos.length; i += 3) {
+      const v = [lowerPos[i], lowerPos[i + 1], lowerPos[i + 2]];
+      const e = D.elements;
+      for (let k = 0; k < 3; k++) moved[i + k] = e[k] * v[0] + e[4 + k] * v[1] + e[8 + k] * v[2] + e[12 + k];
+    }
+    // «CBCT» = las dos arcadas en oclusión, ya desplazadas 30 mm en x respecto de los modelos (el registro actual lo compensa)
+    const reg = new Matrix4().makeTranslation(30, 0, 0);
+    const shift = (pos: Float32Array): Float32Array => pos.map((v, i) => (i % 3 === 0 ? v + 30 : v));
+    const surface = bvhOf([{ positions: shift(up.positions), index: up.index }, { positions: shift(lowerPos), index: lo.index }]);
+    const r = occlusionFromSurface(samplePoints(up.positions, null, 4000), samplePoints(moved, null, 4000), surface, reg);
+    expect(poseDelta(r.pose, new Matrix4().copy(D).invert()).mm).toBeLessThan(0.5);
+    // con una superficie a 500 mm no hay zona en común y lo avisa en vez de inventar
+    expect(() => occlusionFromSurface(samplePoints(up.positions, null, 2000), samplePoints(moved, null, 2000), surface, new Matrix4().makeTranslation(500, 0, 0))).toThrow(/no encajan/);
   });
 });

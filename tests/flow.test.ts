@@ -1,7 +1,7 @@
 // Flujo guiado: estado de los ocho pasos.
 import { describe, expect, it } from "vitest";
 import { FLOW_DEFS, flowProgress, flowSteps, nextStep } from "../src/ui/flow";
-import { TOOLS } from "../src/ui/tools";
+import { MEASURE_TABS, TOOLS } from "../src/ui/tools";
 import { GUIDES } from "../src/ui/guide";
 
 const none = { models: false, segmented: false, analyzed: false, setupMoves: false };
@@ -14,9 +14,10 @@ describe("flujo guiado", () => {
     const ids = TOOLS.map((t) => t.id);
     for (const d of FLOW_DEFS) expect(ids).toContain(d.tool);
   });
-  it("«Flujo guiado» es la primera herramienta y «Andrews» sigue a «Arcada»; todas tienen guía", () => {
+  it("«Flujo guiado» es la primera herramienta y «Andrews» sigue a «Medidas»; todas tienen guía (y cada pestaña de Medidas también)", () => {
     expect(TOOLS[0].id).toBe("flujo");
-    const i = TOOLS.findIndex((t) => t.id === "arcada");
+    for (const t of MEASURE_TABS) expect(GUIDES[t.id]).toBeDefined();
+    const i = TOOLS.findIndex((t) => t.id === "medidas");
     expect(TOOLS[i + 1].id).toBe("andrews");
     for (const t of TOOLS) expect(GUIDES[t.id]).toBeDefined();
   });

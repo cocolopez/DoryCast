@@ -56,6 +56,47 @@ describe("raíces estimadas", () => {
     expect(n).toBeLessThan(17.5);
     expect(ref.contrast!).toBeGreaterThan(500);
   });
+  it("sigue una raíz curva (dilaceración) y termina cerca del ápice real, mejor que la recta", () => {
+    // raíz de 15 mm: 7 mm derecha hacia abajo y 8 mm doblada 22° hacia +x; hay una raíz vecina recta a 7 mm
+    const R = 2.2, t = (22 * Math.PI) / 180;
+    const knee: [number, number] = [0, -7];
+    const tip: [number, number] = [knee[0] + 8 * Math.sin(t), knee[1] - 8 * Math.cos(t)];
+    const distSeg = (px: number, pz: number, a: [number, number], b: [number, number]): number => {
+      const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz;
+      const u = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2));
+      return Math.hypot(px - (a[0] + u * dx), pz - (a[1] + u * dz));
+    };
+    const fn = (x: number, y: number, z: number): number => {
+      const d1 = Math.min(distSeg(x, z, [0, 0], knee), distSeg(x, z, knee, tip));
+      const inRoot = Math.hypot(y, d1) < R;
+      const neighbor = Math.hypot(y, distSeg(x, z, [-7, 0], [-7, -13])) < R;
+      return inRoot || neighbor ? 1600 : 500;
+    };
+    const vol = buildVolume(phantomSlices({ n: 110, spacing: 0.4, fn }));
+    const est = estimateRoots([{ fdi: 11, pivot: [0, 0, 3.5], apical: [0, 0, -1], width: 7.9 }]);
+    const sample = (p: [number, number, number]): number => sampleHU(vol, p);
+    const curved = refineRoots(est, sample)[0];
+    const straight = refineRoots(est, sample, { curved: false })[0];
+    expect(curved.path && curved.path.length > 5).toBe(true);
+    const errCurved = Math.hypot(curved.end[0] - tip[0], curved.end[2] - tip[1]);
+    const errStraight = Math.hypot(straight.end[0] - tip[0], straight.end[2] - tip[1]);
+    expect(errCurved).toBeLessThan(2.5);
+    expect(errCurved).toBeLessThan(errStraight);
+    // no salta a la raíz vecina: todo el recorrido queda del lado de +x respecto de la vecina
+    for (const q of curved.path!) expect(q[0]).toBeGreaterThan(-3.5);
+    // la proximidad usa la curva: un punto junto al tramo doblado está cerca; junto al ápice recto estimado, no
+    const near = nearestRoot([tip[0] + 3, 0, tip[1]], [tip[0] + 3, 0, tip[1] - 1], 0.5, [curved])!;
+    expect(near.mm).toBeLessThan(2);
+  });
+  it("una raíz recta no se curva sin necesidad", () => {
+    const R = 2.4;
+    const fn = (x: number, y: number, z: number): number => (z < 0 && z > -14 && Math.hypot(x, y) < R ? 1600 : 500);
+    const vol = buildVolume(phantomSlices({ n: 100, spacing: 0.4, fn }));
+    const est = estimateRoots([{ fdi: 11, pivot: [0, 0, 3.5], apical: [0, 0, -1], width: 7.9 }]);
+    const r = refineRoots(est, (p) => sampleHU(vol, p))[0];
+    expect(r.refined).toBe(true);
+    expect(r.path).toBeUndefined();
+  });
   it("sin contraste (volumen uniforme o ruido) deja la estimación típica", () => {
     const flat = buildVolume(phantomSlices({ n: 60, spacing: 0.5, fn: () => 600 }));
     const est = estimateRoots([{ fdi: 11, pivot: [0, 0, 3.5], apical: [0, 0, -1], width: 8 }]);

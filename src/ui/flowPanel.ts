@@ -3,12 +3,12 @@
 import { FLOW_DEFS, flowProgress, flowSteps, nextStep } from "./flow";
 import type { FlowContext, FlowId } from "./flow";
 import { bindGuide, guideHtml } from "./guide";
-import type { Tool } from "./tools";
+import type { MeasureTab, Tool } from "./tools";
 
 export interface FlowDeps {
   host: HTMLElement;
   context(): FlowContext;
-  go(tool: Tool): void;
+  go(tool: Tool, tab?: MeasureTab): void;
   rerender(): void;
 }
 
@@ -43,7 +43,7 @@ export class FlowController {
           <div class="fl-n">${s.done ? "✓" : i + 1}</div>
           <div class="grow"><div class="name"><b>${s.label}</b></div><div class="sub">${s.help}</div>
             ${s.auto === true ? `<div class="sub">Detectado automáticamente.</div>` : `<label class="chk"><input type="checkbox" data-fdone="${s.id}" ${s.manual ? "checked" : ""}/> Hecho</label>`}</div>
-          <button class="btn small" data-fgo="${s.tool}">Ir</button>
+          <button class="btn small" data-fgo="${s.tool}" data-ftab="${s.tab ?? ""}">Ir</button>
         </div>`,
       )
       .join("");
@@ -53,8 +53,8 @@ export class FlowController {
       <div class="fl-list">${rows}</div>
       <p class="note">Es una guía: podés usar las herramientas en cualquier orden. DoryCast no tiene respaldo médico.</p>`;
     bindGuide(h, "flujo", this.d.rerender);
-    h.querySelector("#fl-next")?.addEventListener("click", () => nx && this.d.go(nx.tool));
-    h.querySelectorAll<HTMLButtonElement>("[data-fgo]").forEach((b) => b.addEventListener("click", () => this.d.go(b.dataset.fgo as Tool)));
+    h.querySelector("#fl-next")?.addEventListener("click", () => nx && this.d.go(nx.tool, nx.tab));
+    h.querySelectorAll<HTMLButtonElement>("[data-fgo]").forEach((b) => b.addEventListener("click", () => this.d.go(b.dataset.fgo as Tool, (b.dataset.ftab || undefined) as MeasureTab | undefined)));
     h.querySelectorAll<HTMLInputElement>("[data-fdone]").forEach((c) =>
       c.addEventListener("change", () => {
         this.manual[c.dataset.fdone as FlowId] = c.checked;

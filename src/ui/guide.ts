@@ -5,14 +5,17 @@
 import { isAndroid } from "./chrome";
 import { loadPref, savePref } from "./prefs";
 import { toolLabel } from "./tools";
-import type { Tool } from "./tools";
+import type { MeasureTab, Tool } from "./tools";
+
+/** Las guías existen por herramienta y por pestaña de «Medidas». */
+export type GuideKey = Tool | MeasureTab;
 
 export interface GuideInfo {
   steps: string[];
   tip?: string;
 }
 
-export const GUIDES: Record<Tool, GuideInfo> = {
+export const GUIDES: Record<GuideKey, GuideInfo> = {
   modelos: {
     steps: [
       "Tocá <b>Abrir</b> en la arcada superior y elegí el archivo .STL o .PLY del escaneo. También podés arrastrar el archivo y soltarlo sobre el visor.",
@@ -33,6 +36,12 @@ export const GUIDES: Record<Tool, GuideInfo> = {
       "Si algún diente quedó mal, corregilo en <b>Retocar a mano</b>: elegí el diente y pintá encima de la zona que le corresponde.",
     ],
     tip: "La arcada tiene que estar bien orientada (la superior arriba en la vista frontal), si no la segmentación falla.",
+  },
+  medidas: {
+    steps: [
+      "Elegí la pestaña: <b>Distancia</b> (entre dos puntos), <b>Bolton</b>, <b>Espacio</b> (apiñamiento), <b>Oclusión</b> o <b>Arcada</b> (forma y curva de Spee).",
+      "Cada pestaña tiene su propia guía «Cómo se hace» abajo del título.",
+    ],
   },
   medir: {
     steps: [
@@ -151,13 +160,13 @@ export const GUIDES: Record<Tool, GuideInfo> = {
 };
 
 /** Herramientas cuya guía el usuario ocultó. */
-let hidden = new Set<Tool>(loadPref<Tool[]>("guiasOcultas", []));
+let hidden = new Set<GuideKey>(loadPref<GuideKey[]>("guiasOcultas", []));
 
 const persist = (): void => savePref("guiasOcultas", [...hidden]);
 
-export const guideVisible = (tool: Tool): boolean => !hidden.has(tool);
+export const guideVisible = (tool: GuideKey): boolean => !hidden.has(tool);
 
-export function setGuideHidden(tool: Tool, isHidden: boolean): void {
+export function setGuideHidden(tool: GuideKey, isHidden: boolean): void {
   if (isHidden) hidden.add(tool);
   else hidden.delete(tool);
   persist();
@@ -165,11 +174,11 @@ export function setGuideHidden(tool: Tool, isHidden: boolean): void {
 
 /** Muestra u oculta las guías de todas las herramientas a la vez. */
 export function setAllGuides(visible: boolean): void {
-  hidden = visible ? new Set() : new Set(Object.keys(GUIDES) as Tool[]);
+  hidden = visible ? new Set() : new Set(Object.keys(GUIDES) as GuideKey[]);
   persist();
 }
 
-export const allGuidesHidden = (): boolean => Object.keys(GUIDES).every((t) => hidden.has(t as Tool));
+export const allGuidesHidden = (): boolean => Object.keys(GUIDES).every((t) => hidden.has(t as GuideKey));
 
 /** Bloque HTML de la guía (o el enlace «Ver guía» si está oculta). */
 /** Textos pensados para mouse y teclado, dichos para el dedo (solo en Android). */
@@ -182,7 +191,7 @@ const TOUCH_TEXT: [string, string][] = [
 ];
 export const forDevice = (html: string): string => (isAndroid() ? TOUCH_TEXT.reduce((t, [a, b]) => t.split(a).join(b), html) : html);
 
-export function guideHtml(tool: Tool): string {
+export function guideHtml(tool: GuideKey): string {
   const g = GUIDES[tool];
   if (!guideVisible(tool)) {
     return `<button class="guide-show" data-guide-show="${tool}" title="Mostrar la guía de ${toolLabel(tool)}">? Ver guía</button>`;
@@ -196,10 +205,10 @@ export function guideHtml(tool: Tool): string {
 }
 
 /** Texto extra que solo aparece mientras la guía de la herramienta está visible. */
-export const guideOnly = (tool: Tool, html: string): string => (guideVisible(tool) ? html : "");
+export const guideOnly = (tool: GuideKey, html: string): string => (guideVisible(tool) ? html : "");
 
 /** Conecta los botones de ocultar/mostrar de un panel ya dibujado. */
-export function bindGuide(root: ParentNode, tool: Tool, rerender: () => void): void {
+export function bindGuide(root: ParentNode, tool: GuideKey, rerender: () => void): void {
   root.querySelector(`[data-guide-hide="${tool}"]`)?.addEventListener("click", () => {
     setGuideHidden(tool, true);
     rerender();

@@ -311,7 +311,7 @@ export class AndrewsController {
       <h3>1. Plano oclusal</h3>
       ${chk("an-occ-show", "Mostrar el plano oclusal (celeste)", this.showOcc)}${occ}
       <h3>2. Ejes y raíces</h3>
-      ${chk("an-axes-show", "Mostrar los ejes", this.showAxes)}${chk("an-roots-show", "Mostrar raíces estimadas (gris)", this.showRoots)}
+      ${chk("an-axes-show", "Mostrar los ejes", this.showAxes)}${chk("an-roots-show", "Mostrar raíces estimadas (gris; con el CBCT se afinan en la herramienta CBCT)", this.showRoots)}
       <div class="row"><select id="an-tooth" class="grow"><option value="">Elegí un diente para corregir su eje…</option>${opts}</select></div>
       <div id="an-sliders">${this.slidersHtml(r)}</div>
       <h3>3. Plano de Andrews</h3>

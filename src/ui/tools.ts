@@ -1,6 +1,9 @@
 // Herramientas de DoryCast y los íconos de la interfaz (trazo simple, minimalista).
 
-export type Tool = "flujo" | "modelos" | "segmentar" | "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "andrews" | "setup" | "articulador" | "cementado" | "seguimiento" | "cbct";
+export type Tool = "flujo" | "modelos" | "segmentar" | "medidas" | "andrews" | "setup" | "articulador" | "cementado" | "seguimiento" | "cbct";
+
+/** Pestañas de la herramienta «Medidas» (antes eran cinco herramientas sueltas). */
+export type MeasureTab = "medir" | "bolton" | "espacio" | "oclusion" | "arcada";
 
 export const ICONS: Record<string, string> = {
   flujo: "M5 6h4v4H5z M15 14h4v4h-4z M9 8h3a3 3 0 0 1 3 3v3",
@@ -38,11 +41,7 @@ export const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "flujo", label: "Flujo guiado", icon: "flujo" },
   { id: "modelos", label: "Modelos", icon: "modelos" },
   { id: "segmentar", label: "Segmentar", icon: "segmentar" },
-  { id: "medir", label: "Medir", icon: "medir" },
-  { id: "bolton", label: "Bolton", icon: "bolton" },
-  { id: "espacio", label: "Espacio", icon: "espacio" },
-  { id: "oclusion", label: "Oclusión", icon: "oclusion" },
-  { id: "arcada", label: "Arcada", icon: "arcada" },
+  { id: "medidas", label: "Medidas", icon: "medir" },
   { id: "andrews", label: "Andrews", icon: "andrews" },
   { id: "setup", label: "Setup", icon: "setup" },
   { id: "articulador", label: "Articulador", icon: "articulador" },
@@ -51,10 +50,18 @@ export const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: "cbct", label: "CBCT", icon: "cbct" },
 ];
 
+export const MEASURE_TABS: { id: MeasureTab; label: string; icon: string }[] = [
+  { id: "medir", label: "Distancia", icon: "medir" },
+  { id: "bolton", label: "Bolton", icon: "bolton" },
+  { id: "espacio", label: "Espacio", icon: "espacio" },
+  { id: "oclusion", label: "Oclusión", icon: "oclusion" },
+  { id: "arcada", label: "Arcada", icon: "arcada" },
+];
+
 /** Herramientas anunciadas que todavía no existen (hoy no queda ninguna). */
 export const SOON: { label: string; icon: string }[] = [];
 
-export const toolLabel = (t: Tool): string => TOOLS.find((x) => x.id === t)!.label;
+export const toolLabel = (t: Tool | MeasureTab): string => (TOOLS.find((x) => x.id === t) ?? MEASURE_TABS.find((x) => x.id === t))!.label;
 
 // ---------- nombres de dientes (FDI) para las indicaciones ----------
 

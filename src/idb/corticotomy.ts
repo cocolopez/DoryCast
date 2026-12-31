@@ -11,7 +11,7 @@ import { windingIsInward } from "../analysis/splitTeeth";
 import { add, dot, normalize, scale, sub } from "../analysis/vec";
 import type { Vec3 } from "../analysis/vec";
 import { prepareArch } from "../analysis/andrews";
-import { segmentDistance } from "../cbct/roots";
+import { distanceToRoot } from "../cbct/roots";
 import type { ToothRoot } from "../cbct/roots";
 import type { IdbArch } from "./placement";
 import { dilateAxis, meshFromField, signed } from "./tray";
@@ -78,7 +78,7 @@ export function planeToRootsDistance(top: Vec3, b: Vec3, v: Vec3, depth: number,
   const nD = Math.max(1, Math.round(depth / 0.5)), nL = Math.max(1, Math.round(len / 0.5));
   for (let i = 0; i <= nD; i++) for (let j = 0; j <= nL; j++) {
     const p = add(add(top, scale(b, -(depth * i) / nD)), scale(v, -(len * j) / nL));
-    for (const r of roots) best = Math.min(best, segmentDistance(p, p, r.start, r.end) - r.radius);
+    for (const r of roots) best = Math.min(best, distanceToRoot(p, p, r) - r.radius);
   }
   return best;
 }

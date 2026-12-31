@@ -8,6 +8,10 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Oclusión sin escaneos bucales: «Calcular oclusión desde el CBCT» (experimental, aproximada: ver el aviso en pantalla).
+- Raíces desde el CBCT: «Afinar con el CBCT» ahora sigue la raíz con su curvatura (no solo una recta) y la usa para medir la cercanía a tornillos y cortes. Experimental.
+- Todas las ventanas de herramientas tienen secciones que se pliegan: queda abierta la primera que se puede usar y el resto cerradas (se recuerda lo que abrís).
+- Herramienta «Medidas»: Distancia, Bolton, Espacio, Oclusión y Arcada juntas, con pestañas (la rueda de herramientas pasa de 14 a 10 botones).
 - Menú «Caso» en la barra superior (nuevo, abrir, guardar y abrir modelos) en lugar de cinco botones sueltos.
 - Los paneles Modelos, Segmentar y CBCT tienen secciones plegables para que se vean menos opciones a la vez; en CBCT, «Ver en 3D» junta el volumen y la superficie.
 - Botón «Nuevo caso»: descarta todo y empieza de cero sin cerrar el programa.

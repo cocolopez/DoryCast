@@ -659,3 +659,13 @@ details.fold > summary { cursor: pointer; font-weight: 600; font-size: 13px; let
 details.fold > summary::-webkit-details-marker { display: none; }
 details.fold > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
 details.fold[open] > summary::before { transform: rotate(90deg); }
+
+/* Herramienta «Medidas»: pestañas con ícono + nombre */
+.mtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+.mtab { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.mtab svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mtab:hover { color: var(--ink); }
+.mtab.sel { background: var(--blue); border-color: var(--blue); color: #fff; }
+.mtab-host { display: none; }
+.mtab-host.active { display: block; }
+.mtab-host > h2:first-child { display: none; }

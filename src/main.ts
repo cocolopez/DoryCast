@@ -12,7 +12,7 @@ import { IdbController } from "./ui/idbPanel";
 import "./style.css";
 import { Color, Matrix4 } from "three";
 import { MeshBVH } from "three-mesh-bvh";
-import { biteOcclusion } from "./analysis/biteAlign";
+import { biteOcclusion, occlusionFromSurface } from "./analysis/biteAlign";
 import { samplePoints } from "./analysis/followup";
 import { Viewer } from "./viewer";
 import type { ViewName } from "./viewer";
@@ -75,7 +75,9 @@ import { MAX_PAIRS, MIN_PAIRS, PhotoFit, pointName } from "./ui/photoFit";
 import { AndrewsController } from "./ui/andrewsPanel";
 import { FlowController } from "./ui/flowPanel";
 import type { AndrewsInput } from "./ui/andrewsPanel";
-import { SOON, TOOLS, svg, toothName } from "./ui/tools";
+import { autoFold } from "./ui/autoFolds";
+import { MEASURE_TABS, SOON, TOOLS, svg, toothName } from "./ui/tools";
+import type { MeasureTab } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
 import { SetupController } from "./ui/setupPanel";
@@ -110,6 +112,8 @@ interface SegState {
 
 const state = {
   tool: "modelos" as Tool,
+  /** Pestaña abierta en «Medidas». */
+  measureTab: "medir" as MeasureTab,
   /** Qué arcadas se ven (vale para todas las herramientas). */
   show: "both" as ShowMode,
   seg: {} as Partial<Record<Arch, SegState>>,
@@ -242,6 +246,22 @@ for (const t of TOOLS) {
   h.dataset.host = t.id;
   panelBody.appendChild(h);
   hosts[t.id] = h;
+  if (t.id !== "medidas") autoFold(h, t.id);
+}
+/** Dentro de «Medidas» cada pestaña tiene su propio contenedor. */
+const tabHosts = {} as Record<MeasureTab, HTMLElement>;
+{
+  const bar = document.createElement("div");
+  bar.className = "mtabs";
+  bar.id = "mtabs";
+  hosts.medidas.appendChild(bar);
+  for (const t of MEASURE_TABS) {
+    const h = document.createElement("div");
+    h.className = "mtab-host";
+    hosts.medidas.appendChild(h);
+    tabHosts[t.id] = h;
+    autoFold(h, "medidas-" + t.id);
+  }
 }
 
 /** Barra «Volver al flujo guiado»: solo existe mientras se está en una herramienta a la que se llegó con «Ir» del flujo guiado. */
@@ -1048,6 +1068,34 @@ function computeOcclusion(): void {
   renderPanel();
 }
 
+/** Oclusión sin bucales: ajusta cada arcada a la superficie de los dientes del CBCT (tomado con la boca cerrada). Experimental. */
+function computeOcclusionFromCbct(): void {
+  const gu = viewer.getGeometry("upper"), gl = viewer.getGeometry("lower");
+  const surf = cbct.surfaceForFit();
+  if (!gu || !gl || !surf) {
+    status("Hacen falta las dos arcadas, el CBCT registrado con los modelos y su superficie 3D generada.");
+    return;
+  }
+  try {
+    status("Calculando la oclusión con el CBCT…");
+    const r = occlusionFromSurface(
+      samplePoints(gu.getAttribute("position").array as ArrayLike<number>, null, 15000),
+      samplePoints(gl.getAttribute("position").array as ArrayLike<number>, null, 15000),
+      surf.bvh,
+      surf.modelToCbct,
+      occlusion?.pose ?? new Matrix4(),
+    );
+    const rms = Math.max(r.fit.rmsUpper, r.fit.rmsLower);
+    occlusion = { pose: r.pose, info: `desde el CBCT (aproximada) · error ${rms.toFixed(2).replace(".", ",")} mm` };
+    viewer.setArchPose("lower", r.pose);
+    articulator.reset();
+    status(`Oclusión ajustada ${occlusion.info}. ${r.warnings.join(" ")}`);
+  } catch (err) {
+    status(`No se pudo calcular la oclusión con el CBCT: ${(err as Error).message}`);
+  }
+  renderPanel();
+}
+
 // ---------- carga de modelos ----------
 
 async function openFile(file: File, forced?: Arch): Promise<void> {
@@ -1412,7 +1460,10 @@ const andrews = new AndrewsController({
 
 const flow = new FlowController({
   host: hosts.flujo,
-  go: (t) => selectTool(t, true),
+  go: (t, tab) => {
+    if (tab) state.measureTab = tab;
+    selectTool(t, true);
+  },
   rerender: renderPanel,
   context: () => {
     const loaded = (["upper", "lower"] as Arch[]).filter((a) => viewer.has(a));
@@ -1446,20 +1497,8 @@ function renderPanel(): void {
     case "segmentar":
       panelSegmentar();
       break;
-    case "medir":
-      panelMedir();
-      break;
-    case "bolton":
-      panelBolton();
-      break;
-    case "espacio":
-      panelEspacio();
-      break;
-    case "oclusion":
-      panelOclusion();
-      break;
-    case "arcada":
-      panelArcada();
+    case "medidas":
+      panelMedidas();
       break;
     case "setup":
       setup?.render();
@@ -1544,6 +1583,8 @@ function panelModelos(): void {
     ${(["right", "left"] as BiteSide[]).map((k) => `<div class="row"><div class="grow"><div class="name"><b>Bucal ${k === "right" ? "derecho" : "izquierdo"}</b></div><div class="sub">${bites[k] ? esc(bites[k]!.name) : "Sin cargar"}</div></div><button class="btn small" data-bite="${k}">${bites[k] ? "Cambiar" : "Abrir"}</button></div>`).join("")}
     <div class="row"><button class="btn small primary" id="bite-calc" ${viewer.has("upper") && viewer.has("lower") && (bites.right || bites.left) ? "" : "disabled"}>Calcular oclusión</button>
       ${occlusion ? `<button class="btn small" id="bite-clear">Volver a la posición original</button>` : ""}</div>
+    <p class="sub">¿Sin escaneos bucales? Con el CBCT (tomado con la boca cerrada), registrado con los modelos y con su superficie 3D generada, se puede estimar la mordida. <b>Experimental y aproximada:</b> en el único caso medido (Hilda) difirió 1–2,5 mm y 2–7° de la oclusión con bucales; revisala a ojo.</p>
+    <div class="row"><button class="btn small" id="bite-cbct" ${viewer.has("upper") && viewer.has("lower") && cbct.hasSurface() ? "" : "disabled"} title="Necesita el CBCT registrado con los modelos y su superficie 3D">Calcular oclusión desde el CBCT</button></div>
     ${occlusion ? `<p class="sub">Oclusión ajustada: ${esc(occlusion.info)}.</p>` : ""}`, !!(bites.right || bites.left || occlusion))}
     ${foldSec("orient", "Orientación del caso", `<div class="row"><span class="grow sub">Eje vertical del archivo</span>
       <select id="up-axis"><option value="Z" ${o.upAxis === "Z" ? "selected" : ""}>Z</option><option value="Y" ${o.upAxis === "Y" ? "selected" : ""}>Y</option></select></div>
@@ -1590,6 +1631,7 @@ function panelModelos(): void {
   panel.querySelectorAll<HTMLInputElement>("[data-ph]").forEach((r) => r.addEventListener("input", () => photo.set({ [r.dataset.ph as string]: Number(r.value) })));
   panel.querySelectorAll<HTMLButtonElement>("[data-bite]").forEach((b) => b.addEventListener("click", () => pickBite(b.dataset.bite as BiteSide)));
   panel.querySelector("#bite-calc")?.addEventListener("click", computeOcclusion);
+  panel.querySelector("#bite-cbct")?.addEventListener("click", computeOcclusionFromCbct);
   panel.querySelector("#bite-clear")?.addEventListener("click", () => { clearOcclusion(); articulator.reset(); status("El inferior volvió a su posición original."); renderPanel(); });
   panel.querySelector("#case-name")?.addEventListener("change", (e) => { caseName = safeFileBase((e.target as HTMLInputElement).value); caseNameAsked = true; });
   panel.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => b.addEventListener("click", () => askFile(b.dataset.open as Arch)));
@@ -2210,8 +2252,31 @@ function panelSegmentar(): void {
   if (seg) bindBrush(panel, arch);
 }
 
+/** «Medidas»: una sola herramienta con pestañas (Distancia, Bolton, Espacio, Oclusión, Arcada). */
+function panelMedidas(): void {
+  $("#mtabs").innerHTML = MEASURE_TABS.map(
+    (t) => `<button class="mtab ${t.id === state.measureTab ? "sel" : ""}" data-mtab="${t.id}" title="${t.label}">${svg(t.icon)}<span>${t.label}</span></button>`,
+  ).join("");
+  $("#mtabs").querySelectorAll<HTMLButtonElement>("[data-mtab]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.dataset.mtab === state.measureTab) return;
+      cancelPick();
+      state.measureTab = b.dataset.mtab as MeasureTab;
+      renderPanel();
+    }),
+  );
+  for (const t of MEASURE_TABS) tabHosts[t.id].classList.toggle("active", t.id === state.measureTab);
+  switch (state.measureTab) {
+    case "medir": panelMedir(); break;
+    case "bolton": panelBolton(); break;
+    case "espacio": panelEspacio(); break;
+    case "oclusion": panelOclusion(); break;
+    case "arcada": panelArcada(); break;
+  }
+}
+
 function panelMedir(): void {
-  const panel = hosts.medir;
+  const panel = tabHosts.medir;
   panel.innerHTML = `
     <h2>Medir</h2>
     <p class="lead">Distancia entre dos puntos sobre el modelo.</p>
@@ -2266,7 +2331,7 @@ function toothInputs(teeth: readonly number[]): string {
 }
 
 function panelBolton(): void {
-  const panel = hosts.bolton;
+  const panel = tabHosts.bolton;
   panel.innerHTML = `
     <h2>Bolton</h2>
     <p class="lead">Ancho mesiodistal de cada diente (mm). Escribilo, o usá ⌖ y marcá mesial y distal sobre el modelo.</p>
@@ -2302,7 +2367,7 @@ function panelBolton(): void {
 }
 
 function panelEspacio(): void {
-  const panel = hosts.espacio;
+  const panel = tabHosts.espacio;
   const row = (arch: Arch, label: string, teeth: readonly number[]): string => {
     const len = state.arcLength[arch];
     const res = len !== undefined ? spaceAnalysis(len, state.widths, teeth) : null;
@@ -2350,7 +2415,7 @@ function panelEspacio(): void {
 }
 
 function panelOclusion(): void {
-  const panel = hosts.oclusion;
+  const panel = tabHosts.oclusion;
   const r = state.occlusion;
   panel.innerHTML = `
     <h2>Oclusión</h2>
@@ -2402,7 +2467,7 @@ function panelOclusion(): void {
 const FORM_LABEL = { triangular: "Triangular", ovoide: "Ovoide", cuadrada: "Cuadrada" } as const;
 
 function panelArcada(): void {
-  const panel = hosts.arcada;
+  const panel = tabHosts.arcada;
   const a = state.arch;
   panel.innerHTML = `
     <h2>Arcada</h2>
