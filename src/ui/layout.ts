@@ -249,41 +249,6 @@ export class LayoutManager {
     });
   }
 
-  /**
-   * Elige de qué lado de cada botón va su nombre (r, l, t, b) para que no tape a otro botón ni a otro nombre; si ningún lado
-   * entra limpio, el nombre queda oculto (side «n») y se ve al pasar el mouse.
-   */
-  private labelSides(items: { x: number; y: number; angle: number }[]): string[] {
-    const { w, h } = this.stageSize();
-    const c = this.bubbleCenter();
-    const R = 23;
-    const rects: { x0: number; y0: number; x1: number; y1: number }[] = [];
-    const circles = items.map((it) => ({ x: c.x + it.x, y: c.y + it.y }));
-    circles.push({ x: c.x, y: c.y }); // la burbuja
-    const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: number; y0: number; x1: number; y1: number }): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
-    const out: string[] = [];
-    items.forEach((it, i) => {
-      const lw = TOOLS[i].label.length * 6.2 + 16, lh = 17;
-      const cx = circles[i].x, cy = circles[i].y;
-      const pref = Math.cos(it.angle) > 0.35 ? "r" : Math.cos(it.angle) < -0.35 ? "l" : Math.sin(it.angle) < 0 ? "t" : "b";
-      const order = [pref, ...["r", "l", "t", "b"].filter((s) => s !== pref)];
-      for (const s of order) {
-        const r = s === "r" ? { x0: cx + R + 4, y0: cy - lh / 2, x1: cx + R + 4 + lw, y1: cy + lh / 2 }
-          : s === "l" ? { x0: cx - R - 4 - lw, y0: cy - lh / 2, x1: cx - R - 4, y1: cy + lh / 2 }
-          : s === "t" ? { x0: cx - lw / 2, y0: cy - R - 3 - lh, x1: cx + lw / 2, y1: cy - R - 3 }
-          : { x0: cx - lw / 2, y0: cy + R + 3, x1: cx + lw / 2, y1: cy + R + 3 + lh };
-        if (r.x0 < 2 || r.y0 < 2 || r.x1 > w - 2 || r.y1 > h - 2) continue;
-        if (rects.some((o) => hit(r, o))) continue;
-        if (circles.some((p, j) => hit(r, { x0: p.x - R, y0: p.y - R, x1: p.x + R, y1: p.y + R }) && j !== i)) continue;
-        rects.push(r);
-        out.push(s);
-        return;
-      }
-      out.push("n");
-    });
-    return out;
-  }
-
   openRadial(): void {
     if (this.mode !== "burbuja") return;
     this.radialOpen = true;
@@ -296,12 +261,11 @@ export class LayoutManager {
     holder.style.top = `${c.y}px`;
     holder.classList.remove("anchored", "above", "below");
     holder.style.width = holder.style.maxHeight = "";
-    const sides = this.labelSides(items);
     holder.innerHTML = TOOLS.map((t, i) => {
       const it = items[i];
       const ux = Math.cos(it.angle).toFixed(3);
       const uy = Math.sin(it.angle).toFixed(3);
-      const side = sides[i];
+      const side = Number(ux) > 0.35 ? "r" : Number(ux) < -0.35 ? "l" : Number(uy) < 0 ? "t" : "b";
       return `<button class="ritem side-${side} ${t.id === cur && this.winOpen ? "active" : ""}" data-rtool="${t.id}" title="${t.label}"
         style="--tx:${it.x.toFixed(1)}px;--ty:${it.y.toFixed(1)}px;--ux:${ux};--uy:${uy};--i:${i}">
         ${svg(t.icon)}<span class="rlabel">${t.label}</span></button>`;

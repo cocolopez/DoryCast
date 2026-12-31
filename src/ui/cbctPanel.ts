@@ -194,7 +194,7 @@ export class CbctController {
     this.active = true;
     this.guide.setActive(true);
     this.cort.setActive(true);
-    this.anchor.visible = this.show3d;
+    this.updateAnchor();
   }
 
   leave(): void {
@@ -204,7 +204,7 @@ export class CbctController {
     this.mode = "idle";
     this.d.viewer.renderer.domElement.style.cursor = "grab";
     // Fuera de la herramienta se sigue viendo lo ya colocado (tornillos y superficie) mientras esté activada la vista 3D.
-    this.anchor.visible = this.show3d && (this.iso !== null || this.screws.length > 0 || this.gpuOn);
+    this.updateAnchor();
   }
 
   private disposeGpu(): void {
@@ -217,7 +217,7 @@ export class CbctController {
   /** Crea (si hace falta) o actualiza el volumen en la GPU según las opciones del panel. */
   private syncGpu(): void {
     if (!this.vol || !this.gpuOn) {
-      if (this.gpu) this.gpu.mesh.visible = false;
+      this.updateAnchor();
       return;
     }
     let framed = false;
@@ -233,15 +233,25 @@ export class CbctController {
       this.gpu.setPreset(this.gpuPreset, this.gpuShift);
       this.gpu.setOpacity(this.gpuOpacity);
       this.gpu.setQuality(this.gpuQuality);
-      this.gpu.mesh.visible = true;
-      this.show3d = true;
-      this.anchor.visible = true;
       if (framed) this.d.viewer.frameObject(this.gpu.mesh);
     } catch (e) {
       this.gpuOn = false;
       this.disposeGpu();
       this.gpuInfo = `No se pudo mostrar el volumen en la GPU: ${(e as Error).message}`;
     }
+    this.updateAnchor();
+  }
+
+  /**
+   * Qué se ve de lo del CBCT en la escena 3D. Cada cosa tiene su propio interruptor y no depende de las otras:
+   * la superficie (malla) con «Ver superficie», el volumen de alta calidad con «Ver volumen 3D», y los tornillos siempre.
+   * Los marcadores del registro solo se ven mientras está abierta la herramienta.
+   */
+  private updateAnchor(): void {
+    if (this.iso) this.iso.visible = this.show3d;
+    if (this.gpu) this.gpu.mesh.visible = this.gpuOn;
+    const capas = (this.iso !== null && this.show3d) || (this.gpu !== null && this.gpuOn) || this.screws.length > 0;
+    this.anchor.visible = capas || (this.active && this.vol !== null);
   }
 
   /** Quita el volumen y todo lo que depende de él (para «Nuevo caso»). */
@@ -301,7 +311,7 @@ export class CbctController {
     this.special.importState(s.special);
     this.applyReg();
     for (const sc of this.screws) this.addScrewMesh(sc);
-    this.anchor.visible = this.show3d && this.screws.length > 0;
+    this.updateAnchor();
   }
 
   // ---------- carga del volumen ----------
@@ -507,8 +517,8 @@ export class CbctController {
         this.reg.add(this.iso);
         this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles) · ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
         this.msg(this.isoInfo);
-        this.show3d = true;
-        this.anchor.visible = true;
+        this.show3d = true; // al generar una superficie nueva se muestra
+        this.updateAnchor();
         this.d.viewer.frameObject(this.iso);
       }
     } catch (e) {
@@ -850,30 +860,33 @@ export class CbctController {
     const sel = this.selectedScrew();
     host.innerHTML = `${intro}${load}${msg}
       <p class="sub">${esc(this.volName)} · ${v.nx}×${v.ny}×${v.nz} · vóxel ${fmt(v.sx, 2)}×${fmt(v.sy, 2)}×${fmt(v.sz, 2)} mm</p>
-      <h3>Superficie 3D</h3>
-      <div class="row"><span class="grow sub">Umbral de hueso (HU)</span><input type="number" id="cb-thr" min="-500" max="3000" step="50" value="${this.isoThreshold}" style="width:70px"/></div>
-      <div class="row"><span class="grow sub">Detalle</span><select id="cb-detail">${Object.entries(ISO_DETAIL).map(([k, d]) => `<option value="${k}" ${k === this.isoDetail ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
-      <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="cb-op" min="0.2" max="1" step="0.05" value="${this.isoOpacity}"/></div>
-      <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-surf" ${this.busy ? "disabled" : ""}>Generar superficie</button>
-        <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Ver CBCT en 3D</label></div>
-      <div class="sub">${esc(this.isoInfo)}</div>
-      <h3>Volumen 3D (alta calidad)</h3>
-      <p class="sub">Se gira, acerca y mueve igual que los modelos y queda alineado con ellos por el registro.</p>
-      <div class="row" style="flex-wrap:wrap"><label class="chk"><input type="checkbox" id="gv-on" ${this.gpuOn ? "checked" : ""}/> Ver volumen 3D</label></div>
+      ${this.registrationHtml()}
+      <h3>Ver en 3D</h3>
+      <p class="sub">Se giran y acercan igual que los modelos y quedan alineados con ellos por el registro.</p>
+      <div class="row" style="flex-wrap:wrap">
+        <label class="chk"><input type="checkbox" id="gv-on" ${this.gpuOn ? "checked" : ""}/> Volumen (alta calidad)</label>
+        <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Superficie (malla)</label></div>
+      ${this.fold("gv", "Opciones del volumen", `
       <div class="row"><span class="grow sub">Aspecto</span><select id="gv-preset">${Object.entries(VR_PRESETS).map(([k, p]) => `<option value="${k}" ${k === this.gpuPreset ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
       <div class="row"><span class="grow sub">Umbral (HU)</span><input type="range" id="gv-shift" min="-600" max="900" step="25" value="${this.gpuShift}" class="grow"/></div>
       <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="gv-op" min="0.1" max="1" step="0.05" value="${this.gpuOpacity}" class="grow"/></div>
       <div class="row"><span class="grow sub">Calidad</span><select id="gv-q"><option value="1" ${this.gpuQuality === 1 ? "selected" : ""}>Alta</option><option value="2" ${this.gpuQuality === 2 ? "selected" : ""}>Rápida</option></select></div>
       <div class="sub">${esc(this.gpuInfo)}</div>
-      <p class="sub">El volumen se dibuja sobre los modelos: para verlos juntos bajá la opacidad. «Rayos X» y «Máxima densidad» se ven sobre fondo negro.</p>
+      <p class="sub">El volumen se dibuja sobre los modelos: para verlos juntos bajá la opacidad. «Rayos X» y «Máxima densidad» se ven sobre fondo negro.</p>`, this.gpuOn)}
+      ${this.fold("surf", "Opciones de la superficie", `
+      <div class="row"><span class="grow sub">Umbral de hueso (HU)</span><input type="number" id="cb-thr" min="-500" max="3000" step="50" value="${this.isoThreshold}" style="width:70px"/></div>
+      <div class="row"><span class="grow sub">Detalle</span><select id="cb-detail">${Object.entries(ISO_DETAIL).map(([k, d]) => `<option value="${k}" ${k === this.isoDetail ? "selected" : ""}>${d.label}</option>`).join("")}</select></div>
+      <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="cb-op" min="0.2" max="1" step="0.05" value="${this.isoOpacity}"/></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-surf" ${this.busy ? "disabled" : ""}>Generar superficie</button></div>
+      <div class="sub">${esc(this.isoInfo)}</div>`, this.iso !== null)}
       <h3>Cortes</h3>
       <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-full">Pantalla completa y medir</button><button class="btn small primary" id="cb-multi">Todos los cortes y volumen</button></div>
+      ${this.fold("cortes", "Cortes en pantalla", `
       <div class="row"><span class="grow sub">Ventana</span><select id="cb-win">${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}" ${k === this.win ? "selected" : ""}>${w.label}</option>`).join("")}</select></div>
       <div class="cbgrid">${PLANES.map((p) => `<div><div class="sub">${p.label}</div><canvas id="cb-${p.id}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}
       </div>
       ${sel ? `<div class="cbgrid">${[0, 1].map((k) => `<div><div class="sub">Eje del tornillo (${k ? "B" : "A"})</div><canvas id="cb-long${k}" class="cbcv" width="${CANVAS_PX}" height="${CANVAS_PX}"></canvas></div>`).join("")}</div>` : ""}
-      <p class="sub">${isAndroid() ? "Tocá un corte para mover el cruce; arrastrá hacia arriba o abajo para cambiar de corte." : "Clic en un corte mueve el cruce; la rueda cambia de corte."}</p>
-      ${this.registrationHtml()}
+      <p class="sub">${isAndroid() ? "Tocá un corte para mover el cruce; arrastrá hacia arriba o abajo para cambiar de corte." : "Clic en un corte mueve el cruce; la rueda cambia de corte."}</p>`, true)}
       <h3>Raíces estimadas</h3>
       <div class="row" style="flex-wrap:wrap">
         <label class="chk"><input type="checkbox" id="cb-rshow" ${this.rootShow ? "checked" : ""}/> Ver raíces en 3D</label>
@@ -886,6 +899,7 @@ export class CbctController {
       <p class="note">Orientativo: los HU del CBCT no están calibrados y la herramienta no distingue con certeza una raíz del hueso. Verificá todo en los cortes. DoryCast no tiene respaldo médico.</p>`;
     this.bindLoad();
     bindGuide(host, "cbct", this.d.rerender);
+    this.bindFolds();
     this.bindMain();
     this.special.bind(host);
     this.guide.bind(host);
@@ -893,12 +907,27 @@ export class CbctController {
     this.drawAll();
   }
 
+  /** Secciones plegables del panel: recuerdan si estaban abiertas aunque el panel se redibuje. */
+  private folds = new Set<string>();
+  private fold(id: string, title: string, body: string, openByDefault: boolean): string {
+    const open = this.folds.has(id) || (openByDefault && !this.folds.has("!" + id));
+    return `<details class="fold" data-cbfold="${id}" ${open ? "open" : ""}><summary>${title}</summary>${body}</details>`;
+  }
+
+  private bindFolds(): void {
+    this.d.host.querySelectorAll<HTMLDetailsElement>("details[data-cbfold]").forEach((d) =>
+      d.addEventListener("toggle", () => {
+        const id = d.dataset.cbfold!;
+        if (d.open) { this.folds.add(id); this.folds.delete("!" + id); } else { this.folds.delete(id); this.folds.add("!" + id); }
+      }),
+    );
+  }
+
   private registrationHtml(): string {
     const d = this.delta;
     const slider = (k: keyof Delta, label: string, min: number, max: number, step: number, unit: string): string =>
       `<div class="row"><span class="sub" style="width:84px">${label}</span><input type="range" data-d="${k}" min="${min}" max="${max}" step="${step}" value="${d[k]}" class="grow"/><span class="sub" style="width:56px;text-align:right" id="cbv-${k}">${fmt(d[k], 1)} ${unit}</span></div>`;
-    return `<h3>Registro con los modelos</h3>
-      <p class="sub">${this.mode === "pairModel" ? "<b>Hacé clic sobre el modelo.</b>" : this.mode === "pairCbct" ? "<b>Ahora el mismo punto sobre la superficie del CBCT.</b>" : "Marcá 3 o más puntos en común (cúspides, bordes incisales)."}</p>
+    return this.fold("reg", "Registro con los modelos", `<p class="sub">${this.mode === "pairModel" ? "<b>Hacé clic sobre el modelo.</b>" : this.mode === "pairCbct" ? "<b>Ahora el mismo punto sobre la superficie del CBCT.</b>" : "Marcá 3 o más puntos en común (cúspides, bordes incisales)."}</p>
       <div class="row" style="flex-wrap:wrap">
         <button class="btn small ${this.mode === "pairModel" || this.mode === "pairCbct" ? "primary" : ""}" id="cb-pair">Marcar par de puntos</button>
         <button class="btn small" id="cb-fit" ${this.pairs.length < 3 ? "disabled" : ""}>Calcular (${this.pairs.length})</button>
@@ -908,7 +937,7 @@ export class CbctController {
       </div>
       <div class="sub">${esc(this.regInfo)}</div>
       ${slider("tx", "Mover X", -40, 40, 0.1, "mm")}${slider("ty", "Mover Y", -40, 40, 0.1, "mm")}${slider("tz", "Mover Z", -40, 40, 0.1, "mm")}
-      ${slider("rx", "Girar X", -180, 180, 0.5, "°")}${slider("ry", "Girar Y", -180, 180, 0.5, "°")}${slider("rz", "Girar Z", -180, 180, 0.5, "°")}`;
+      ${slider("rx", "Girar X", -180, 180, 0.5, "°")}${slider("ry", "Girar Y", -180, 180, 0.5, "°")}${slider("rz", "Girar Z", -180, 180, 0.5, "°")}`, true);
   }
 
   private screwsHtml(sel: ScrewState | null): string {
@@ -976,9 +1005,10 @@ export class CbctController {
     q("#cb-surf")!.addEventListener("click", () => void this.buildSurface());
     q<HTMLInputElement>("#cb-show")!.addEventListener("change", (e) => {
       this.show3d = (e.target as HTMLInputElement).checked;
-      this.anchor.visible = this.show3d;
+      this.updateAnchor();
+      this.d.rerender();
     });
-    q<HTMLInputElement>("#gv-on")!.addEventListener("change", (e) => { this.gpuOn = (e.target as HTMLInputElement).checked; this.syncGpu(); this.d.rerender(); });
+    q<HTMLInputElement>("#gv-on")!.addEventListener("change", (e) => { this.gpuOn = (e.target as HTMLInputElement).checked; this.syncGpu(); this.d.rerender(); const f = this.d.host.querySelector<HTMLDetailsElement>("details[data-cbfold=gv]"); if (f && this.gpuOn) { f.open = true; } });
     q<HTMLSelectElement>("#gv-preset")!.addEventListener("change", (e) => { this.gpuPreset = (e.target as HTMLSelectElement).value; this.syncGpu(); });
     q<HTMLInputElement>("#gv-shift")!.addEventListener("input", (e) => { this.gpuShift = Number((e.target as HTMLInputElement).value); this.syncGpu(); });
     q<HTMLInputElement>("#gv-op")!.addEventListener("input", (e) => { this.gpuOpacity = Number((e.target as HTMLInputElement).value); this.syncGpu(); });

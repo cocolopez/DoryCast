@@ -117,7 +117,7 @@ export const GUIDES: Record<Tool, GuideInfo> = {
   cbct: {
     steps: [
       "Tocá <b>Abrir carpeta DICOM…</b> y elegí la carpeta del CBCT (DICOM sin comprimir).",
-      "Generá la <b>superficie 3D</b> del hueso (podés cambiar el umbral) y recorré los cortes: clic mueve el cruce, la rueda cambia de corte.",
+      "En <b>Ver en 3D</b> activá el <b>volumen</b> (alta calidad, se gira como los modelos) o generá la <b>superficie</b> del hueso (podés cambiar el umbral), y recorré los cortes: clic mueve el cruce, la rueda cambia de corte.",
       "Para <b>superponer</b> el CBCT a los modelos, marcá 3 o más pares de puntos (primero en el modelo, después el mismo punto en el CBCT) y tocá «Calcular». Después podés afinar con ICP o con los deslizadores.",
       "Para un <b>microtornillo</b>, elegí la medida, tocá «Colocar» y hacé clic en la entrada sobre el hueso. Ajustá la inclinación y mirá el recorrido en los cortes del eje.",
       "«Analizar recorrido» mide la cortical, la densidad y avisa si hay aire o una zona muy densa (posible raíz) cerca.",

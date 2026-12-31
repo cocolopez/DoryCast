@@ -154,11 +154,21 @@ $("#app").innerHTML = `
   <div id="fs-zone"></div>
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region><img src="./icono.png" alt=""/><span><span class="dory">Dory</span><span class="cast">Cast</span></span></div>
-    <button class="btn" id="open-upper">Abrir superior</button>
-    <button class="btn" id="open-lower">Abrir inferior</button>
-    <button class="btn" id="new-case" title="Descartar el caso actual y empezar de cero">Nuevo caso</button>
-    <button class="btn" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
-    <button class="btn" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
+    <div class="menu-wrap case-menu-wrap">
+      <button class="btn" id="btn-case" title="Nuevo, abrir y guardar el caso; abrir modelos">Caso ▾</button>
+      <div class="menu left" id="case-menu">
+        <button data-do="new-case"><b>Nuevo caso</b><span>Descartar todo y empezar de cero</span></button>
+        <button data-do="open-case"><b>Abrir caso…</b><span>Un caso guardado (Ctrl+O)</span></button>
+        <button data-do="save-case"><b>Guardar caso</b><span>Modelos, segmentación y setup (Ctrl+S)</span></button>
+        <button data-do="open-upper" class="menu-sep"><b>Abrir modelo superior…</b><span>.STL o .PLY</span></button>
+        <button data-do="open-lower"><b>Abrir modelo inferior…</b><span>.STL o .PLY</span></button>
+      </div>
+    </div>
+    <button class="btn case-act" id="open-upper">Abrir superior</button>
+    <button class="btn case-act" id="open-lower">Abrir inferior</button>
+    <button class="btn case-act" id="new-case" title="Descartar el caso actual y empezar de cero">Nuevo caso</button>
+    <button class="btn case-act" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
+    <button class="btn case-act" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
     <button class="btn" id="report" title="Informe del caso en PDF (Ctrl+P)">Informe (PDF)</button>
     <div class="spacer" data-tauri-drag-region></div>
     <div class="menu-wrap">
@@ -302,8 +312,21 @@ layoutMenu.querySelectorAll<HTMLButtonElement>("[data-layout]").forEach((b) =>
     layoutMenu.classList.remove("open");
   }),
 );
+const caseMenu = $("#case-menu");
+$("#btn-case").addEventListener("click", (e) => {
+  e.stopPropagation();
+  layoutMenu.classList.remove("open");
+  caseMenu.classList.toggle("open");
+});
+// Escritorio: los botones sueltos quedan ocultos y el menú «Caso» los acciona (en Android siguen las mismas acciones desde el menú ☰).
+caseMenu.querySelectorAll<HTMLButtonElement>("[data-do]").forEach((b) =>
+  b.addEventListener("click", () => {
+    caseMenu.classList.remove("open");
+    $<HTMLButtonElement>(`#${b.dataset.do}`).click();
+  }),
+);
 document.addEventListener("pointerdown", (e) => {
-  if (!(e.target as HTMLElement).closest(".menu-wrap")) layoutMenu.classList.remove("open");
+  if (!(e.target as HTMLElement).closest(".menu-wrap")) { layoutMenu.classList.remove("open"); caseMenu.classList.remove("open"); }
 });
 
 document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
@@ -1481,6 +1504,21 @@ function photoFitHtml(): string {
     <div class="row"><button class="btn small" id="pf-start">${e ? "Repetir" : "Marcar puntos"}</button></div>`;
 }
 
+/** Secciones plegables de los paneles: recuerdan si estaban abiertas aunque el panel se redibuje. */
+const openSecs = new Set<string>();
+function foldSec(id: string, title: string, body: string, openByDefault = false): string {
+  const open = openSecs.has(id) || (openByDefault && !openSecs.has("!" + id));
+  return `<details class="fold" data-fold="${id}" ${open ? "open" : ""}><summary>${title}</summary>${body}</details>`;
+}
+function bindFolds(root: HTMLElement): void {
+  root.querySelectorAll<HTMLDetailsElement>("details[data-fold]").forEach((d) =>
+    d.addEventListener("toggle", () => {
+      const id = d.dataset.fold!;
+      if (d.open) { openSecs.add(id); openSecs.delete("!" + id); } else { openSecs.delete(id); openSecs.add("!" + id); }
+    }),
+  );
+}
+
 function panelModelos(): void {
   const panel = hosts.modelos;
   const archRow = (arch: Arch, label: string): string => {
@@ -1502,20 +1540,16 @@ function panelModelos(): void {
       <input type="text" id="case-name" class="grow" maxlength="80" placeholder="Se usa para el archivo .dory" value="${esc(caseName)}"/></div>
     ${archRow("upper", "Arcada superior")}
     ${archRow("lower", "Arcada inferior")}
-    <h3>Oclusión con escaneos bucales</h3>
-    <p class="sub">Opcional: cargá el escaneo bucal (mordida) de cada lado, tal como salió del escáner, y DoryCast acomoda el inferior contra el superior como en la mordida real.</p>
+    ${foldSec("bucales", "Mordida con escaneos bucales", `<p class="sub">Opcional: cargá el escaneo bucal (mordida) de cada lado, tal como salió del escáner, y DoryCast acomoda el inferior contra el superior como en la mordida real.</p>
     ${(["right", "left"] as BiteSide[]).map((k) => `<div class="row"><div class="grow"><div class="name"><b>Bucal ${k === "right" ? "derecho" : "izquierdo"}</b></div><div class="sub">${bites[k] ? esc(bites[k]!.name) : "Sin cargar"}</div></div><button class="btn small" data-bite="${k}">${bites[k] ? "Cambiar" : "Abrir"}</button></div>`).join("")}
     <div class="row"><button class="btn small primary" id="bite-calc" ${viewer.has("upper") && viewer.has("lower") && (bites.right || bites.left) ? "" : "disabled"}>Calcular oclusión</button>
       ${occlusion ? `<button class="btn small" id="bite-clear">Volver a la posición original</button>` : ""}</div>
-    ${occlusion ? `<p class="sub">Oclusión ajustada: ${esc(occlusion.info)}.</p>` : ""}
-    <p class="sub">Para ver una sola arcada usá el selector «Arcadas» arriba a la derecha del visor.</p>
-    <h3>Orientación del caso</h3>
-    <div class="row"><span class="grow sub">Eje vertical del archivo</span>
+    ${occlusion ? `<p class="sub">Oclusión ajustada: ${esc(occlusion.info)}.</p>` : ""}`, !!(bites.right || bites.left || occlusion))}
+    ${foldSec("orient", "Orientación del caso", `<div class="row"><span class="grow sub">Eje vertical del archivo</span>
       <select id="up-axis"><option value="Z" ${o.upAxis === "Z" ? "selected" : ""}>Z</option><option value="Y" ${o.upAxis === "Y" ? "selected" : ""}>Y</option></select></div>
     <div class="row"><label class="grow sub" for="flip">Invertir arriba/abajo</label><input type="checkbox" id="flip" ${o.flip ? "checked" : ""}/></div>
-    <p class="note">La superior debe verse arriba en la vista frontal. Las medidas se asumen en milímetros (los archivos STL/PLY no guardan unidades).</p>
-    <h3>Foto del paciente</h3>
-    ${photo.hasPhoto ? `
+    <p class="note">La superior debe verse arriba en la vista frontal. Las medidas se asumen en milímetros (los archivos STL/PLY no guardan unidades).</p>`)}
+    ${foldSec("foto", "Foto del paciente", photo.hasPhoto ? `
       <p class="sub">${esc(photo.fileName)} · se ve encima del visor. Poné la vista frontal y acomodá los modelos con la cámara (órbita y zoom) hasta que coincidan.</p>
       <div class="row"><label class="grow sub" for="ph-vis">Mostrar la foto</label><input type="checkbox" id="ph-vis" ${photo.state.visible ? "checked" : ""}/></div>
       ${([["opacity", "Transparencia", 0.05, 1, 0.05], ["scale", "Tamaño", 0.1, 3, 0.01], ["rot", "Giro (°)", -45, 45, 0.5]] as const).map(([k, l, mn, mx, st]) => `<div class="row"><span class="sub" style="width:92px">${l}</span><input type="range" class="grow" data-ph="${k}" min="${mn}" max="${mx}" step="${st}" value="${photo.state[k]}"/></div>`).join("")}
@@ -1525,7 +1559,8 @@ function panelModelos(): void {
       ${photoFitHtml()}
       <p class="note">La foto se guarda reducida dentro del caso (.dory) y no sale en los informes.</p>`
     : `<p class="sub">Cargá una foto de frente (rostro o sonrisa) para compararla con los modelos.</p>
-      <div class="row"><button class="btn small" id="ph-open">Cargar foto</button></div>`}`;
+      <div class="row"><button class="btn small" id="ph-open">Cargar foto</button></div>`, photo.hasPhoto)}`;
+  bindFolds(panel);
   bindGuide(panel, "modelos", renderPanel);
   const pickPhoto = (): void => {
     const inp = document.createElement("input");
@@ -2138,8 +2173,7 @@ function panelSegmentar(): void {
     ${guideHtml("segmentar")}
     <div class="row"><span class="grow sub">Arcada</span>
       <select id="seg-arch"><option value="upper" ${arch === "upper" ? "selected" : ""}>Superior</option><option value="lower" ${arch === "lower" ? "selected" : ""}>Inferior</option></select></div>
-    <h3>Dientes presentes</h3>
-    <div class="teeth7">${order.map((t) => `<label class="chk"><input type="checkbox" data-seg-tooth="${t}" ${sel.has(t) ? "checked" : ""}/>${t}</label>`).join("")}</div>
+    ${foldSec("dientes", `Dientes presentes (${sel.size} de ${order.length})`, `<div class="teeth7">${order.map((t) => `<label class="chk"><input type="checkbox" data-seg-tooth="${t}" ${sel.has(t) ? "checked" : ""}/>${t}</label>`).join("")}</div>`)}
     <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn primary" id="seg-auto">Segmentar automáticamente</button><button class="btn" id="seg-go">Marcar y segmentar</button><button class="btn" id="seg-manual" title="Empezar con todo en encía y pintar cada diente vos, sin la segmentación automática">Segmentar a mano</button></div>
     ${
       seg
@@ -2152,6 +2186,7 @@ function panelSegmentar(): void {
         : ""
     }
     <p class="note"><b>Segmentar a mano</b> arranca con todo en encía y te deja pintar cada diente con pincel, lazo o contorno, sin pasar por la automática. Marcá los dientes de derecha a izquierda del paciente (la barra superior te indica cuál sigue). Si un diente falta, destildalo. La segmentación automática es orientativa: revisá cada diente y retocá con el pincel. El ancho es una estimación: podés corregirlo a mano en Bolton. DoryCast no tiene respaldo médico. La arcada tiene que estar bien orientada (la superior arriba en la vista frontal).</p>`;
+  bindFolds(panel);
   bindGuide(panel, "segmentar", renderPanel);
   $("#seg-arch", panel).addEventListener("change", () => {
     state.segArch = $<HTMLSelectElement>("#seg-arch", panel).value as Arch;
@@ -2161,6 +2196,8 @@ function panelSegmentar(): void {
     c.addEventListener("change", () => {
       const on = new Set(Array.from(panel.querySelectorAll<HTMLInputElement>("[data-seg-tooth]:checked")).map((x) => Number(x.dataset.segTooth)));
       state.segTeeth[arch] = order.filter((t) => on.has(t));
+      const sm = panel.querySelector("details[data-fold='dientes'] > summary");
+      if (sm) sm.textContent = `Dientes presentes (${on.size} de ${order.length})`;
     }),
   );
   $("#seg-go", panel).addEventListener("click", () => startSegmentation(arch));

@@ -43,4 +43,5 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Lazo «atravesar» (30/12)**: corregido para tomar solo lo tapado unido a lo visible (≤6 mm), pero no se midió contra una segmentación manual.
 - [ ] **Segmentado por puntos en la inferior (30/12)**: sin segmentado manual de referencia (solo se comparó a ojo); la superior mejoró de IoU 0,40 a ~0,65 contra su manual.
 - [ ] **Volumen 3D en la GPU (30/12)**: probado solo con GPU por software (SwiftShader) y un DICOM; sin probar en GPU real ni en Android (podría ir lento: hay «Calidad: Rápida»). No se mezcla por profundidad con los modelos (se dibuja encima). Textura de 8 bits (los HU se llevan a 0–255 entre −300 y 2700).
-- [ ] **Nombres de la burbuja**: con la burbuja en una esquina y muchos anillos, algunos nombres no entran sin pisarse y quedan solo al pasar el mouse.
+- [ ] **Menú de la burbuja**: Andrés prefiere dejarlo solo con íconos (rechazó las 5 ideas de rediseño del 31/12).
+- [ ] **Simplificar herramientas (31/12)**: falta decidir si se unen Medir, Bolton, Espacio, Oclusión y Arcada en una sola herramienta «Medidas» con pestañas; revisar Seguimiento vs Línea de tiempo, y las raíces del CBCT vs Andrews.

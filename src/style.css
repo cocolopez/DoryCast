@@ -96,6 +96,10 @@ body.tauri .winctl { display: flex; }
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; display: none; z-index: 70;
 }
 .menu.open { display: block; }
+.menu.left { left: 0; right: auto; }
+/* Escritorio: las acciones del caso van dentro del menú «Caso»; en Android siguen siendo botones del menú ☰ */
+body:not(.android) .titlebar > .btn.case-act { display: none; }
+body.android .case-menu-wrap { display: none; }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 8px 10px; }
 .menu button:hover { background: var(--card); }
 .menu button b { display: block; font-size: 13px; font-weight: 600; }
@@ -297,18 +301,16 @@ body[data-layout="burbuja"] .radial, body[data-layout="burbuja"] .fwin { display
 .ritem svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ritem:hover { color: #fff; background: var(--blue); border-color: var(--blue); z-index: 2; }
 .ritem.active { background: var(--blue); color: #fff; border-color: var(--yellow); }
-.rlabel {
+/* Escritorio: solo íconos; el nombre aparece como etiqueta al pasar el mouse (del lado de afuera del círculo) */
+body:not(.android) .rlabel {
   position: absolute; top: 50%; white-space: nowrap; font-size: 10.5px; line-height: 1; padding: 3px 7px; border-radius: 99px;
-  background: var(--navy); color: #fff; pointer-events: none; opacity: .9; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  background: var(--blue); color: #fff; pointer-events: none; opacity: 0; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: opacity .12s;
 }
-/* el nombre va al costado del botón (lado de afuera del círculo) para que nunca se pisen entre sí */
-.ritem.side-r .rlabel { left: calc(100% + 5px); transform: translateY(-50%); }
-.ritem.side-l .rlabel { right: calc(100% + 5px); transform: translateY(-50%); }
-.ritem.side-t .rlabel { left: 50%; bottom: calc(100% + 4px); top: auto; transform: translateX(-50%); }
-.ritem.side-b .rlabel { left: 50%; top: calc(100% + 4px); transform: translateX(-50%); }
-.ritem.side-n .rlabel { left: calc(100% + 5px); transform: translateY(-50%); opacity: 0; }
-.ritem.side-n:hover .rlabel { z-index: 5; }
-.ritem:hover .rlabel { opacity: 1; background: var(--blue); }
+body:not(.android) .ritem.side-r .rlabel { left: calc(100% + 5px); transform: translateY(-50%); }
+body:not(.android) .ritem.side-l .rlabel { right: calc(100% + 5px); transform: translateY(-50%); }
+body:not(.android) .ritem.side-t .rlabel { left: 50%; bottom: calc(100% + 4px); top: auto; transform: translateX(-50%); }
+body:not(.android) .ritem.side-b .rlabel { left: 50%; top: calc(100% + 4px); transform: translateX(-50%); }
+body:not(.android) .ritem:hover .rlabel { opacity: 1; }
 
 .fwin {
   position: absolute; z-index: 25; width: 340px; min-width: 280px; max-width: 92%; max-height: calc(100% - 16px);
@@ -650,3 +652,10 @@ body.android #sp-ax { touch-action: none; }
 .upd-notes h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--blue); }
 .upd-notes ul { margin: 0; padding-left: 18px; }
 .upd-notes li { margin: 2px 0; }
+
+/* Secciones plegables de los paneles */
+details.fold { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+details.fold > summary { cursor: pointer; font-weight: 600; font-size: 13px; letter-spacing: .02em; list-style: none; display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+details.fold[open] > summary::before { transform: rotate(90deg); }

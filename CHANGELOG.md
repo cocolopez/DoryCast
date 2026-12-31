@@ -8,9 +8,10 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Menú «Caso» en la barra superior (nuevo, abrir, guardar y abrir modelos) en lugar de cinco botones sueltos.
+- Los paneles Modelos, Segmentar y CBCT tienen secciones plegables para que se vean menos opciones a la vez; en CBCT, «Ver en 3D» junta el volumen y la superficie.
 - Botón «Nuevo caso»: descarta todo y empieza de cero sin cerrar el programa.
 - Volumen 3D de alta calidad del CBCT (en la GPU): se gira y acerca como los modelos; aspectos «Hueso y dientes», «Dientes y raíces», «Rayos X», «Máxima densidad» y «Piel».
-- La burbuja de herramientas muestra el nombre de cada una.
 - Nombre del caso: al abrir un modelo o un DICOM se puede ponerle nombre (también en «Modelos»); el archivo .dory se guarda con ese nombre.
 - Oclusión con escaneos bucales: cargá el bucal derecho y/o izquierdo y «Calcular oclusión» acomoda el inferior contra el superior (el articulador parte de esa posición).
 - Segmentar a mano desde cero: botón «Segmentar a mano» (todo en encía; pintás cada diente con pincel, lazo o contorno).
@@ -32,6 +33,7 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 - La ventana de actualización muestra los cambios de la versión.
 
 ### Corregido
+- En CBCT, «Ver superficie» y «Ver volumen 3D» son independientes: apagar uno ya no esconde el otro y el volumen de alta calidad se puede volver a ver.
 - Al abrir otro modelo sobre una arcada ya segmentada se veía con colores raros; ya no.
 - Las ventanas flotantes se enrollan y desenrollan también con un clic en la barra y recuerdan su alto por herramienta.
 - El instalador con asistente se compila bien en GitHub.
