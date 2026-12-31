@@ -27,7 +27,7 @@ export function openMultiView(o: MultiViewOptions): { close(): void } {
   let shift = 0;
   const cursor: V3 = [...o.cursor] as V3;
   const view: VrView = { yaw: 0, pitch: 0, zoom: 1 };
-  const vr = prepareVr(v, 160);
+  const vr = prepareVr(v, 224);
 
   const root = document.createElement("div");
   root.className = "sv mv";
@@ -97,7 +97,7 @@ export function openMultiView(o: MultiViewOptions): { close(): void } {
   let vrBusy = false, vrAgain = false, vrFast = false;
   function drawVr(): void {
     size(vrCv);
-    const n = vrFast ? 128 : 288;
+    const n = vrFast ? 144 : 400;
     const img = renderVolume(vr, { preset: VR_PRESETS[presetId], view, shift, size: n });
     tmp.width = n; tmp.height = n;
     tmp.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img), n, n), 0, 0);

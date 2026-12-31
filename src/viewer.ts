@@ -327,6 +327,8 @@ export class Viewer {
     if (!mesh) return;
     const geo = mesh.geometry;
     const mat = mesh.material as MeshPhongMaterial;
+    // Colores de otro modelo (otra cantidad de vértices) se ignoran: pintarían basura y el resto quedaría negro.
+    if (colors && colors.length !== geo.getAttribute("position").count * 3) colors = null;
     if (!mesh.userData.baseSaved) {
       mesh.userData.baseSaved = true;
       mesh.userData.baseColor = geo.getAttribute("color") ?? null;

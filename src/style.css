@@ -298,11 +298,17 @@ body[data-layout="burbuja"] .radial, body[data-layout="burbuja"] .fwin { display
 .ritem:hover { color: #fff; background: var(--blue); border-color: var(--blue); z-index: 2; }
 .ritem.active { background: var(--blue); color: #fff; border-color: var(--yellow); }
 .rlabel {
-  position: absolute; left: 50%; top: 50%; white-space: nowrap; font-size: 11px; padding: 2px 8px; border-radius: 99px;
-  background: var(--navy); color: #fff; pointer-events: none; opacity: 0; transition: opacity .12s;
-  transform: translate(-50%, -50%) translate(calc(var(--ux) * 40px), calc(var(--uy) * 40px));
+  position: absolute; top: 50%; white-space: nowrap; font-size: 10.5px; line-height: 1; padding: 3px 7px; border-radius: 99px;
+  background: var(--navy); color: #fff; pointer-events: none; opacity: .9; box-shadow: 0 1px 3px rgba(0,0,0,.25);
 }
-.ritem:hover .rlabel { opacity: 1; }
+/* el nombre va al costado del botón (lado de afuera del círculo) para que nunca se pisen entre sí */
+.ritem.side-r .rlabel { left: calc(100% + 5px); transform: translateY(-50%); }
+.ritem.side-l .rlabel { right: calc(100% + 5px); transform: translateY(-50%); }
+.ritem.side-t .rlabel { left: 50%; bottom: calc(100% + 4px); top: auto; transform: translateX(-50%); }
+.ritem.side-b .rlabel { left: 50%; top: calc(100% + 4px); transform: translateX(-50%); }
+.ritem.side-n .rlabel { left: calc(100% + 5px); transform: translateY(-50%); opacity: 0; }
+.ritem.side-n:hover .rlabel { z-index: 5; }
+.ritem:hover .rlabel { opacity: 1; background: var(--blue); }
 
 .fwin {
   position: absolute; z-index: 25; width: 340px; min-width: 280px; max-width: 92%; max-height: calc(100% - 16px);

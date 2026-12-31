@@ -56,7 +56,8 @@ export class LayoutManager {
   /** Herramientas cuya ventana está enrollada sobre su barra de título. */
   private rolled: Record<string, boolean> = loadPref<Record<string, boolean>>("ventanasEnrolladas", {});
   private rollBusy = false;
-  private savedHeight = "";
+  /** Alto que tenía cada ventana antes de enrollarse (por herramienta, para no mezclar las medidas). */
+  private savedHeights: Record<string, string> = {};
   private readonly bubble: HTMLButtonElement;
   private readonly radial: HTMLElement;
   private readonly win: HTMLElement;
@@ -248,6 +249,41 @@ export class LayoutManager {
     });
   }
 
+  /**
+   * Elige de qué lado de cada botón va su nombre (r, l, t, b) para que no tape a otro botón ni a otro nombre; si ningún lado
+   * entra limpio, el nombre queda oculto (side «n») y se ve al pasar el mouse.
+   */
+  private labelSides(items: { x: number; y: number; angle: number }[]): string[] {
+    const { w, h } = this.stageSize();
+    const c = this.bubbleCenter();
+    const R = 23;
+    const rects: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const circles = items.map((it) => ({ x: c.x + it.x, y: c.y + it.y }));
+    circles.push({ x: c.x, y: c.y }); // la burbuja
+    const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: number; y0: number; x1: number; y1: number }): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    const out: string[] = [];
+    items.forEach((it, i) => {
+      const lw = TOOLS[i].label.length * 6.2 + 16, lh = 17;
+      const cx = circles[i].x, cy = circles[i].y;
+      const pref = Math.cos(it.angle) > 0.35 ? "r" : Math.cos(it.angle) < -0.35 ? "l" : Math.sin(it.angle) < 0 ? "t" : "b";
+      const order = [pref, ...["r", "l", "t", "b"].filter((s) => s !== pref)];
+      for (const s of order) {
+        const r = s === "r" ? { x0: cx + R + 4, y0: cy - lh / 2, x1: cx + R + 4 + lw, y1: cy + lh / 2 }
+          : s === "l" ? { x0: cx - R - 4 - lw, y0: cy - lh / 2, x1: cx - R - 4, y1: cy + lh / 2 }
+          : s === "t" ? { x0: cx - lw / 2, y0: cy - R - 3 - lh, x1: cx + lw / 2, y1: cy - R - 3 }
+          : { x0: cx - lw / 2, y0: cy + R + 3, x1: cx + lw / 2, y1: cy + R + 3 + lh };
+        if (r.x0 < 2 || r.y0 < 2 || r.x1 > w - 2 || r.y1 > h - 2) continue;
+        if (rects.some((o) => hit(r, o))) continue;
+        if (circles.some((p, j) => hit(r, { x0: p.x - R, y0: p.y - R, x1: p.x + R, y1: p.y + R }) && j !== i)) continue;
+        rects.push(r);
+        out.push(s);
+        return;
+      }
+      out.push("n");
+    });
+    return out;
+  }
+
   openRadial(): void {
     if (this.mode !== "burbuja") return;
     this.radialOpen = true;
@@ -260,11 +296,13 @@ export class LayoutManager {
     holder.style.top = `${c.y}px`;
     holder.classList.remove("anchored", "above", "below");
     holder.style.width = holder.style.maxHeight = "";
+    const sides = this.labelSides(items);
     holder.innerHTML = TOOLS.map((t, i) => {
       const it = items[i];
       const ux = Math.cos(it.angle).toFixed(3);
       const uy = Math.sin(it.angle).toFixed(3);
-      return `<button class="ritem ${t.id === cur && this.winOpen ? "active" : ""}" data-rtool="${t.id}" title="${t.label}"
+      const side = sides[i];
+      return `<button class="ritem side-${side} ${t.id === cur && this.winOpen ? "active" : ""}" data-rtool="${t.id}" title="${t.label}"
         style="--tx:${it.x.toFixed(1)}px;--ty:${it.y.toFixed(1)}px;--ux:${ux};--uy:${uy};--i:${i}">
         ${svg(t.icon)}<span class="rlabel">${t.label}</span></button>`;
     }).join("");
@@ -334,10 +372,11 @@ export class LayoutManager {
     this.win.classList.toggle("rolled", on);
     this.win.classList.remove("rolling");
     if (on) {
-      this.savedHeight = this.win.style.height;
+      if (this.win.style.height !== `${this.headHeight()}px`) this.savedHeights[tool] = this.win.style.height;
       this.win.style.height = `${this.headHeight()}px`;
-    } else if (this.win.style.height === `${this.headHeight()}px`) {
-      this.win.style.height = this.savedHeight;
+    } else {
+      // Ventana abierta (no enrollada): siempre vuelve a su alto propio, no al alto enrollado de otra herramienta.
+      this.win.style.height = this.savedHeights[tool] ?? "";
     }
   }
 
@@ -363,15 +402,20 @@ export class LayoutManager {
     if (!isAndroid()) savePref("ventanasEnrolladas", this.rolled);
     win.classList.add("rolling");
     if (on) {
-      this.savedHeight = win.style.height;
+      this.savedHeights[tool] = win.style.height;
       win.style.height = `${win.offsetHeight}px`;
       void win.offsetHeight; // fija la altura de partida antes de animar
       win.classList.add("rolled");
       win.style.height = `${head}px`;
     } else {
       // altura natural: la guardada si la persona había estirado la ventana, si no la que pide el contenido (tope: el alto de la ventana)
+      // se mide con la ventana sin enrollar y altura automática (si no, un contenido oculto daría una medida chica)
+      const wasRolled = win.classList.contains("rolled");
+      win.classList.remove("rolled");
       win.style.height = "auto";
-      const natural = this.savedHeight ? parseFloat(this.savedHeight) : win.offsetHeight;
+      const saved = parseFloat(this.savedHeights[tool] ?? "");
+      const natural = Number.isFinite(saved) && saved > head + 20 ? saved : Math.max(win.offsetHeight, head + 120);
+      if (wasRolled) win.classList.add("rolled");
       win.style.height = `${head}px`;
       void win.offsetHeight;
       win.classList.remove("rolled");
@@ -381,7 +425,7 @@ export class LayoutManager {
       if (e && (e.target !== win || e.propertyName !== "height")) return;
       win.removeEventListener("transitionend", end);
       window.clearTimeout(timer);
-      if (!on) win.style.height = this.savedHeight; // vuelve a automático (o a lo que había estirado la persona)
+      if (!on) win.style.height = this.savedHeights[tool] ?? ""; // vuelve a automático (o a lo que había estirado la persona)
       this.clampWindow();
       done();
     };
@@ -391,7 +435,7 @@ export class LayoutManager {
 
   private setupWindowRoll(): void {
     const head = this.win.querySelector<HTMLElement>(".fwin-head")!;
-    head.title = "Rueda del mouse sobre la barra: arriba enrolla, abajo desenrolla";
+    head.title = "Clic en la barra (o rueda del mouse): enrolla / desenrolla. Arrastrar: mover";
     head.addEventListener(
       "wheel",
       (e) => {
@@ -417,6 +461,7 @@ export class LayoutManager {
   private setupWindowDrag(): void {
     const head = this.win.querySelector<HTMLElement>(".fwin-head")!;
     let drag: { dx: number; dy: number } | null = null;
+    let down: { x: number; y: number } | null = null;
     if (isAndroid()) {
       // Celular: la ventana es un cajón inferior. Arrastrar la barra hacia abajo la enrolla (queda solo la barra),
       // hacia arriba la despliega, y tocarla alterna. La X la cierra del todo.
@@ -442,6 +487,7 @@ export class LayoutManager {
       if ((e.target as HTMLElement).closest("button") || e.button !== 0) return;
       const r = this.win.getBoundingClientRect();
       drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      down = { x: e.clientX, y: e.clientY };
       head.setPointerCapture(e.pointerId);
     });
     head.addEventListener("pointermove", (e) => {
@@ -451,9 +497,15 @@ export class LayoutManager {
       this.win.style.top = `${e.clientY - s.top - drag.dy}px`;
       this.clampWindow();
     });
-    head.addEventListener("pointerup", () => {
+    head.addEventListener("pointerup", (e) => {
       if (!drag) return;
       drag = null;
+      // un clic sin arrastrar sobre la barra enrolla / desenrolla (además de la rueda)
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) {
+        down = null;
+        this.setRolled(!this.rolled[this.hooks.currentTool()]);
+        return;
+      }
       this.winPos[this.hooks.currentTool()] = { x: parseFloat(this.win.style.left), y: parseFloat(this.win.style.top) };
       savePref("ventanasPos", this.winPos);
     });

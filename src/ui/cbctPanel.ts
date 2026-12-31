@@ -26,6 +26,8 @@ import type { SpecialReport, SpecialState } from "./specialCuts";
 import { CorticotomySection } from "./corticotomyPanel";
 import type { CortReport, CortState } from "./corticotomyPanel";
 import { clickSlop, isAndroid } from "./chrome";
+import { GPU_MAX_DIM, GpuVolume } from "../cbct/gpuVolume";
+import { VR_PRESETS } from "../cbct/volumeRender";
 import { readFileBytes } from "./readFile";
 import { openMultiView } from "./multiView";
 import { openSliceViewer } from "./sliceViewer";
@@ -83,6 +85,14 @@ export class CbctController {
   private anchor = new Group();
   private reg = new Group();
   private iso: Mesh | null = null;
+  /** Volumen en la GPU (alta calidad) dentro de la escena 3D. */
+  private gpu: GpuVolume | null = null;
+  private gpuOn = false;
+  private gpuPreset = "hueso";
+  private gpuOpacity = 1;
+  private gpuShift = 0;
+  private gpuQuality = 1;
+  private gpuInfo = "";
   private isoInfo = "";
   private isoThreshold = DEFAULT_ISO.threshold;
   private isoOpacity = 1;
@@ -194,7 +204,62 @@ export class CbctController {
     this.mode = "idle";
     this.d.viewer.renderer.domElement.style.cursor = "grab";
     // Fuera de la herramienta se sigue viendo lo ya colocado (tornillos y superficie) mientras esté activada la vista 3D.
-    this.anchor.visible = this.show3d && (this.iso !== null || this.screws.length > 0);
+    this.anchor.visible = this.show3d && (this.iso !== null || this.screws.length > 0 || this.gpuOn);
+  }
+
+  private disposeGpu(): void {
+    if (!this.gpu) return;
+    this.reg.remove(this.gpu.mesh);
+    this.gpu.dispose();
+    this.gpu = null;
+  }
+
+  /** Crea (si hace falta) o actualiza el volumen en la GPU según las opciones del panel. */
+  private syncGpu(): void {
+    if (!this.vol || !this.gpuOn) {
+      if (this.gpu) this.gpu.mesh.visible = false;
+      return;
+    }
+    let framed = false;
+    try {
+      if (!this.gpu) {
+        const t0 = performance.now();
+        this.gpu = new GpuVolume(this.vol, isAndroid() ? GPU_MAX_DIM.celular : GPU_MAX_DIM.escritorio);
+        this.reg.add(this.gpu.mesh);
+        const [x, y, z] = this.gpu.dims;
+        this.gpuInfo = `Volumen en la GPU: ${x}×${y}×${z} (${((performance.now() - t0) / 1000).toFixed(1)} s).`;
+        framed = true;
+      }
+      this.gpu.setPreset(this.gpuPreset, this.gpuShift);
+      this.gpu.setOpacity(this.gpuOpacity);
+      this.gpu.setQuality(this.gpuQuality);
+      this.gpu.mesh.visible = true;
+      this.show3d = true;
+      this.anchor.visible = true;
+      if (framed) this.d.viewer.frameObject(this.gpu.mesh);
+    } catch (e) {
+      this.gpuOn = false;
+      this.disposeGpu();
+      this.gpuInfo = `No se pudo mostrar el volumen en la GPU: ${(e as Error).message}`;
+    }
+  }
+
+  /** Quita el volumen y todo lo que depende de él (para «Nuevo caso»). */
+  clearVolume(): void {
+    this.disposeGpu();
+    this.gpuOn = false;
+    this.gpuInfo = "";
+    if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
+    this.isoInfo = "";
+    this.vol = null;
+    this.volName = "";
+    this.base = new Matrix4();
+    this.delta = { ...ZERO };
+    this.applyReg();
+    this.analysis = null;
+    this.anchor.visible = false;
+    this.d.volumeChanged?.();
+    this.d.rerender();
   }
 
   /** Se abrió otro modelo: el volumen sigue (es del paciente), pero hay que volver a centrarlo si no había registro. */
@@ -293,6 +358,8 @@ export class CbctController {
     this.cursor = [Math.floor(vol.nx / 2), Math.floor(vol.ny / 2), Math.floor(vol.nz / 2)];
     if (this.iso) { this.reg.remove(this.iso); this.iso.geometry.dispose(); this.iso = null; }
     this.isoInfo = "";
+    this.disposeGpu();
+    this.gpuInfo = "";
     // Si no había un registro guardado (caso abierto), se centra el volumen sobre los modelos.
     if (this.base.equals(new Matrix4()) && this.screws.length === 0) this.centerOnModels();
     this.applyReg();
@@ -790,6 +857,15 @@ export class CbctController {
       <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-surf" ${this.busy ? "disabled" : ""}>Generar superficie</button>
         <label class="chk"><input type="checkbox" id="cb-show" ${this.show3d ? "checked" : ""}/> Ver CBCT en 3D</label></div>
       <div class="sub">${esc(this.isoInfo)}</div>
+      <h3>Volumen 3D (alta calidad)</h3>
+      <p class="sub">Se gira, acerca y mueve igual que los modelos y queda alineado con ellos por el registro.</p>
+      <div class="row" style="flex-wrap:wrap"><label class="chk"><input type="checkbox" id="gv-on" ${this.gpuOn ? "checked" : ""}/> Ver volumen 3D</label></div>
+      <div class="row"><span class="grow sub">Aspecto</span><select id="gv-preset">${Object.entries(VR_PRESETS).map(([k, p]) => `<option value="${k}" ${k === this.gpuPreset ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+      <div class="row"><span class="grow sub">Umbral (HU)</span><input type="range" id="gv-shift" min="-600" max="900" step="25" value="${this.gpuShift}" class="grow"/></div>
+      <div class="row"><span class="grow sub">Opacidad</span><input type="range" id="gv-op" min="0.1" max="1" step="0.05" value="${this.gpuOpacity}" class="grow"/></div>
+      <div class="row"><span class="grow sub">Calidad</span><select id="gv-q"><option value="1" ${this.gpuQuality === 1 ? "selected" : ""}>Alta</option><option value="2" ${this.gpuQuality === 2 ? "selected" : ""}>Rápida</option></select></div>
+      <div class="sub">${esc(this.gpuInfo)}</div>
+      <p class="sub">El volumen se dibuja sobre los modelos: para verlos juntos bajá la opacidad. «Rayos X» y «Máxima densidad» se ven sobre fondo negro.</p>
       <h3>Cortes</h3>
       <div class="row" style="flex-wrap:wrap"><button class="btn small primary" id="cb-full">Pantalla completa y medir</button><button class="btn small primary" id="cb-multi">Todos los cortes y volumen</button></div>
       <div class="row"><span class="grow sub">Ventana</span><select id="cb-win">${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}" ${k === this.win ? "selected" : ""}>${w.label}</option>`).join("")}</select></div>
@@ -902,6 +978,11 @@ export class CbctController {
       this.show3d = (e.target as HTMLInputElement).checked;
       this.anchor.visible = this.show3d;
     });
+    q<HTMLInputElement>("#gv-on")!.addEventListener("change", (e) => { this.gpuOn = (e.target as HTMLInputElement).checked; this.syncGpu(); this.d.rerender(); });
+    q<HTMLSelectElement>("#gv-preset")!.addEventListener("change", (e) => { this.gpuPreset = (e.target as HTMLSelectElement).value; this.syncGpu(); });
+    q<HTMLInputElement>("#gv-shift")!.addEventListener("input", (e) => { this.gpuShift = Number((e.target as HTMLInputElement).value); this.syncGpu(); });
+    q<HTMLInputElement>("#gv-op")!.addEventListener("input", (e) => { this.gpuOpacity = Number((e.target as HTMLInputElement).value); this.syncGpu(); });
+    q<HTMLSelectElement>("#gv-q")!.addEventListener("change", (e) => { this.gpuQuality = Number((e.target as HTMLSelectElement).value); this.syncGpu(); });
     q<HTMLSelectElement>("#cb-win")!.addEventListener("change", (e) => {
       this.win = (e.target as HTMLSelectElement).value;
       this.drawAll();

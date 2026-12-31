@@ -156,6 +156,7 @@ $("#app").innerHTML = `
     <div class="brand" data-tauri-drag-region><img src="./icono.png" alt=""/><span><span class="dory">Dory</span><span class="cast">Cast</span></span></div>
     <button class="btn" id="open-upper">Abrir superior</button>
     <button class="btn" id="open-lower">Abrir inferior</button>
+    <button class="btn" id="new-case" title="Descartar el caso actual y empezar de cero">Nuevo caso</button>
     <button class="btn" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
     <button class="btn" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
     <button class="btn" id="report" title="Informe del caso en PDF (Ctrl+P)">Informe (PDF)</button>
@@ -1046,6 +1047,8 @@ function loadModelBuffer(buf: ArrayBuffer, name: string, arch: Arch): void {
   {
     const model = parseModel(buf, name);
     if (state.brush.arch === arch) stopBrush();
+    // Primero se descarta el segmentado viejo: si algo repinta durante la carga, no debe usar colores de otro modelo.
+    delete state.seg[arch];
     viewer.setModel(arch, model.geometry, model.hasColors);
     occlusion = null;
     delete bites.right;
@@ -1138,11 +1141,11 @@ interface CaseData {
   occlusion?: { pose: number[]; info: string };
 }
 
-async function saveCase(): Promise<void> {
+async function saveCase(): Promise<boolean> {
   const arches = (["upper", "lower"] as Arch[]).filter((a) => state.models[a]?.raw);
   if (arches.length === 0) {
     status("No hay nada para guardar: abrí un modelo primero.");
-    return;
+    return false;
   }
   try {
     status("Guardando el caso…");
@@ -1181,9 +1184,72 @@ async function saveCase(): Promise<void> {
     const name = `${base}${CASE_EXTENSION}`;
     const res = await saveFile(name, bytes, "Caso de DoryCast", CASE_EXTENSION);
     status(res === "cancelled" ? "Guardado cancelado." : `Caso guardado como ${name} (${(bytes.length / 1048576).toFixed(1)} MB).`);
+    return res !== "cancelled";
   } catch (err) {
     status(`No se pudo guardar el caso: ${(err as Error).message}`);
+    return false;
   }
+}
+
+// ---------- nuevo caso (empezar de cero) ----------
+
+function newCase(): void {
+  cancelPick();
+  if (state.brush.arch) stopBrush();
+  photoFit.cancel();
+  for (const a of ["upper", "lower"] as Arch[]) {
+    clearSegmentation(a);
+    if (viewer.has(a)) viewer.removeModel(a);
+    delete state.models[a];
+  }
+  clearOcclusion();
+  delete bites.right;
+  delete bites.left;
+  articulator.reset();
+  idb.reset();
+  cbct.reset();
+  cbct.clearVolume();
+  followup.reset();
+  timeline.reset();
+  photo.remove();
+  setup?.importState(undefined);
+  idb.importCustom(undefined);
+  idb.importState(undefined);
+  cbct.importState(undefined);
+  followup.importState(undefined, () => undefined);
+  timeline.importState(undefined);
+  photo.importState(undefined);
+  andrews.importState(undefined);
+  flow.importState(undefined);
+  state.segTeeth = { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] };
+  state.widths = {};
+  state.arcLength = {};
+  state.distances = [];
+  state.arch = null;
+  state.spee = null;
+  state.show = "both";
+  viewer.setOrientation({ upAxis: "Z", flip: false });
+  caseName = "";
+  caseNameAsked = false;
+  refreshEmpty();
+  applyVisibility();
+  renderPanel();
+  status("Caso nuevo: empezá abriendo un modelo.");
+}
+
+function confirmNewCase(): void {
+  if (document.querySelector("#nc-ok")) return;
+  const hay = (["upper", "lower"] as Arch[]).some((a) => state.models[a]);
+  if (!hay) { newCase(); return; }
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.innerHTML = `<div class="box" style="text-align:left;max-width:380px"><h3 style="margin-top:0">¿Empezar un caso nuevo?</h3>
+    <p class="sub">Se descartan los modelos, la segmentación y todo lo hecho en el caso actual. Si no lo guardaste, se pierde.</p>
+    <div style="text-align:right;margin-top:8px"><button class="btn" id="nc-cancel">Cancelar</button> <button class="btn" id="nc-save">Guardar y empezar</button> <button class="btn primary" id="nc-ok">Descartar y empezar</button></div></div>`;
+  modal.addEventListener("click", (e) => { if (e.target === modal || (e.target as HTMLElement).id === "nc-cancel") modal.remove(); });
+  modal.querySelector("#nc-ok")!.addEventListener("click", () => { modal.remove(); newCase(); });
+  modal.querySelector("#nc-save")!.addEventListener("click", async () => { modal.remove(); if (await saveCase()) newCase(); });
+  document.body.appendChild(modal);
 }
 
 async function openCase(bytes: Uint8Array): Promise<void> {
@@ -1248,6 +1314,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
 }
 
 $("#save-case").addEventListener("click", () => void saveCase());
+$("#new-case").addEventListener("click", confirmNewCase);
 $("#report").addEventListener("click", () => void saveReport());
 $("#open-case").addEventListener("click", () => {
   caseInput.click();
