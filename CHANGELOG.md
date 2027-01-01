@@ -8,6 +8,13 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Cefalometría lateral (pestaña nueva en Medidas): abrí una telerradiografía, calibrá con una regla, marcá los puntos y mirá las medidas de Ricketts, Harvold, Jarabak, McNamara y Steiner con sus normas por edad, el biotipo facial y el patrón esquelético sugerido. Se guarda en el .dory.
+- «Abrir carpeta del caso…» (menú Caso): carga modelos, bucales y CBCT de una carpeta de una vez.
+- Dentición mixta (Tanaka-Johnston) en Medidas > Espacio, también en el informe.
+- CBCT: el registro automático ignora las zonas con metal (ajustable) y hay un «Mapa de error sobre la superficie» (verde = ajusta bien).
+- Volumen 3D: aspecto «Color por densidad».
+- Registro de errores: si algo falla aparece «⚠ N errores» abajo; se puede copiar para enviarlo.
+- Guía `docs/VALIDACION.md` para documentar pruebas de exactitud.
 - Oclusión sin escaneos bucales: «Calcular oclusión desde el CBCT» (experimental, aproximada: ver el aviso en pantalla).
 - Raíces desde el CBCT: «Afinar con el CBCT» ahora sigue la raíz con su curvatura (no solo una recta) y la usa para medir la cercanía a tornillos y cortes. Experimental.
 - Todas las ventanas de herramientas tienen secciones que se pliegan: queda abierta la primera que se puede usar y el resto cerradas (se recuerda lo que abrís).

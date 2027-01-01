@@ -54,6 +54,27 @@ export interface VrPreset {
   alpha: number;
   /** Color (RGB 0-255) del material. */
   color: [number, number, number];
+  /** Pinta según la densidad (HU) en vez de un solo color: esponjoso azul/verde, cortical amarillo, esmalte naranja, metal magenta. */
+  byDensity?: boolean;
+}
+
+/** Paradas de la escala de color por densidad (HU → RGB 0-255). Debe coincidir con `densityRamp` del sombreador de gpuVolume. */
+export const DENSITY_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0, 70, 100, 230], [450, 60, 200, 120], [850, 250, 220, 60], [1400, 255, 140, 50], [2200, 255, 250, 245], [3000, 235, 60, 205],
+];
+
+/** Color (RGB 0-255) de una densidad en HU, interpolado entre las paradas. */
+export function densityColor(hu: number): [number, number, number] {
+  const S = DENSITY_STOPS;
+  if (hu <= S[0][0]) return [S[0][1], S[0][2], S[0][3]];
+  for (let i = 1; i < S.length; i++) {
+    if (hu <= S[i][0]) {
+      const a = S[i - 1], b = S[i], t = (hu - a[0]) / (b[0] - a[0]);
+      return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
+    }
+  }
+  const e = S[S.length - 1];
+  return [e[1], e[2], e[3]];
 }
 
 export const VR_PRESETS: Record<string, VrPreset> = {
@@ -61,6 +82,7 @@ export const VR_PRESETS: Record<string, VrPreset> = {
   raices: { label: "Dientes y raíces", mode: "volume", from: 900, to: 1800, alpha: 0.95, color: [250, 244, 224] },
   rayosx: { label: "Rayos X (densidad)", mode: "xray", from: 150, to: 2000, alpha: 1, color: [255, 255, 255] },
   mip: { label: "Máxima densidad", mode: "mip", from: 150, to: 2300, alpha: 1, color: [255, 255, 255] },
+  densidad: { label: "Color por densidad", mode: "volume", from: 250, to: 1100, alpha: 0.85, color: [236, 228, 205], byDensity: true },
   piel: { label: "Piel y tejido blando", mode: "volume", from: -150, to: 250, alpha: 0.35, color: [226, 180, 160] },
 };
 
@@ -147,7 +169,9 @@ export function renderVolume(v: VrVolume, o: VrOptions): Uint8ClampedArray {
           let lam = 0.55;
           if (gl > 1e-6) lam = 0.35 + 0.65 * Math.max(0, (-(gx * L[0] + gy * L[1] + gz * L[2])) / (gl * ll));
           const c = alpha * trans;
-          r += cr * lam * c; g += cg * lam * c; bl += cb * lam * c;
+          let sr = cr, sg = cg, sb = cb;
+          if (o.preset.byDensity) [sr, sg, sb] = densityColor(v.lo + (val / 255) * (v.hi - v.lo));
+          r += sr * lam * c; g += sg * lam * c; bl += sb * lam * c;
           trans *= 1 - alpha;
           if (trans < 0.03) break;
         }

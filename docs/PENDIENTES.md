@@ -50,4 +50,5 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Oclusión desde el CBCT sin bucales (31/12)**: hecha como experimental. En Hilda difirió 1–2,5 mm y 2–7° de la oclusión con bucales (umbral 1400 falló). Para mejorarla hacen falta más casos con CBCT cerrado y bucales; probar un umbral/detalle propio para dientes y limitar el ajuste a coronas.
 - [ ] **Instalador con asistente en la compilación común (31/12)**: agregado a `build.yml`; falta subir ese archivo a mano y ver la primera corrida (no se pudo probar aquí).
 - [ ] Secciones plegables: sin prueba automática de interfaz; probadas en el navegador, no en celular real.
-
+- [ ] **Lote del 1/1**: validar con un CBCT real el filtro de metal y el mapa de error; probar Tanaka-Johnston con un caso de dentición mixta; probar «Abrir carpeta» con una carpeta con DICOM y en Android (el selector de carpetas del celular puede no existir).
+- [ ] **Cefalometría (1/1)**: hecha la base (puntos, medidas, normas, VERT, patrón, calibración, editor). Falta: probar con una radiografía real y en celular; pasar el trazado al informe PDF; regla libre; dibujar el trazado sobre la imagen exportada; cefalometría desde el CBCT (radiografía lateral generada + vía aérea).

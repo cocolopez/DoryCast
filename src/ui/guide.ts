@@ -84,6 +84,15 @@ export const GUIDES: Record<GuideKey, GuideInfo> = {
       "En la curva de Spee, pulsá Enter o <b>Terminar</b> al llegar al último punto.",
     ],
   },
+  cefa: {
+    steps: [
+      "Tocá <b>Abrir</b> y elegí la telerradiografía lateral (JPG o PNG). Poné la edad del paciente.",
+      "Tocá <b>Abrir el editor de trazado</b>. Primero <b>Calibrar con una regla</b>: marcá dos puntos de la regla de la radiografía e indicá cuántos mm hay entre ellos.",
+      "Elegí el estudio (Steiner, Ricketts…) y marcá los puntos que pide la lista, uno por uno. Podés arrastrar un punto para corregirlo.",
+      "Mirá la pestaña <b>Resultados</b>: cada medida con su norma, el biotipo facial y el patrón esquelético sugerido.",
+    ],
+    tip: "Sin calibrar salen solo los ángulos; las medidas en mm necesitan la escala.",
+  },
   cementado: {
     steps: [
       "Segmentá la arcada (herramienta Segmentar) para que cada diente tenga su número.",

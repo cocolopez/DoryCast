@@ -97,3 +97,33 @@ export function spaceAnalysis(availableMm: number, widths: Widths, teeth: readon
   if (needed === null) return null;
   return { available: availableMm, needed, discrepancy: availableMm - needed };
 }
+
+/** Caninos y premolares (los que en la dentición mixta todavía no salieron) de cada arcada. */
+export const CANINES_PREMOLARS: Record<"upper" | "lower", readonly number[]> = { upper: [13, 14, 15, 23, 24, 25], lower: [43, 44, 45, 33, 34, 35] };
+/** Los cuatro incisivos inferiores: base de la estimación de Tanaka-Johnston. */
+export const LOWER_INCISORS = [42, 41, 31, 32] as const;
+
+/** Tanaka-Johnston: ancho de canino + 2 premolares de UN lado = (suma de los 4 incisivos inferiores) / 2 + 11,0 mm (superior) o 10,5 mm (inferior). */
+export function tanakaJohnston(lowerIncisorsSum: number, upper: boolean): number {
+  return lowerIncisorsSum / 2 + (upper ? 11.0 : 10.5);
+}
+
+export interface MixedSpaceResult extends SpaceResult {
+  /** Estimación de canino + premolares de cada lado (mm). */
+  estimatedPerSide: number;
+}
+
+/**
+ * Discrepancia de espacio en dentición mixta: los dientes que ya salieron se miden y el canino y los premolares de cada lado se
+ * estiman con Tanaka-Johnston. Hacen falta los 4 incisivos inferiores y los demás dientes de la arcada (de 6 a 6, sin caninos ni
+ * premolares). Devuelve null si falta algún ancho.
+ */
+export function spaceAnalysisMixed(availableMm: number, widths: Widths, teeth: readonly number[], upper: boolean): MixedSpaceResult | null {
+  const inc = sumWidths(widths, LOWER_INCISORS);
+  const skip = CANINES_PREMOLARS[upper ? "upper" : "lower"];
+  const measured = sumWidths(widths, teeth.filter((t) => !skip.includes(t)));
+  if (inc === null || measured === null) return null;
+  const perSide = tanakaJohnston(inc, upper);
+  const needed = measured + 2 * perSide;
+  return { available: availableMm, needed, discrepancy: availableMm - needed, estimatedPerSide: perSide };
+}

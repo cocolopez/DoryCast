@@ -10,6 +10,7 @@ import { initJ2k } from "../cbct/j2k";
 import { initJls } from "../cbct/jls";
 import { DEFAULT_ISO, ISO_DETAIL, buildIsosurface } from "../cbct/isosurface";
 import { fitRigid, icp, rmsError } from "../cbct/registration";
+import { errorColor, resumenError, withoutMetal } from "../cbct/errorMap";
 import {
   DEFAULT_THRESHOLDS, SCREW_PRESETS, ScrewAnalysis, ScrewThresholds, ScrewState, analyzeScrew, perpendiculars, screwDirection, screwGeometry, screwTip,
 } from "../cbct/screws";
@@ -107,6 +108,11 @@ export class CbctController {
   private pairs: { model: V3; cbct: V3 }[] = [];
   private pendingModel: V3 | null = null;
   private regInfo = "";
+  /** Registro: ignorar zonas metálicas (HU por encima del umbral) y mapa de error sobre la superficie. */
+  private ignoreMetal = true;
+  private metalHU = 3000;
+  private errMapOn = false;
+  private errInfo = "";
   private mode: Mode = "idle";
   private screws: ScrewState[] = [];
   private nextId = 1;
@@ -316,6 +322,9 @@ export class CbctController {
 
   // ---------- carga del volumen ----------
 
+  /** Abre los archivos DICOM de una carpeta (o un multiframe grande) como CBCT. */
+  openDicomFiles(files: File[]): Promise<void> { return this.loadFiles(files); }
+
   private async loadFiles(files: File[]): Promise<void> {
     const nombre = files[0]?.webkitRelativePath?.split("/")[0] || files[0]?.name || "CBCT";
     if (this.busy) return;
@@ -426,7 +435,12 @@ export class CbctController {
       if (this.rootTimer) clearTimeout(this.rootTimer);
       this.rootTimer = setTimeout(() => this.refreshRootMeshes(), 300);
     }
+    if (this.errMapOn) {
+      if (this.errTimer) clearTimeout(this.errTimer);
+      this.errTimer = setTimeout(() => { this.updateErrorMap(); this.d.rerender(); }, 500);
+    }
   }
+  private errTimer: ReturnType<typeof setTimeout> | null = null;
   private rootTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Reparte la transformación calculada en base + ajuste fino en cero. */
@@ -459,17 +473,59 @@ export class CbctController {
     const pts: V3[] = [];
     const stride = Math.max(1, Math.floor(pos.length / 3 / 4000));
     for (let i = 0; i < pos.length / 3; i += stride) pts.push([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]);
+    let usable = pts, dropped = 0;
+    if (this.ignoreMetal && this.vol) {
+      const vol = this.vol;
+      usable = withoutMetal(pts, (p) => sampleHU(vol, p), this.metalHU);
+      dropped = pts.length - usable.length;
+      if (usable.length < 200) { usable = pts; dropped = 0; } // casi todo es «metal»: el umbral no sirve para este estudio
+    }
     let best: { rms: number; m: Matrix4; used: number } | null = null;
     for (const g of target) {
       const bvh = (g as unknown as { boundsTree: MeshBVH }).boundsTree;
       if (!bvh) continue;
-      const r = icp(pts, bvh, this.regMatrix(), { maxDist: 2.5, trim: 0.5, iterations: 40 });
+      const r = icp(usable, bvh, this.regMatrix(), { maxDist: 2.5, trim: 0.5, iterations: 40 });
       if (!best || r.rms < best.rms) best = { rms: r.rms, m: r.matrix, used: r.used };
     }
     if (!best || !isFinite(best.rms)) return this.msg("El ICP no encontró superficie en común: acercá primero el CBCT a los modelos (pares de puntos o ajuste fino).");
     this.setBase(best.m);
-    this.regInfo = `ICP: error medio ${fmt(best.rms, 2)} mm con el ${fmt(best.used * 100, 0)} % de los puntos. Revisalo en 3D: solo mejora un registro que ya está cerca.`;
+    this.regInfo = `ICP: error medio ${fmt(best.rms, 2)} mm con el ${fmt(best.used * 100, 0)} % de los puntos${dropped ? ` (se ignoraron ${fmt((dropped / pts.length) * 100, 0)} % por metal)` : ""}. Revisalo en 3D: solo mejora un registro que ya está cerca.`;
     this.d.rerender();
+  }
+
+  /** Pinta la superficie del CBCT según la distancia a los modelos (verde = calza, rojo = lejos); lo que está lejos de los modelos queda gris. */
+  private updateErrorMap(): void {
+    if (!this.iso) return;
+    const geo = this.iso.geometry, mat = this.iso.material as MeshPhongMaterial;
+    if (!this.errMapOn) {
+      geo.deleteAttribute("color");
+      mat.vertexColors = false;
+      mat.needsUpdate = true;
+      this.errInfo = "";
+      return;
+    }
+    const bvhs = (["upper", "lower"] as Arch[]).map((a) => (this.d.viewer.getGeometry(a) as unknown as { boundsTree?: MeshBVH } | null)?.boundsTree).filter((b): b is MeshBVH => !!b);
+    if (!bvhs.length) { this.errInfo = "Cargá un modelo para ver el mapa de error."; return; }
+    const pos = geo.getAttribute("position");
+    const col = new Float32Array(pos.count * 3);
+    const M = this.regMatrix();
+    const tgt = { point: new Vector3(), distance: 0, faceIndex: 0 };
+    const p = new Vector3();
+    const dists: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i).applyMatrix4(M);
+      let d = Infinity;
+      for (const b of bvhs) { const h = b.closestPointToPoint(p, tgt as never, 0, 3); if (h && h.distance < d) d = h.distance; }
+      if (d === Infinity) { col[3 * i] = col[3 * i + 1] = col[3 * i + 2] = 0.72; continue; }
+      const c = errorColor(d);
+      col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+      dists.push(d);
+    }
+    geo.setAttribute("color", new BufferAttribute(col, 3));
+    mat.vertexColors = true;
+    mat.needsUpdate = true;
+    const r = resumenError(dists);
+    this.errInfo = r.n ? `Distancia entre la superficie del CBCT y los modelos (zona en común, ${r.n} puntos): media ${fmt(r.media, 2)} mm, el 95 % por debajo de ${fmt(r.p95, 2)} mm. Verde ≤ 0,3 mm, rojo ≥ 1,5 mm, gris = fuera de los modelos.` : "La superficie no está a menos de 3 mm de los modelos: acercalos primero.";
   }
 
   private markerAt(parent: Group, p: V3, color: string): void {
@@ -515,6 +571,7 @@ export class CbctController {
         (g as unknown as { computeBoundsTree(): void }).computeBoundsTree();
         this.iso = new Mesh(g, new MeshPhongMaterial({ color: "#e9e2cf", shininess: 25, specular: 0x222222, transparent: this.isoOpacity < 1, opacity: this.isoOpacity }));
         this.reg.add(this.iso);
+        if (this.errMapOn) this.updateErrorMap();
         this.isoInfo = `Superficie lista: ${r.triangles.toLocaleString("es-AR")} triángulos (1 de cada ${r.step} vóxeles) · ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
         this.msg(this.isoInfo);
         this.show3d = true; // al generar una superficie nueva se muestra
@@ -948,6 +1005,11 @@ export class CbctController {
         <button class="btn small" id="cb-clearpairs" ${this.pairs.length ? "" : "disabled"}>Borrar pares</button>
       </div>
       <div class="sub">${esc(this.regInfo)}</div>
+      <div class="row" style="flex-wrap:wrap">
+        <label class="chk"><input type="checkbox" id="cb-nometal" ${this.ignoreMetal ? "checked" : ""}/> Ignorar zonas con metal en el ICP, desde</label>
+        <input type="number" id="cb-metalhu" min="500" max="8000" step="100" value="${this.metalHU}" style="width:64px"/> <span class="sub">HU</span></div>
+      <div class="row" style="flex-wrap:wrap"><label class="chk"><input type="checkbox" id="cb-errmap" ${this.errMapOn ? "checked" : ""} ${this.iso ? "" : "disabled"}/> Mapa de error sobre la superficie</label></div>
+      ${this.errMapOn ? `<div class="sub">${esc(this.errInfo)}</div>` : ""}
       ${slider("tx", "Mover X", -40, 40, 0.1, "mm")}${slider("ty", "Mover Y", -40, 40, 0.1, "mm")}${slider("tz", "Mover Z", -40, 40, 0.1, "mm")}
       ${slider("rx", "Girar X", -180, 180, 0.5, "°")}${slider("ry", "Girar Y", -180, 180, 0.5, "°")}${slider("rz", "Girar Z", -180, 180, 0.5, "°")}`, true);
   }
@@ -1079,6 +1141,9 @@ export class CbctController {
     q("#cb-pair")!.addEventListener("click", () => this.setMode(this.mode === "idle" ? "pairModel" : "idle", this.mode === "idle" ? "Hacé clic sobre el modelo de escaneo (un punto fácil de reconocer)." : "Marcado cancelado."));
     q("#cb-fit")!.addEventListener("click", () => this.computeFromPairs());
     q("#cb-icp")!.addEventListener("click", () => this.refineIcp());
+    q<HTMLInputElement>("#cb-nometal")!.addEventListener("change", (e) => (this.ignoreMetal = (e.target as HTMLInputElement).checked));
+    q<HTMLInputElement>("#cb-metalhu")!.addEventListener("change", (e) => { const v = Number((e.target as HTMLInputElement).value); if (isFinite(v) && v >= 500) this.metalHU = v; });
+    q<HTMLInputElement>("#cb-errmap")!.addEventListener("change", (e) => { this.errMapOn = (e.target as HTMLInputElement).checked; this.updateErrorMap(); this.d.rerender(); });
     q("#cb-center")!.addEventListener("click", () => { this.centerOnModels(); this.applyReg(); this.regInfo = "CBCT centrado sobre los modelos (sin giro)."; this.d.rerender(); });
     q("#cb-clearpairs")!.addEventListener("click", () => { this.pairs = []; this.pendingModel = null; this.refreshMarkers(); this.refreshModelMarkers(); this.d.rerender(); });
     h.querySelectorAll<HTMLInputElement>("input[data-d]").forEach((inp) =>

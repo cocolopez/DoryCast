@@ -36,11 +36,23 @@ uniform float uTo;
 uniform float uAlpha;
 uniform vec3 uColor;
 uniform vec3 uColorHi;
+uniform int uByDensity;
 uniform int uMode;       // 0 volumen, 1 rayos X, 2 máxima densidad
 uniform float uStep;     // mm entre muestras
 uniform float uOpacity;
 uniform vec3 uTexel;     // 1 / dimensiones de la textura
 
+vec3 densityRamp(float h) {
+  vec3 c0 = vec3(70.0, 100.0, 230.0), c1 = vec3(60.0, 200.0, 120.0), c2 = vec3(250.0, 220.0, 60.0);
+  vec3 c3 = vec3(255.0, 140.0, 50.0), c4 = vec3(255.0, 250.0, 245.0), c5 = vec3(235.0, 60.0, 205.0);
+  vec3 c = c0;
+  c = mix(c, c1, clamp(h / 450.0, 0.0, 1.0));
+  c = mix(c, c2, clamp((h - 450.0) / 400.0, 0.0, 1.0));
+  c = mix(c, c3, clamp((h - 850.0) / 550.0, 0.0, 1.0));
+  c = mix(c, c4, clamp((h - 1400.0) / 800.0, 0.0, 1.0));
+  c = mix(c, c5, clamp((h - 2200.0) / 800.0, 0.0, 1.0));
+  return c / 255.0;
+}
 float hu(float t) { return uLo + t * (uHi - uLo); }
 float samp(vec3 p) { return texture(uVol, p / uSize).r; }
 
@@ -79,6 +91,7 @@ void main() {
           samp(p + vec3(0.0, 0.0, eps.z)) - samp(p - vec3(0.0, 0.0, eps.z)));
         float gl = length(g);
         vec3 col = mix(uColor, uColorHi, clamp((h - uFrom) / max((uTo - uFrom) * 2.2, 1.0), 0.0, 1.0));
+        if (uByDensity == 1) col = densityRamp(h);
         float lam = 0.6;
         float spec = 0.0;
         if (gl > 1e-5) {
@@ -149,6 +162,7 @@ export class GpuVolume {
         uColor: { value: new Vector3(0.93, 0.89, 0.8) },
         uColorHi: { value: new Vector3(1, 0.98, 0.93) },
         uMode: { value: 0 },
+        uByDensity: { value: 0 },
         uStep: { value: Math.min(v.sx, v.sy, v.sz) * 0.6 },
         uOpacity: { value: 1 },
         uTexel: { value: new Vector3(1 / v.nx, 1 / v.ny, 1 / v.nz) },
@@ -189,6 +203,7 @@ export class GpuVolume {
     u.uTo.value = p.to + shift;
     u.uAlpha.value = p.alpha;
     u.uMode.value = p.mode === "xray" ? 1 : p.mode === "mip" ? 2 : 0;
+    u.uByDensity.value = p.byDensity ? 1 : 0;
     const c = p.color;
     (u.uColor.value as Vector3).set(c[0] / 255, c[1] / 255, c[2] / 255);
     (u.uColorHi.value as Vector3).set(Math.min(1, c[0] / 255 + 0.07), Math.min(1, c[1] / 255 + 0.09), Math.min(1, c[2] / 255 + 0.13));

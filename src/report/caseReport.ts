@@ -16,6 +16,8 @@ export interface ReportData {
   occlusion?: { overjet: number; overbite: number };
   spee?: number;
   arcLength?: { arch: string; mm: number }[];
+  /** Espacio calculado en dentición mixta (Tanaka-Johnston). */
+  mixedDentition?: boolean;
   setup?: { arch: string; stages: number; features: number; moves: { fdi: number; mesial: number; buccal: number; extrusion: number; rotation: number; angulation: number; torque: number }[] }[];
   brackets?: { arch: string; prescription: string; adhesive: number; custom?: string; rows: { fdi: number; height: number; torque: number; tip: number; gap: number }[] }[];
   screws?: {
@@ -216,6 +218,7 @@ export function buildCaseReport(d: ReportData): Uint8Array {
       L.table([{ t: "Bolton", w: 1.3 }, { t: "Superior", w: 1 }, { t: "Inferior", w: 1 }, { t: "Relación", w: 2.2 }, { t: "Resultado", w: 2 }], [boltonLine("Anterior (3-3)", d.bolton.anterior), boltonLine("Total (6-6)", d.bolton.overall)]);
     const kv: string[][] = [];
     for (const a of d.arcLength ?? []) kv.push([`Largo de arcada — ${a.arch}`, `${f(a.mm)} mm`]);
+    if (d.mixedDentition) kv.push(["Dentición", "Mixta (canino y premolares estimados con Tanaka-Johnston)"]);
     if (d.occlusion) kv.push(["Resalte (overjet)", `${f(d.occlusion.overjet)} mm`], ["Sobremordida (overbite)", `${f(d.occlusion.overbite)} mm`]);
     if (d.spee !== undefined) kv.push(["Curva de Spee", `${f(d.spee)} mm`]);
     if (kv.length) L.table([{ t: "Medida", w: 3 }, { t: "Valor", w: 1.5, right: true }], kv);

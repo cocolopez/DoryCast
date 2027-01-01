@@ -8,6 +8,8 @@ import {
   boltonRatio,
   computeBolton,
   spaceAnalysis,
+  spaceAnalysisMixed,
+  tanakaJohnston,
   BOLTON_NORMS,
 } from "../src/analysis/bolton";
 import { archForm, classifyArchForm, speeDepth } from "../src/analysis/arch";
@@ -135,3 +137,32 @@ describe("Oclusión", () => {
     expect(r.overbite).toBeCloseTo(2);
   });
 });
+
+describe("Tanaka-Johnston (dentición mixta)", () => {
+  it("estima canino + premolares de cada lado: mitad de los 4 incisivos inferiores + 11,0 (superior) o 10,5 (inferior)", () => {
+    expect(tanakaJohnston(23, true)).toBeCloseTo(22.5, 6);
+    expect(tanakaJohnston(23, false)).toBeCloseTo(22.0, 6);
+    expect(tanakaJohnston(21.6, false)).toBeCloseTo(21.3, 6);
+  });
+
+  it("discrepancia mixta: mide lo que salió (incisivos y 1.os molares) y estima el resto", () => {
+    const w: Record<number, number> = { 42: 5.8, 41: 5.4, 31: 5.4, 32: 5.8, 16: 10.2, 12: 6.5, 11: 8.5, 21: 8.5, 22: 6.5, 26: 10.2 };
+    const r = spaceAnalysisMixed(95, w, UPPER_TEETH, true)!;
+    const inc = 5.8 + 5.4 + 5.4 + 5.8; // 22,4
+    const perSide = inc / 2 + 11;
+    expect(r.estimatedPerSide).toBeCloseTo(perSide, 6);
+    expect(r.needed).toBeCloseTo(10.2 + 6.5 + 8.5 + 8.5 + 6.5 + 10.2 + 2 * perSide, 6);
+    expect(r.discrepancy).toBeCloseTo(95 - r.needed, 6);
+    // inferior: usa 10,5
+    const wi = { ...w, 46: 11, 36: 11 } as Record<number, number>;
+    const ri = spaceAnalysisMixed(80, wi, LOWER_TEETH, false)!;
+    expect(ri.estimatedPerSide).toBeCloseTo(inc / 2 + 10.5, 6);
+    expect(ri.needed).toBeCloseTo(11 + 5.8 + 5.4 + 5.4 + 5.8 + 11 + 2 * (inc / 2 + 10.5), 6);
+  });
+
+  it("sin los incisivos inferiores o sin algún diente medido no inventa números", () => {
+    expect(spaceAnalysisMixed(90, { 16: 10, 12: 6, 11: 8, 21: 8, 22: 6, 26: 10 }, UPPER_TEETH, true)).toBeNull();
+    expect(spaceAnalysisMixed(90, { 42: 5, 41: 5, 31: 5, 32: 5 }, UPPER_TEETH, true)).toBeNull();
+  });
+});
+

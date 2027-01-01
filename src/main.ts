@@ -27,6 +27,7 @@ import {
   Widths,
   computeBolton,
   spaceAnalysis,
+  spaceAnalysisMixed,
   BoltonResult,
 } from "./analysis/bolton";
 import { archForm, midpoint, speeDepth } from "./analysis/arch";
@@ -56,6 +57,7 @@ import type { Theme } from "./ui/theme";
 import * as chrome from "./ui/chrome";
 import { createBackHandler } from "./ui/backButton";
 import { readFileBytes } from "./ui/readFile";
+import { describePlan, planCaseFolder } from "./ui/caseFolder";
 import { LAYOUT_LABELS, LayoutManager } from "./ui/layout";
 import { showWelcome, welcomeDone } from "./ui/welcome";
 import { mountViewCube } from "./ui/viewCube";
@@ -81,6 +83,9 @@ import type { MeasureTab } from "./ui/tools";
 import type { Tool } from "./ui/tools";
 import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
 import { SetupController } from "./ui/setupPanel";
+import { ErrorLog } from "./ui/errorLog";
+import { CephController } from "./ui/cephPanel";
+import type { CephSaved } from "./ui/cephPanel";
 import type { SessionInput } from "./setup/session";
 
 // ---------- estado ----------
@@ -128,6 +133,8 @@ const state = {
   models: {} as Partial<Record<Arch, ModelInfo>>,
   widths: {} as Widths,
   arcLength: {} as Partial<Record<Arch, number>>,
+  /** Espacio en dentición mixta: caninos y premolares sin salir se estiman (Tanaka-Johnston). */
+  mixedDentition: false,
   distances: [] as number[],
   occlusion: null as null | { overjet: number; overbite: number },
   arch: null as null | ReturnType<typeof archForm>,
@@ -166,10 +173,13 @@ $("#app").innerHTML = `
         <button data-do="save-case"><b>Guardar caso</b><span>Modelos, segmentación y setup (Ctrl+S)</span></button>
         <button data-do="open-upper" class="menu-sep"><b>Abrir modelo superior…</b><span>.STL o .PLY</span></button>
         <button data-do="open-lower"><b>Abrir modelo inferior…</b><span>.STL o .PLY</span></button>
+        <button data-do="open-folder" class="menu-sep"><b>Abrir carpeta del caso…</b><span>Modelos, bucales y CBCT de una vez</span></button>
       </div>
     </div>
     <button class="btn case-act" id="open-upper">Abrir superior</button>
     <button class="btn case-act" id="open-lower">Abrir inferior</button>
+    <input type="file" id="case-folder" hidden multiple webkitdirectory />
+    <button class="btn case-act" id="open-folder" hidden>Abrir carpeta</button>
     <button class="btn case-act" id="new-case" title="Descartar el caso actual y empezar de cero">Nuevo caso</button>
     <button class="btn case-act" id="open-case" title="Abrir un caso guardado (Ctrl+O)">Abrir caso</button>
     <button class="btn case-act" id="save-case" title="Guardar el caso: modelos, segmentación y setup (Ctrl+S)">Guardar caso</button>
@@ -211,7 +221,7 @@ $("#app").innerHTML = `
       <div class="pickbar" id="pickbar"><span class="dot"></span><div class="txt"><span id="pick-text"></span><span id="pick-hint"></span></div><button class="btn small" id="pick-done" hidden>Terminar</button><button class="btn small" id="pick-undo" title="Quitar el último punto (Retroceso)" disabled>‹ Atrás</button><button class="btn small" id="pick-cancel">Cancelar</button></div>
     </main>
   </div>
-  <footer class="statusbar"><span id="status">Listo</span></footer>
+  <footer class="statusbar"><span id="status">Listo</span><button class="errbtn" id="errbtn" hidden title="Ver el registro de errores"></button></footer>
   <div id="toast"></div>
 `;
 
@@ -223,6 +233,39 @@ const photoFit = new PhotoFit($("#stage"), viewer, () => photo.element, () => { 
     photo.set({ rot: -r.rollDeg });
     if (Math.abs(r.fov - viewer.camera.fov) > 0.01) { viewer.camera.fov = r.fov; viewer.camera.updateProjectionMatrix(); }
   });
+// Registro de errores inesperados (indicador en la barra de estado).
+const errorLog = new ErrorLog();
+window.addEventListener("error", (e) => errorLog.add("error", e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => errorLog.add("promesa", e.reason));
+const refreshErrBtn = (): void => {
+  const b = document.getElementById("errbtn");
+  if (!b) return;
+  b.hidden = errorLog.count === 0;
+  b.textContent = `⚠ ${errorLog.count} ${errorLog.count === 1 ? "error" : "errores"}`;
+};
+errorLog.onChange(refreshErrBtn);
+function showErrorLog(): void {
+  if (document.querySelector("#errlog-modal")) return;
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.id = "errlog-modal";
+  const draw = (): void => {
+    const items = errorLog.list();
+    modal.innerHTML = `<div class="box wide" style="text-align:left"><h3 style="margin-top:0">Registro de errores</h3>
+      <p class="sub">Fallos inesperados de esta sesión. Si algo no anda, tocá «Copiar todo» y pegalo en un mensaje.</p>
+      <pre id="errlog-text" class="errlog">${items.length ? esc(errorLog.format()) : "Sin errores."}</pre>
+      <div style="text-align:right;margin-top:8px"><button class="btn" id="el-copy">Copiar todo</button> <button class="btn" id="el-clear">Limpiar</button> <button class="btn primary" id="el-close">Cerrar</button></div></div>`;
+    modal.querySelector("#el-copy")!.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(errorLog.format(`${navigator.userAgent}`)); status("Registro copiado."); } catch { status("No se pudo copiar; seleccioná el texto a mano."); }
+    });
+    modal.querySelector("#el-clear")!.addEventListener("click", () => { errorLog.clear(); draw(); });
+    modal.querySelector("#el-close")!.addEventListener("click", () => modal.remove());
+  };
+  modal.addEventListener("click", (e) => { if (e.target === modal) modal.remove(); });
+  draw();
+  document.body.appendChild(modal);
+}
+document.getElementById("errbtn")?.addEventListener("click", showErrorLog);
 let toastTimer = 0;
 const status = (msg: string): void => {
   $("#status").textContent = msg;
@@ -260,7 +303,7 @@ const tabHosts = {} as Record<MeasureTab, HTMLElement>;
     h.className = "mtab-host";
     hosts.medidas.appendChild(h);
     tabHosts[t.id] = h;
-    autoFold(h, "medidas-" + t.id);
+    if (t.id !== "cefa") autoFold(h, "medidas-" + t.id); // la cefalometría es corta y sus botones tienen que verse siempre
   }
 }
 
@@ -809,6 +852,7 @@ function collectReport(): ReportData {
   if (state.spee !== null) data.spee = state.spee;
   const arcs = (["upper", "lower"] as Arch[]).filter((a) => state.arcLength[a] !== undefined).map((a) => ({ arch: archName(a), mm: state.arcLength[a]! }));
   if (arcs.length) data.arcLength = arcs;
+  if (state.mixedDentition) data.mixedDentition = true;
   const sv = setup?.exportState();
   if (sv) {
     const out: NonNullable<ReportData["setup"]> = [];
@@ -1210,6 +1254,8 @@ interface CaseData {
   caseName?: string;
   /** Ajuste de oclusión calculado con los escaneos bucales. */
   occlusion?: { pose: number[]; info: string };
+  /** Cefalometría lateral: puntos, escala y edad (la radiografía va como binario). */
+  ceph?: CephSaved;
 }
 
 async function saveCase(): Promise<boolean> {
@@ -1250,6 +1296,8 @@ async function saveCase(): Promise<boolean> {
       }
     }
     if (data.followup) Object.assign(blobs, followup.exportBlobs());
+    const cephOut = ceph.exportState();
+    if (cephOut) { data.ceph = cephOut.data; Object.assign(blobs, cephOut.blobs); }
     const bytes = await encodeCase({ app: APP_NAME, appVersion: APP_VERSION, data, blobs });
     const base = safeFileBase(caseName) || (state.models.upper?.name ?? state.models.lower?.name ?? "caso").replace(/\.[^.]+$/, "");
     const name = `${base}${CASE_EXTENSION}`;
@@ -1288,6 +1336,7 @@ function newCase(): void {
   idb.importState(undefined);
   cbct.importState(undefined);
   followup.importState(undefined, () => undefined);
+  ceph.reset();
   timeline.importState(undefined);
   photo.importState(undefined);
   andrews.importState(undefined);
@@ -1295,6 +1344,7 @@ function newCase(): void {
   state.segTeeth = { upper: [...UPPER_TEETH], lower: [...LOWER_TEETH] };
   state.widths = {};
   state.arcLength = {};
+  state.mixedDentition = false;
   state.distances = [];
   state.arch = null;
   state.spee = null;
@@ -1370,6 +1420,7 @@ async function openCase(bytes: Uint8Array): Promise<void> {
   idb.importState(data.idb);
   cbct.importState(data.cbct);
   followup.importState(data.followup, (k) => blobs[k]);
+  await ceph.importState(data.ceph, blobs["cefalometria.imagen"]);
   timeline.importState(data.timeline);
   photo.importState(data.photo);
   andrews.importState(data.andrews);
@@ -1390,6 +1441,53 @@ $("#report").addEventListener("click", () => void saveReport());
 $("#open-case").addEventListener("click", () => {
   caseInput.click();
 });
+/** Abre de una vez lo que haya en la carpeta de un caso: modelos, bucales, CBCT o un caso guardado. */
+async function openCaseFolder(files: File[]): Promise<void> {
+  const rel = (f: File): string => f.webkitRelativePath || f.name;
+  const plan = planCaseFolder(files.map((f) => ({ name: rel(f), size: f.size, lastModified: f.lastModified })));
+  const folderName = rel(files[0]).split("/")[0] || "caso";
+  status(`Carpeta «${folderName}»: ${describePlan(plan)}.`);
+  try {
+    if (plan.caseFile !== undefined) {
+      await openFile(files[plan.caseFile]);
+    } else {
+      const order: Arch[] = [];
+      for (const m of plan.models.filter((x) => x.role === "upper" || x.role === "lower" || x.role === "model")) {
+        const arch: Arch = m.role === "model" ? (order.includes("upper") ? "lower" : "upper") : (m.role as Arch);
+        order.push(arch);
+        loadModelBuffer(await readFileBytes(files[m.index]), files[m.index].name, arch);
+      }
+      // Bucales: los que dicen derecho/izquierdo van a su lado; los demás se reparten (primero derecho, después izquierdo).
+      const free: BiteSide[] = ["right", "left"];
+      const biteList = plan.models.filter((x) => x.role.startsWith("bite"));
+      for (const m of biteList) {
+        const wanted: BiteSide | null = m.role === "bite-right" ? "right" : m.role === "bite-left" ? "left" : null;
+        const side = wanted && free.includes(wanted) ? wanted : free[0];
+        if (!side) break;
+        free.splice(free.indexOf(side), 1);
+        const f = files[m.index];
+        bites[side] = { name: f.name, bvh: new MeshBVH(parseModel(await readFileBytes(f), f.name).geometry) };
+      }
+      if (viewer.has("upper") && viewer.has("lower") && biteList.length) computeOcclusion();
+    }
+    if (plan.dicom.length) {
+      selectTool("cbct");
+      await cbct.openDicomFiles(plan.dicom.map((i) => files[i]));
+    }
+    if (plan.caseFile === undefined) askCaseName(folderName);
+    renderPanel();
+  } catch (err) {
+    status(`No se pudo abrir la carpeta: ${(err as Error).message}`);
+  }
+}
+$("#open-folder").addEventListener("click", () => $<HTMLInputElement>("#case-folder").click());
+$<HTMLInputElement>("#case-folder").addEventListener("change", (e) => {
+  const inp = e.target as HTMLInputElement;
+  const f = [...(inp.files ?? [])];
+  if (f.length) void openCaseFolder(f);
+  inp.value = "";
+});
+
 const caseInput = $<HTMLInputElement>("#case-file");
 caseInput.addEventListener("change", () => {
   const f = caseInput.files?.[0];
@@ -1445,6 +1543,8 @@ function andrewsInput(arch: Arch): AndrewsInput | null {
   for (const m of seg.metrics) widths[m.fdi] = m.width;
   return { arch: { positions: seg.positions, index: geo.index ? (geo.index.array as ArrayLike<number>) : null, labels: seg.labels, frames, occlusal: seg.up }, widths };
 }
+
+const ceph = new CephController(tabHosts.cefa, { status, esc, changed: () => undefined });
 
 const andrews = new AndrewsController({
   host: hosts.andrews,
@@ -2272,6 +2372,7 @@ function panelMedidas(): void {
     case "espacio": panelEspacio(); break;
     case "oclusion": panelOclusion(); break;
     case "arcada": panelArcada(); break;
+    case "cefa": ceph.render(); break;
   }
 }
 
@@ -2370,13 +2471,14 @@ function panelEspacio(): void {
   const panel = tabHosts.espacio;
   const row = (arch: Arch, label: string, teeth: readonly number[]): string => {
     const len = state.arcLength[arch];
-    const res = len !== undefined ? spaceAnalysis(len, state.widths, teeth) : null;
+    const mixed = state.mixedDentition;
+    const res = len !== undefined ? (mixed ? spaceAnalysisMixed(len, state.widths, teeth, arch === "upper") : spaceAnalysis(len, state.widths, teeth)) : null;
     let result = '<p class="sub">Todavía sin medir.</p>';
-    if (len !== undefined && !res) result = `<p class="sub">Largo del arco: ${mm(len)} · completá los anchos en Bolton.</p>`;
+    if (len !== undefined && !res) result = `<p class="sub">Largo del arco: ${mm(len)} · ${mixed ? "completá en Bolton los 4 incisivos inferiores y los demás dientes que ya salieron (incisivos y primeros molares)." : "completá los anchos en Bolton."}</p>`;
     if (res) {
       const tag = res.discrepancy < 0 ? `<span class="tag warn">Apiñamiento</span>` : `<span class="tag ok">Espacio sobrante</span>`;
       result = `<div class="card"><div class="label">Discrepancia</div><div class="big">${res.discrepancy.toFixed(1)} mm</div>
-        <div class="sub">Disponible ${mm(res.available, 1)} · necesario ${mm(res.needed, 1)}</div><div style="margin-top:6px">${tag}</div></div>`;
+        <div class="sub">Disponible ${mm(res.available, 1)} · necesario ${mm(res.needed, 1)}</div>${"estimatedPerSide" in res ? `<div class="sub">Canino y premolares estimados: ${mm((res as { estimatedPerSide: number }).estimatedPerSide, 1)} por lado</div>` : ""}<div style="margin-top:6px">${tag}</div></div>`;
     }
     const auto = state.seg[arch] ? ` <button class="btn" data-arc-auto="${arch}">Calcular desde la segmentación</button>` : "";
     return `<h3>${label}</h3><button class="btn" data-arc="${arch}">Medir largo del arco</button>${auto}${result}`;
@@ -2385,9 +2487,14 @@ function panelEspacio(): void {
     <h2>Espacio</h2>
     <p class="lead">Espacio disponible frente al necesario. Marcá puntos a lo largo del arco, de mesial del 6 a mesial del 6, pasando por los puntos de contacto.</p>
     ${guideHtml("espacio")}
+    <label class="chk"><input type="checkbox" id="sp-mixed" ${state.mixedDentition ? "checked" : ""}/> Dentición mixta (Tanaka-Johnston)</label>
     ${row("upper", "Superior", UPPER_TEETH)}${row("lower", "Inferior", LOWER_TEETH)}
-    <p class="note">El espacio necesario usa los 12 anchos cargados en Bolton. Negativo = falta lugar.</p>`;
+    <p class="note">${state.mixedDentition ? "En dentición mixta el canino y los premolares que todavía no salieron se estiman: mitad de la suma de los 4 incisivos inferiores + 11,0 mm (superior) o 10,5 mm (inferior), por lado. Es una estimación." : "El espacio necesario usa los 12 anchos cargados en Bolton."} Negativo = falta lugar.</p>`;
   bindGuide(panel, "espacio", renderPanel);
+  panel.querySelector<HTMLInputElement>("#sp-mixed")?.addEventListener("change", (e) => {
+    state.mixedDentition = (e.target as HTMLInputElement).checked;
+    renderPanel();
+  });
   panel.querySelectorAll<HTMLButtonElement>("[data-arc-auto]").forEach((b) =>
     b.addEventListener("click", () => {
       const arch = b.dataset.arcAuto as Arch;
