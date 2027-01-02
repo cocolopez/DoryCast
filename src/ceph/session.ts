@@ -83,3 +83,41 @@ export function resumenTexto(st: CephState): string {
   }
   return out.join("\n");
 }
+
+export interface InformeCefa {
+  estudio: string;
+  edad: string | null;
+  escala: string;
+  grupos: Array<{ titulo: string; filas: Array<{ nombre: string; valor: string; norma: string; clase: string }> }>;
+  vert: string | null;
+  patron: { titulo: string; lineas: string[] } | null;
+  /** puntos marcados */
+  puntos: number;
+}
+
+/** Datos del informe de un estudio, ya formateados (para el PDF). */
+export function informeCefa(st: CephState, estudio: string): InformeCefa | null {
+  const r = resultadosDe(st, estudio);
+  if (!r) return null;
+  const edad = leerEdad(st.edad);
+  const vals = new ValoresCefa(medidasDe(st));
+  const vert = edad !== null ? evaluarVert(edad, vals) : null;
+  const pat = edad !== null ? sugerirPatron(medidasDe(st), edad) : null;
+  return {
+    estudio: r.estudio.nombre,
+    edad: edad !== null ? edadCefaTexto(edad) : null,
+    escala: st.mmPorPx ? `${fmtCefa(st.mmPorPx, 4)} mm/px` : "sin escala (solo ángulos)",
+    grupos: r.grupos.map((g) => ({
+      titulo: g.titulo,
+      filas: g.filas.map((f) => ({
+        nombre: f.nombre,
+        valor: `${fmtCefa(f.valor!, 1)}${f.unidad}`,
+        norma: f.res ? `${fmtCefa(f.res.media, 1)} ± ${fmtCefa(f.res.desv, 1)}` : "",
+        clase: f.res ? `${f.marcas} ${f.res.clase}`.trim() : "",
+      })),
+    })),
+    vert: vert ? `${fmtCefa(vert.total, 2)} → ${vert.clase}` : null,
+    patron: pat ? { titulo: `${NOMBRE_PATRON[pat.patron]} (${textoFirmeza(pat.firmeza)})`, lineas: pat.argumentos } : null,
+    puntos: Object.keys(st.points).length,
+  };
+}

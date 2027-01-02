@@ -85,6 +85,7 @@ import { CASE_EXTENSION, decodeCase, encodeCase } from "./caseFile";
 import { SetupController } from "./ui/setupPanel";
 import { ErrorLog } from "./ui/errorLog";
 import { CephController } from "./ui/cephPanel";
+import { UndercutController } from "./ui/undercutPanel";
 import type { CephSaved } from "./ui/cephPanel";
 import type { SessionInput } from "./setup/session";
 
@@ -303,7 +304,7 @@ const tabHosts = {} as Record<MeasureTab, HTMLElement>;
     h.className = "mtab-host";
     hosts.medidas.appendChild(h);
     tabHosts[t.id] = h;
-    if (t.id !== "cefa") autoFold(h, "medidas-" + t.id); // la cefalometría es corta y sus botones tienen que verse siempre
+    if (t.id !== "cefa" && t.id !== "retencion") autoFold(h, "medidas-" + t.id); // la cefalometría es corta y sus botones tienen que verse siempre
   }
 }
 
@@ -506,6 +507,12 @@ const cbct = new CbctController({
   viewer,
   orderOf: (a) => orderOf(a),
   volumeChanged: () => { refreshEmpty(); askCaseName(""); },
+  sendToCeph: async (png, name, mm) => {
+    await ceph.loadGenerated(png, name, mm);
+    selectTool("medidas");
+    state.measureTab = "cefa";
+    renderPanel();
+  },
   roots: () => {
     const out: RootInput[] = [];
     for (const a of ["upper", "lower"] as Arch[]) {
@@ -1337,6 +1344,7 @@ function newCase(): void {
   cbct.importState(undefined);
   followup.importState(undefined, () => undefined);
   ceph.reset();
+  retention.reset();
   timeline.importState(undefined);
   photo.importState(undefined);
   andrews.importState(undefined);
@@ -1544,7 +1552,15 @@ function andrewsInput(arch: Arch): AndrewsInput | null {
   return { arch: { positions: seg.positions, index: geo.index ? (geo.index.array as ArrayLike<number>) : null, labels: seg.labels, frames, occlusal: seg.up }, widths };
 }
 
-const ceph = new CephController(tabHosts.cefa, { status, esc, changed: () => undefined });
+const retention = new UndercutController({
+  host: tabHosts.retencion, viewer, status, esc,
+  has: (a) => viewer.has(a),
+  labels: (a) => state.seg[a]?.labels ?? null,
+  restoreColors: (a) => viewer.setVertexColors(a, state.seg[a]?.colors ?? null),
+  teeth: (a) => { const sg = state.seg[a]; return sg ? { positions: sg.positions, labels: sg.labels, metrics: sg.metrics } : null; },
+  save: saveFile,
+});
+const ceph = new CephController(tabHosts.cefa, { status, esc, changed: () => undefined, save: saveFile, caseName: () => caseName });
 
 const andrews = new AndrewsController({
   host: hosts.andrews,
@@ -2373,6 +2389,7 @@ function panelMedidas(): void {
     case "oclusion": panelOclusion(); break;
     case "arcada": panelArcada(); break;
     case "cefa": ceph.render(); break;
+    case "retencion": retention.render(); break;
   }
 }
 

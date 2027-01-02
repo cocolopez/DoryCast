@@ -8,6 +8,15 @@ ventana «Hay una versión nueva». Escribí cada cambio en una línea que empie
 ## 0.2.2
 
 ### Nuevo
+- Retención: «Férula oclusal» — cubre la parte alta de los dientes con la cara de mordida plana y alivio de socavados; exporta STL (forma de partida, se ajusta en boca).
+- CBCT: el aviso de cercanía de los microtornillos usa el grosor medido de las raíces cuando se modelaron.
+- CBCT (prototipo): «Modelar la forma de las raíces» — mide el grosor real de cada raíz en el estudio, la muestra en azul en 3D, da su volumen y la exporta en STL.
+- Cefalometría: informe en PDF (radiografía trazada, medidas con normas, biotipo y patrón), exportar la imagen con el trazado en PNG y una regla libre en el editor.
+- CBCT: «Cefalometría desde el CBCT» — genera una telerradiografía lateral calibrada del estudio (se traza en la pestaña Cefalometría) y mide la vía aérea faríngea (volumen, zona más estrecha y área por nivel, teñida en los cortes).
+- Retención: «Retenedor removible (placa)» — placa de acrílico lingual/palatina con alivio de zonas retentivas y arco vestibular de canino a canino; exporta placa y arco en STL (forma de partida, sin ganchos).
+- CBCT: «Conducto mandibular» — marcá puntos sobre el conducto en los cortes y el programa traza el recorrido, marca el agujero mentoniano, muestra tubos en 3D, exporta STL y avisa si un microtornillo queda a menos de 2 mm (orientativo; confirmar en los cortes).
+- Retenedor fijo 3-3 (pestaña Retención): recorrido del alambre lingual de canino a canino sobre los dientes segmentados, con el largo de alambre a cortar, vista 3D y exportación a STL.
+- Pestaña «Retención» en Medidas: mapa de zonas retentivas (socavados) de la arcada, con la profundidad como espesor de bloqueo, y búsqueda de la mejor dirección de remoción.
 - Cefalometría lateral (pestaña nueva en Medidas): abrí una telerradiografía, calibrá con una regla, marcá los puntos y mirá las medidas de Ricketts, Harvold, Jarabak, McNamara y Steiner con sus normas por edad, el biotipo facial y el patrón esquelético sugerido. Se guarda en el .dory.
 - «Abrir carpeta del caso…» (menú Caso): carga modelos, bucales y CBCT de una carpeta de una vez.
 - Dentición mixta (Tanaka-Johnston) en Medidas > Espacio, también en el informe.

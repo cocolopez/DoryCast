@@ -3,7 +3,7 @@
 export type Tool = "flujo" | "modelos" | "segmentar" | "medidas" | "andrews" | "setup" | "articulador" | "cementado" | "seguimiento" | "cbct";
 
 /** Pestañas de la herramienta «Medidas» (antes eran cinco herramientas sueltas). */
-export type MeasureTab = "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "cefa";
+export type MeasureTab = "medir" | "bolton" | "espacio" | "oclusion" | "arcada" | "cefa" | "retencion";
 
 export const ICONS: Record<string, string> = {
   flujo: "M5 6h4v4H5z M15 14h4v4h-4z M9 8h3a3 3 0 0 1 3 3v3",
@@ -14,6 +14,7 @@ export const ICONS: Record<string, string> = {
   espacio: "M4 20C4 7 20 7 20 20 M8 20v-3 M12 20v-4 M16 20v-3",
   oclusion: "M5 4h14v6H5z M5 14h14v6H5z M12 10v4",
   arcada: "M3 19C3 5 21 5 21 19",
+  retencion: "M4 18h16 M7 18V9c0-3 2-5 5-5s5 2 5 5v9 M10 18v-4 M14 18v-4",
   cefa: "M5 20V9c0-4 3-6 7-6s7 2 7 6v3l2 2-2 1v3 M9 10h.01 M12 12l4 2",
   segmentar:
     "M7 4c-2 0-3 2-3 4 0 3 2 4 2 8 0 2 1 4 2 4s1-3 2-3 2 3 3 3 2-2 2-4c0-4 3-5 3-8 0-2-1-4-3-4-2 0-3 1-5 1S9 4 7 4z",
@@ -58,6 +59,7 @@ export const MEASURE_TABS: { id: MeasureTab; label: string; icon: string }[] = [
   { id: "oclusion", label: "Oclusión", icon: "oclusion" },
   { id: "arcada", label: "Arcada", icon: "arcada" },
   { id: "cefa", label: "Cefalometría", icon: "cefa" },
+  { id: "retencion", label: "Retención", icon: "retencion" },
 ];
 
 /** Herramientas anunciadas que todavía no existen (hoy no queda ninguna). */

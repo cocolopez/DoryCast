@@ -1195,6 +1195,27 @@ export class Viewer {
 
   // ---------- marcadores ----------
 
+  private wireMesh: Mesh | null = null;
+
+  /** Muestra (o quita, con null) la malla de un alambre sobre los modelos; va en el espacio del modelo. */
+  setWire(mesh: { positions: Float32Array; index: Uint32Array } | null): void {
+    if (this.wireMesh) {
+      this.overlay.remove(this.wireMesh);
+      this.wireMesh.geometry.dispose();
+      (this.wireMesh.material as MeshPhongMaterial).dispose();
+      this.wireMesh = null;
+    }
+    if (!mesh || mesh.index.length === 0) return;
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+    g.setIndex(new BufferAttribute(mesh.index, 1));
+    g.computeVertexNormals();
+    const m = new Mesh(g, new MeshPhongMaterial({ color: 0xfec605, shininess: 80, depthTest: false }));
+    m.renderOrder = 9;
+    this.wireMesh = m;
+    this.overlay.add(m);
+  }
+
   addMarker(p: Vec3, color = "#FEC605"): void {
     const g = new SphereGeometry(0.45, 14, 14);
     const m = new Mesh(g, new MeshBasicMaterial({ color, depthTest: false }));

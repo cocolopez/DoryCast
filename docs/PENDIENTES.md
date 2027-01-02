@@ -33,9 +33,25 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Foto del paciente**: no sirven las fotos oclusales (la cámara mantiene «arriba = Z»).
 - [ ] **Línea de tiempo**: solo registro, sin avisos ni hora; el vínculo cita↔escaneo es por fecha exacta; sin sincronización entre dispositivos.
 
+## Conducto mandibular (2/1)
+- [ ] **Sin probar con un CBCT real** ni guardando/reabriendo el .dory: solo un fantasma sintético (tubo de 200 HU en hueso de 1200 HU). En hueso real el contraste del conducto es bajo y el trazado puede irse al hueso vecino; por eso avisa los cortes débiles. Hay que marcar los puntos a mano (más puntos = más fiel); no hay detección automática. El tubo 3D usa un radio típico de 1,2 mm.
+
+## Retenedor removible (2/1)
+- [ ] Sin probar impresa ni sobre un modelo de yeso; sin ganchos (Adams) ni tornillo de expansión; el arco vestibular y sus colas son orientativos (el doblado final lo hace el técnico); la extensión y el alivio son heurísticos, no reemplazan el criterio clínico. Probado solo en la arcada superior de un caso.
+
+## Cefalometría desde el CBCT (2/1)
+- [ ] Sin probar con un CBCT real: la lateral es una proyección de rayos paralelos (sin magnificación ni distorsión de un cefalostato) y, si el campo de visión es chico, faltan estructuras (el programa avisa). La vía aérea depende del umbral y de los límites que ponga el profesional; puede filtrarse a la nariz o la boca (avisa). La máscara de la vía aérea no se guarda en el .dory.
+- [ ] Falta la cefalometría 3D (puntos directamente en el volumen) y la superficie 3D de la vía aérea.
+
+## Forma de las raíces (2/1)
+- [ ] **Prototipo sin validar con un CBCT real**: comparar el modelo azul con los cortes en varios dientes. El borde raíz-hueso depende del contraste; con apiñamiento, metal o conductos anchos puede inflarse o achicarse (se marca «borde dudoso»). El aviso de proximidad de los microtornillos ya usa la forma medida. Falta la segmentación por diente (un molar con varias raíces se modela como un solo tubo).
+
+## Férula oclusal (2/1)
+- [ ] Sin probar impresa ni en boca. Plano oclusal único (no sigue la curva de Spee), sin guía canina ni ajuste de contactos con la arcada opuesta, borde irregular (máscara por vértice). Probada solo en la arcada superior de un caso.
+
 ## DICOM (29/12)
 - [ ] **Vista de volumen**: sin probar con el DICOM real ni en el celular (el trazado de rayos es por CPU: con volúmenes grandes se reduce a ≤160 vóxeles por lado, así que las raíces finas pueden verse borrosas). Mejora posible: WebGL con textura 3D.
-- [ ] Faltan funciones de otros visores: trazado del canal mandibular, corte con espesor (MIP/promedio de varios cortes), anotaciones sobre el volumen y biblioteca de implantes.
+- [ ] Faltan funciones de otros visores: corte con espesor (MIP/promedio de varios cortes), anotaciones sobre el volumen y biblioteca de implantes.
 - [ ] **Detalle de la superficie «Fino»**: más triángulos y más memoria; con volúmenes grandes en el celular puede tardar o fallar.
 - [ ] **Escala de semillas (segundo caso, 29/12)**: el óptimo por paciente varió entre ×1,04 y ×1,15 (IoU 0,52 y 0,67 con ×1,06). Con más segmentaciones manuales se podría estimar la escala por paciente en vez de un tope fijo. Premolares 14/24 y molares 15-17 siguen siendo los peores.
 - [ ] **Contorno abierto hacia oclusal**: con solo la línea vestibular, el lado palatino se estima (profundidad ≈ largo de la línea) y suele tomar de más encía; no probado con trazos reales a mano ni en el celular. Si le falta o le sobra, se corrige con el pincel o marcando el contorno completo.
@@ -51,4 +67,5 @@ Lista viva de límites que siguen abiertos (actualizada el 26/12). Lo que ya se 
 - [ ] **Instalador con asistente en la compilación común (31/12)**: agregado a `build.yml`; falta subir ese archivo a mano y ver la primera corrida (no se pudo probar aquí).
 - [ ] Secciones plegables: sin prueba automática de interfaz; probadas en el navegador, no en celular real.
 - [ ] **Lote del 1/1**: validar con un CBCT real el filtro de metal y el mapa de error; probar Tanaka-Johnston con un caso de dentición mixta; probar «Abrir carpeta» con una carpeta con DICOM y en Android (el selector de carpetas del celular puede no existir).
-- [ ] **Cefalometría (1/1)**: hecha la base (puntos, medidas, normas, VERT, patrón, calibración, editor). Falta: probar con una radiografía real y en celular; pasar el trazado al informe PDF; regla libre; dibujar el trazado sobre la imagen exportada; cefalometría desde el CBCT (radiografía lateral generada + vía aérea).
+- [ ] **Cefalometría (1/1)**: hecha la base (puntos, medidas, normas, VERT, patrón, calibración, editor). Hecho después: informe PDF, imagen trazada en PNG, regla libre y cefalometría desde el CBCT (ver más abajo). Falta: probar con una radiografía real y en celular (la regla y los botones de exportación solo se probaron en escritorio con una imagen sintética).
+- [ ] **Retención (1/1)**: hecho el mapa de zonas retentivas. Falta compararlo con un paralelizador real. Hecha la guía del retenedor fijo 3-3 (sin validar clínicamente; el alambre no sigue la pose de oclusión). Falta el retenedor removible a partir del mapa.

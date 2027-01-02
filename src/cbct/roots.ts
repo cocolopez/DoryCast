@@ -91,6 +91,8 @@ export interface RootProximity {
   fdi: number;
   /** La raíz se afinó con el CBCT. */
   refined?: boolean;
+  /** La separación se calculó con la forma medida en el CBCT (no con la cápsula). */
+  measured?: boolean;
   /** Separación (mm) entre la superficie del tornillo y la de la raíz estimada (negativa = se cruzan). */
   mm: number;
 }

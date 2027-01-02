@@ -4,14 +4,18 @@
 import { PUNTO_INDICE, PUNTOS_TRAZADO, GRUPOS_PUNTOS, type Pt } from "../ceph/points";
 import { lineasTrazado, ESTUDIOS_TRAZADO } from "../ceph/trazado";
 import { ESTUDIOS_CEFA, ValoresCefa, evaluarVert, fmtCefa, sugerirPatron, textoFirmeza, NOMBRE_PATRON, edadCefaTexto } from "../ceph/normas";
-import { cephVacio, calibrar, leerEdad, medidasDe, puntosDelEstudio, resultadosDe, resumenTexto, type CephState } from "../ceph/session";
+import { cephVacio, calibrar, leerEdad, medidasDe, puntosDelEstudio, resultadosDe, informeCefa, resumenTexto, type CephState } from "../ceph/session";
 import { readFileBytes } from "./readFile";
+import { buildCephReport } from "../report/cephReport";
 
 export interface CephDeps {
   status(msg: string): void;
   esc(s: string): string;
   /** se llama cuando cambia algo que se guarda en el caso */
   changed(): void;
+  /** guarda un archivo (diálogo o descarga) */
+  save?(name: string, bytes: Uint8Array, description: string, ext: string, mime?: string): Promise<"saved" | "cancelled">;
+  caseName?(): string;
 }
 
 /** Lo que se guarda en el .dory (la imagen va aparte como binario). */
@@ -27,7 +31,9 @@ export class CephController {
   private canvas!: HTMLCanvasElement;
   private view = { s: 1, ox: 0, oy: 0 };
   private cur: string | null = null; // punto que se va a colocar
-  private mode: "puntos" | "calibrar" = "puntos";
+  private mode: "puntos" | "calibrar" | "regla" = "puntos";
+  /** regla libre (no se guarda): dos puntos en la imagen */
+  private rule: Pt[] = [];
   private calib: Pt[] = [];
   private sideTab: "puntos" | "resultados" = "puntos";
 
@@ -63,6 +69,15 @@ export class CephController {
     this.render();
   }
 
+  /** Carga una imagen generada (p. ej. la lateral del CBCT) con su escala exacta; reemplaza el trazado actual. */
+  async loadGenerated(bytes: Uint8Array, name: string, mmPorPx: number): Promise<void> {
+    this.reset();
+    await this.setImage(bytes, name);
+    this.st.mmPorPx = mmPorPx;
+    this.d.changed();
+    this.render();
+  }
+
   private async setImage(bytes: Uint8Array, name: string): Promise<void> {
     const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mimeOf(name) }));
     this.img?.bitmap.close();
@@ -86,7 +101,7 @@ export class CephController {
       <button class="btn primary" id="ce-edit" ${this.img ? "" : "disabled"}>Abrir el editor de trazado</button>
       <p class="sub">${this.st.mmPorPx ? `Escala: ${fmtCefa(this.st.mmPorPx, 4)} mm por píxel${this.st.calibMm ? ` (regla de ${fmtCefa(this.st.calibMm, 1)} mm)` : ""}.` : "Sin escala: solo salen los ángulos. Calibrá con una regla dentro del editor."} Puntos marcados: ${n}.</p>
       ${n ? `<h3>Resultados</h3><div id="ce-res">${this.resultsHtml()}</div>
-        <div class="row"><button class="btn small" id="ce-copy">Copiar resultados</button> <button class="btn small" id="ce-clear">Borrar el trazado</button></div>` : ""}
+        <div class="row" style="flex-wrap:wrap"><button class="btn small" id="ce-copy">Copiar resultados</button> <button class="btn small" id="ce-pdf">Informe (PDF)</button> <button class="btn small" id="ce-png">Imagen trazada (PNG)</button> <button class="btn small" id="ce-clear">Borrar el trazado</button></div>` : ""}
       <p class="note">Las medidas siguen las definiciones habituales y se comprobaron contra Nemoceph en un caso; las normas son orientativas. La marcación y el criterio son del profesional.</p>`;
     const q = <T extends HTMLElement>(s: string): T | null => this.host.querySelector<T>(s);
     q("#ce-open")!.addEventListener("click", () => q<HTMLInputElement>("#ce-file")!.click());
@@ -105,6 +120,8 @@ export class CephController {
     q("#ce-copy")?.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(resumenTexto(this.st)); this.d.status("Resultados copiados."); } catch { this.d.status("No se pudo copiar."); }
     });
+    q("#ce-pdf")?.addEventListener("click", () => void this.exportPdf());
+    q("#ce-png")?.addEventListener("click", () => void this.exportPng());
     q("#ce-clear")?.addEventListener("click", () => { this.st.points = {}; this.d.changed(); this.render(); });
     q<HTMLSelectElement>("#ce-study")?.addEventListener("change", (ev) => { this.st.estudio = (ev.target as HTMLSelectElement).value; this.render(); });
   }
@@ -141,6 +158,7 @@ export class CephController {
         <b>Trazado cefalométrico</b>
         <span class="grow"></span>
         <button class="btn small" id="ce-calib">Calibrar con una regla</button>
+        <button class="btn small" id="ce-rule">Regla</button>
         <button class="btn small" id="ce-fit">Ajustar</button>
         <button class="btn primary small" id="ce-close">Listo</button>
       </div>
@@ -161,6 +179,12 @@ export class CephController {
     m.querySelector("#ce-close")!.addEventListener("click", () => this.closeEditor());
     m.querySelector("#ce-fit")!.addEventListener("click", () => { this.fit(); this.draw(); });
     m.querySelector("#ce-calib")!.addEventListener("click", () => { this.mode = "calibrar"; this.calib = []; this.refreshHint(); this.draw(); });
+    m.querySelector("#ce-rule")!.addEventListener("click", () => {
+      this.mode = this.mode === "regla" ? "puntos" : "regla";
+      this.rule = [];
+      m.querySelector("#ce-rule")!.classList.toggle("primary", this.mode === "regla");
+      this.refreshHint(); this.draw();
+    });
     m.querySelectorAll<HTMLButtonElement>("[data-st]").forEach((b) => b.addEventListener("click", () => {
       this.sideTab = b.dataset.st as "puntos" | "resultados";
       m.querySelectorAll(".mtab").forEach((x) => x.classList.toggle("sel", x === b));
@@ -205,9 +229,87 @@ export class CephController {
   private refreshHint(): void {
     const h = this.modal?.querySelector<HTMLElement>("#ce-hint");
     if (!h) return;
-    if (this.mode === "calibrar") h.textContent = this.calib.length === 0 ? "Calibrar: tocá el primer extremo de la regla de la radiografía." : "Calibrar: tocá el otro extremo de la regla.";
+    if (this.mode === "regla") {
+      const [a, b] = this.rule;
+      h.textContent = !a ? "Regla: tocá el primer extremo de lo que querés medir." : !b ? "Regla: tocá el otro extremo." : `Distancia: ${this.ruleText()}. Tocá para medir otra o apretá «Regla» para volver a los puntos.`;
+    } else if (this.mode === "calibrar") h.textContent = this.calib.length === 0 ? "Calibrar: tocá el primer extremo de la regla de la radiografía." : "Calibrar: tocá el otro extremo de la regla.";
     else if (this.cur) h.textContent = `Tocá: ${PUNTO_INDICE.get(this.cur)?.nombre ?? this.cur}. ${PUNTO_INDICE.get(this.cur)?.ayuda ?? ""}`;
     else h.textContent = "Elegí un punto de la lista para colocarlo o arrastrá uno para corregirlo.";
+  }
+
+  /** Radiografía con el trazado dibujado, a resolución de la imagen (máx. 2400 px de lado). */
+  private renderTrazado(): HTMLCanvasElement | null {
+    if (!this.img) return null;
+    const bw = this.img.bitmap.width, bh = this.img.bitmap.height;
+    const k = Math.min(1, 2400 / Math.max(bw, bh));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(bw * k); cv.height = Math.round(bh * k);
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(this.img.bitmap, 0, 0, cv.width, cv.height);
+    const fs = Math.max(11, Math.round(cv.width / 80)), r = Math.max(3, fs / 3.2);
+    const { lineas, calculados } = lineasTrazado(this.st.points);
+    const est = this.st.estudio;
+    ctx.lineWidth = Math.max(1.5, fs / 8);
+    ctx.strokeStyle = "rgba(254,198,5,.95)";
+    for (const l of lineas) {
+      if (est !== "todos" && !l.estudios.includes(est)) continue;
+      ctx.beginPath(); ctx.moveTo(l.a.x * k, l.a.y * k); ctx.lineTo(l.b.x * k, l.b.y * k); ctx.stroke();
+    }
+    ctx.font = `${fs}px system-ui, sans-serif`;
+    ctx.lineJoin = "round";
+    const label = (t: string, x: number, y: number, col: string): void => {
+      ctx.lineWidth = fs / 4; ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.strokeText(t, x, y); ctx.fillStyle = col; ctx.fillText(t, x, y);
+    };
+    for (const c of calculados) { ctx.strokeStyle = "#7fd0ff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(c.p.x * k, c.p.y * k, r, 0, 7); ctx.stroke(); label(c.nombre, c.p.x * k + r + 2, c.p.y * k - r, "#7fd0ff"); }
+    for (const [c, q] of Object.entries(this.st.points)) {
+      ctx.fillStyle = "#0561FD"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(q.x * k, q.y * k, r, 0, 7); ctx.fill(); ctx.stroke();
+      label(c, q.x * k + r + 3, q.y * k - r - 1, "#fff");
+    }
+    return cv;
+  }
+
+  private async blobBytes(cv: HTMLCanvasElement, type: string, q?: number): Promise<Uint8Array> {
+    const b: Blob = await new Promise((res, rej) => cv.toBlob((x) => (x ? res(x) : rej(new Error("no se pudo codificar la imagen"))), type, q));
+    return new Uint8Array(await b.arrayBuffer());
+  }
+
+  private baseName(): string {
+    const n = (this.d.caseName?.() || "").trim();
+    return (n || "cefalometria").replace(/[^\p{L}\p{N} ._-]/gu, "");
+  }
+
+  private async exportPng(): Promise<void> {
+    const cv = this.renderTrazado();
+    if (!cv || !this.d.save) return;
+    try {
+      const r = await this.d.save(`${this.baseName()} trazado.png`, await this.blobBytes(cv, "image/png"), "Imagen PNG", ".png", "image/png");
+      if (r === "saved") this.d.status("Imagen con el trazado exportada.");
+    } catch (err) { this.d.status(`No se pudo exportar: ${(err as Error).message}`); }
+  }
+
+  private async exportPdf(): Promise<void> {
+    const cv = this.renderTrazado();
+    const info = informeCefa(this.st, this.st.estudio === "todos" ? ESTUDIOS_CEFA[0].clave : this.st.estudio);
+    if (!cv || !info || !this.d.save) return;
+    try {
+      const jpeg = await this.blobBytes(cv, "image/jpeg", 0.9);
+      const pdf = buildCephReport({
+        title: this.baseName(),
+        date: new Date().toLocaleDateString("es-AR"),
+        info,
+        image: { jpeg, w: cv.width, h: cv.height },
+      });
+      const r = await this.d.save(`${this.baseName()} cefalometria.pdf`, pdf, "Informe PDF", ".pdf", "application/pdf");
+      if (r === "saved") this.d.status("Informe de cefalometría exportado.");
+    } catch (err) { this.d.status(`No se pudo exportar: ${(err as Error).message}`); }
+  }
+
+  private ruleText(): string {
+    const [a, b] = this.rule;
+    if (!a || !b) return "";
+    const px = Math.hypot(b.x - a.x, b.y - a.y);
+    return this.st.mmPorPx ? `${fmtCefa(px * this.st.mmPorPx, 1)} mm` : `${fmtCefa(px, 0)} px (sin escala: calibrá para ver mm)`;
   }
 
   private nextToPlace(after: string | null): string | null {
@@ -271,7 +373,11 @@ export class CephController {
       // toque sin arrastre: colocar punto / marcar calibración / elegir un punto existente
       if (d.kind === "point") { this.cur = d.key!; this.refreshHint(); this.renderSide(); this.draw(); return; }
       const ip = this.toImg(p.x, p.y);
-      if (this.mode === "calibrar") {
+      if (this.mode === "regla") {
+        if (this.rule.length >= 2) this.rule = [];
+        this.rule.push(ip);
+        this.refreshHint(); this.draw();
+      } else if (this.mode === "calibrar") {
         if (this.calib.length >= 2) return;
         this.calib.push(ip);
         if (this.calib.length === 2) { this.draw(); this.askCalib(); return; }
@@ -385,6 +491,17 @@ export class CephController {
       ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 7); ctx.fill(); ctx.stroke();
       ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 3;
       ctx.strokeText(c, q.x + 7, q.y - 6); ctx.fillText(c, q.x + 7, q.y - 6);
+    }
+    if (this.rule.length) {
+      ctx.strokeStyle = "#35d07f"; ctx.fillStyle = "#35d07f"; ctx.lineWidth = 1.5;
+      const qs = this.rule.map((q) => this.toScr(q));
+      qs.forEach((q) => { ctx.beginPath(); ctx.arc(q.x, q.y, 3, 0, 7); ctx.fill(); });
+      if (qs.length === 2) {
+        ctx.beginPath(); ctx.moveTo(qs[0].x, qs[0].y); ctx.lineTo(qs[1].x, qs[1].y); ctx.stroke();
+        ctx.font = "12px system-ui, sans-serif"; ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 3;
+        const mx = (qs[0].x + qs[1].x) / 2 + 6, my = (qs[0].y + qs[1].y) / 2 - 6;
+        ctx.strokeText(this.ruleText(), mx, my); ctx.fillText(this.ruleText(), mx, my);
+      }
     }
     const cal = this.mode === "calibrar" ? this.calib : this.st.calibA && this.st.calibB ? [this.st.calibA, this.st.calibB] : [];
     if (cal.length) {

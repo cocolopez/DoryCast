@@ -60,18 +60,18 @@ export interface ReportData {
   logo?: { jpeg: Uint8Array; w: number; h: number };
 }
 
-const BLUE: RGB = [5, 97, 253], NAVY: RGB = [3, 32, 94], GRAY: RGB = [110, 120, 135], LIGHT: RGB = [236, 241, 250], YELLOW: RGB = [254, 198, 5];
-const M = 44; // margen
+export const BLUE: RGB = [5, 97, 253], NAVY: RGB = [3, 32, 94], GRAY: RGB = [110, 120, 135], LIGHT: RGB = [236, 241, 250], YELLOW: RGB = [254, 198, 5];
+export const M = 44; // margen
 const f = (v: number, d = 1): string => v.toFixed(d).replace(".", ",");
 const sgn = (v: number, d = 1): string => (v > 0 ? "+" : "") + f(v, d);
 
 export const DISCLAIMER = "DoryCast es un software sin respaldo médico: las medidas y propuestas son orientativas y deben ser verificadas y decididas por el profesional.";
 
-class Layout {
+export class Layout {
   page!: PdfPage;
   y = 0;
   n = 0;
-  constructor(readonly doc: PdfDoc, readonly data: ReportData) {
+  constructor(readonly doc: PdfDoc, readonly data: { title: string }, readonly footer = "DoryCast · informe del caso") {
     this.newPage();
   }
 
@@ -83,7 +83,7 @@ class Layout {
     p.rect(0, 0, A4[0], 6, { fill: BLUE });
     p.rect(0, 6, A4[0], 2, { fill: YELLOW });
     p.text(A4[0] - M, A4[1] - 22, `Página ${this.n}`, { size: 8, color: GRAY, align: "right" });
-    p.text(M, A4[1] - 22, "DoryCast · informe del caso", { size: 8, color: GRAY });
+    p.text(M, A4[1] - 22, this.footer, { size: 8, color: GRAY });
     p.line(M, A4[1] - 34, A4[0] - M, A4[1] - 34);
     wrapText(DISCLAIMER, 7, A4[0] - 2 * M).forEach((l, i) => p.text(M, A4[1] - 44 + i * 9, l, { size: 7, color: GRAY }));
   }

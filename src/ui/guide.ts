@@ -84,6 +84,14 @@ export const GUIDES: Record<GuideKey, GuideInfo> = {
       "En la curva de Spee, pulsá Enter o <b>Terminar</b> al llegar al último punto.",
     ],
   },
+  retencion: {
+    steps: [
+      "Elegí la arcada. Si ya la segmentaste, dejá tildado «Solo los dientes segmentados».",
+      "Tocá <b>Buscar la mejor dirección</b> para ver si inclinando la remoción queda menos zona tapada.",
+      "Tocá <b>Calcular el mapa</b>: la arcada se pinta de gris (libre) a rojo (muy retentivo).",
+    ],
+    tip: "La profundidad es el espesor de cera de bloqueo que haría falta en esa zona.",
+  },
   cefa: {
     steps: [
       "Tocá <b>Abrir</b> y elegí la telerradiografía lateral (JPG o PNG). Poné la edad del paciente.",
